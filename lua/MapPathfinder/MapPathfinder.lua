@@ -137,7 +137,7 @@ function MapPathfinder:findPath()
     end
 
     -- If we've got here, we've found the path !!
-    local path = assert(self:getPath(self.target, self.targetInboundExit))
+    local path = assert(self:getPath(self.target, self.targetInboundExit), "Could not trace the found path back to the starting schematic!")
     _Log.write("Path found:", Severity.SUCCESS, 1)
     for i, node in ipairs(path) do
         _Log.write(string.format("  - %s%s%s", node.exitIn and ("[" .. node.exitIn .. "] => ") or "", node.schematic.shortcut, node.exitOut and (" => [" .. node.exitOut .. "]") or ""), Severity.SUCCESS, 1)
@@ -229,7 +229,8 @@ function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
 end
 
 ---Returns the already calculated path from the following tile.
----Returns `nil` if the specified tile hasn't been explored and as such found a way to.
+---Returns `nil` if the specified tile hasn't been explored and as such found a way to,
+---or if the path cannot be traced back to the starting schematic (a broken or cyclic chain of entries).
 ---@param schematic Schematic The schematic to start from.
 ---@param exit string The schematic's inbound exit ID.
 ---@return MapPath?
@@ -241,10 +242,22 @@ function MapPathfinder:getPath(schematic, exit)
     -- Work our way backwards.
     ---@type {entry: MapPathfinderEntry, schematic: Schematic, exitIn: string}[]
     local entries = {}
+    ---@type table<MapPathfinderEntry, true>
+    local visited = {}
     local curSchematic = schematic
     local curExit = exit
     while true do
-        local curEntry = assert(self:getEntry(curSchematic, curExit))
+        local curEntry = self:getEntry(curSchematic, curExit)
+        if not curEntry then
+            _Log.write(string.format("Path tracing failed: %s(%s) has not been reached by the map pathfinder!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR, 1)
+            return
+        end
+        -- Never loop forever, even if the entry chain is broken.
+        if visited[curEntry] then
+            _Log.write(string.format("Path tracing failed: %s(%s) visited twice!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR, 1)
+            return
+        end
+        visited[curEntry] = true
         table.insert(entries, 1, {entry = curEntry, schematic = curSchematic, exitIn = curExit})
         if not curEntry.prev then
             break
