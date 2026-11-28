@@ -306,7 +306,7 @@ end
 function com.setBlockade(id, direction)
 	com.sendBytes({0x15})
 	com.sendBytes(com.getObjID(com_ids.blockades, id))
-	com.sendBytes({direction and 0x01 or (direction == false and 0x00 or 0xFF)})
+	com.sendBytes({direction})
 end
 
 function com.setTrackReservation(id, semaphoreID)

@@ -44,6 +44,12 @@ function Dispatcher:getStationList()
     return stations
 end
 
+---Removes the train with the specified timetable ID from the dispatcher.
+---@param timetableID string The timetable ID.
+function Dispatcher:removeTrain(timetableID)
+    self.trains[timetableID] = nil
+end
+
 ---Given an exit tile, attempts to find an approaching train and returns its timetable ID.
 ---Returns `nil` if no train is found.
 ---If the train does not have any timetable, returns `"none"`.
@@ -93,8 +99,8 @@ end
 ---@param tile Tile The tile the train is coming from (or currently at).
 ---@param timetable Timetable The timetable to source the train data from.
 function Dispatcher:generateStepsForTrain(tile, timetable)
-    -- Do not generate the step list if it already exists!
-    if self.trains[timetable.id] then
+    -- Do not generate the step list if it already exists or if the timetable is finished!
+    if self.trains[timetable.id] or timetable:isFinished() then
         return
     end
     _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
@@ -257,9 +263,14 @@ function Dispatcher:tick()
             end
         end
     end
-    -- Dispatch trains for which we've got a plan (step list).
+    -- Dispatch trains for which we've got a plan (step list), and remove any finished timetables.
     for timetableID, train in pairs(self.trains) do
-        self:dispatchTrain(_Obj:assertGetTimetable(timetableID))
+        local timetable = _Obj:assertGetTimetable(timetableID)
+        if timetable:isFinished() then
+            self:removeTrain(timetableID)
+        else
+            self:dispatchTrain(timetable)
+        end
     end
 end
 

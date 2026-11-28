@@ -114,7 +114,7 @@ function Blockade:isFree()
 end
 
 ---Sets the direction on this blockade.
----@param direction BlockadeDirection `true` for the blockade to go the other way, `false` to set it to its primary direction, `nil` to unset the direction.
+---@param direction BlockadeDirection The new blockade direction.
 function Blockade:setDirection(direction)
     -- Can only switch direction if the blockade has this possibility and is free.
     if not self.bidirectional or not self:isFree() or self.direction == direction then
@@ -128,7 +128,7 @@ function Blockade:setDirection(direction)
     -- the semaphore behind schedules itself to display an S5 signal just before it is dimmed itself.
     -- However, in the MaSzyna events, the S5 event - unlike the dim (_uszk) event - has a small delay.
     -- This means that the semaphore is dimmed at first, but shortly afterwards it starts displaying the S5 signal.
-    if direction then
+    if direction == BlockadeDirection.FORWARD then
         for i = 1, #self.blocks do
             self:freeBlock(i)
         end

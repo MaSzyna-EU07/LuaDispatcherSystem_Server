@@ -173,11 +173,15 @@ function SchematicIndex:generateRoutingInfo()
             if entrySemaphore then
                 local tileInSem = self:assertGetSemaphore(entrySemaphore)
                 local pathfinder = Pathfinder(tileInSem, tileOut)
+                -- This is important when reloading the schematic with occupied tracks.
+                pathfinder:setIgnoreOccupied(true)
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
             elseif tileIn ~= tileOut and tileIn:getWarpExitDirection() then
                 -- Backup path. If there is no entry semaphore, check if there is a direct path between two exits.
                 local pathfinder = Pathfinder(tileIn, tileOut)
+                -- This is important when reloading the schematic with occupied tracks.
+                pathfinder:setIgnoreOccupied(true)
                 pathfinder:setMode(PathMode.TRAIN)
                 routingInfoData.traversable = pathfinder:findPath() ~= nil
             end

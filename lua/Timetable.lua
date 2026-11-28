@@ -81,6 +81,12 @@ function Timetable:getFinalStationName()
     return self.stations[#self.stations].name
 end
 
+---Returns `true` if the train has arrived to the final station.
+---@return boolean
+function Timetable:isFinished()
+    return self.stations[#self.stations].arrivalAct ~= nil
+end
+
 ---Executed when a train with this timetable enters the specified track by its ID.
 ---@param trackID string The track ID.
 function Timetable:onTrackBusy(trackID)
