@@ -94,6 +94,16 @@ But assuming it works, you can now control stuff from the client app. Probably.
 
 blah blah
 
+## Note for AI haters
+
+Hi, the last commit which I've made fully by myself is https://github.com/MaSzyna-EU07/LuaDispatcherSystem_Server/commit/599b50a1633975e98a457e4ca6ed9c0bf6bba67b.
+
+Because of how slowly the development was going on compared to the MaSzyna base, I am now using Claude. I am still vetting all changes and I will make sure the amount of bugs will not rise above the level when I was writing code fully manually for this system. 
+
+Don't worry, I will not expand AI usage to my private repositories. Only the repositories assigned to the MaSzyna-EU07 organization will get this treatment.
+
+Why do I mention this here? Because I don't know where else to put this, I just wanted to make this clear lol
+
 ## Credits
 This repository contains code from external sources:
 - Class implementation from https://github.com/bncastle/love2d-tutorial/blob/Episode4/class.lua (MIT license)
