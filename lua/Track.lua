@@ -97,6 +97,12 @@ function Track:free()
 	self.reserved = false
 	self.occupied = false
 	-- TODO: Remove this once better axle counting lands in the simulator.
+	-- The client counts the axles too, so each one still counted is removed there as well.
+	for vehicle, axles in pairs(self.vehicles) do
+		for i = 1, axles do
+			_Com.decTrackVehicle(self.id, tostring(vehicle))
+		end
+	end
 	_Utils.emptyTable(self.vehicles)
 	self:say("freed", Severity.INFO)
 	self:refreshSim()

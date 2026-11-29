@@ -41,6 +41,41 @@ T.test("vehicle counting and the timetable of the train on a track", function()
 	end
 end)
 
+T.test("the vehicles cleared when a track is freed are removed in the client too", function()
+	-- The client's count of the axles of each vehicle on each track, as the messages leave it.
+	local counts = {}
+	local function count(trackID, vehicleID, delta)
+		local key = trackID .. "/" .. vehicleID
+		counts[key] = (counts[key] or 0) + delta
+		if counts[key] == 0 then
+			counts[key] = nil
+		end
+	end
+	local com = _Com
+	_Com = setmetatable({
+		incTrackVehicle = function(trackID, vehicleID) count(trackID, vehicleID, 1) end,
+		decTrackVehicle = function(trackID, vehicleID) count(trackID, vehicleID, -1) end,
+	}, {__index = com})
+	local track, other = Track("T1"), Track("T2")
+	local loco, car = {}, {}
+	for i = 1, 4 do
+		track:addVehicle(loco)
+	end
+	track:addVehicle(car)
+	track:addVehicle(car)
+	track:removeVehicle(car)
+	other:addVehicle(car)
+	track:free()
+	_Com = com
+	assert(next(track.vehicles) == nil)
+	-- Only the vehicle on the other track is left, as it is in the server.
+	local left = {}
+	for key, axles in pairs(counts) do
+		table.insert(left, key .. "=" .. axles)
+	end
+	assert(#left == 1 and left[1] == "T2/" .. tostring(car) .. "=1", table.concat(left, ", "))
+end)
+
 T.test("_IsNoTimetableName", function()
 	assert(_IsNoTimetableName(nil) and _IsNoTimetableName("") and _IsNoTimetableName("none") and _IsNoTimetableName("Rozklad"))
 	assert(not _IsNoTimetableName("ROJ55101"))
