@@ -244,7 +244,8 @@ end
 function DispatcherTrain:dispatch()
     _Log.write(string.format("Dispatching train %s", self.timetable.id), Severity.INFO)
     for i = 1, 10 do
-        if not self:dispatchStep() then
+        local completed = self:dispatchStep()
+        if not completed then
             break
         end
     end

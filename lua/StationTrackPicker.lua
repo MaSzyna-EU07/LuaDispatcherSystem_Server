@@ -57,9 +57,8 @@ end
 function StationTrackPicker:pick()
     self.picked = {}
     self.deadEnds = {}
-    self.exitReachable = true
-    if not self:pickFrom(1, self.startTile, self.exitTile) then
-        self.exitReachable = false
+    self.exitReachable = self:pickFrom(1, self.startTile, self.exitTile)
+    if not self.exitReachable then
         _Log.write(string.format("Exit %s cannot be reached from %s, picking station tracks without it", self.exitTile and self.exitTile:getLocation() or "none", self.startTile:getLocation()), Severity.ERROR)
         -- The reachability cache stays valid, as it does not depend on the target.
         self.picked = {}

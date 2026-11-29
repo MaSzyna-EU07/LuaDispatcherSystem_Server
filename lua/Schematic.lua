@@ -225,7 +225,8 @@ function Schematic:getSemaphoreTileAhead(trackInfo, head)
 		if tile.trackID and tile.trackID ~= head.track then
 			return nil
 		end
-		if not follower:step() then
+		local moved = follower:step()
+		if not moved then
 			return nil
 		end
 		tile, dir = follower:getTile(), follower.direction
