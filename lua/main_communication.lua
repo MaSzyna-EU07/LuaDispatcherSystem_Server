@@ -257,6 +257,8 @@ local COM_COMMANDS = {
 -- Settings that should be changeable by the player!
 local COM_IO_INTERVAL = 0.25
 local COM_INPUT_FILE = "logs/command.txt"
+-- The command file is moved here before reading, see `com.readCommands()`.
+local COM_INPUT_WORK_FILE = "logs/command.txt.work"
 local COM_SAVE_BUFFER = true
 
 local com_path = ""
@@ -266,6 +268,8 @@ local com_file = nil -- File handle. If present, the log contents will be instan
 ---The pieces are joined only when saving, as concatenating strings one by one would be quadratic.
 ---@type string[]
 local com_buffer = {}
+---`true` if the last attempt to save the buffer has failed. Used to log the failure only once.
+local com_saveFailed = false
 ---Example index: `com_ids.tracks.sta1_iz2.id`
 ---@alias ComIDTable table<string, {id: integer}>
 ---@type table<string, ComIDTable>
@@ -288,6 +292,7 @@ function com.init(scenario)
 	com.sendBytes({0x05, 0x01, 0x00, 0xFF}) -- version ID
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
+	os.remove(COM_INPUT_WORK_FILE)
 	_CreateLoopEvent("tick_com", com.tick, COM_IO_INTERVAL)
 end
 
@@ -326,13 +331,23 @@ function com.tick()
 	com.saveBuffer()
 end
 
+---Reads and executes the commands from the command file.
+---The file is moved away before it is read, so that commands which the client appends while these ones are executed
+---go to a new command file instead of being lost when the file would be cleared afterwards.
+---The client opens the file for appending only for the moment of writing a single command, so the move is safe.
 function com.readCommands()
-	local data = _Utils.loadFile(COM_INPUT_FILE)
+	-- A leftover work file would make the move fail on Windows. It can only remain after an interrupted tick.
+	os.remove(COM_INPUT_WORK_FILE)
+	if not os.rename(COM_INPUT_FILE, COM_INPUT_WORK_FILE) then
+		-- No command file: the client has not sent anything since the last read.
+		return
+	end
+	local data = _Utils.loadFile(COM_INPUT_WORK_FILE)
+	os.remove(COM_INPUT_WORK_FILE)
 	if not data or data == "" then
 		return
 	end
 	com.doCommands(data)
-	_Utils.saveFile(COM_INPUT_FILE, "")
 end
 
 ---Processes multiple commands, separated by newline characters.
@@ -478,13 +493,23 @@ function com.getCommandUsage(name)
 	return usage
 end
 
+---Appends the buffered log contents to the log file.
+---If the file cannot be opened, the contents stay in the buffer and the next call tries again, so nothing is lost.
 function com.saveBuffer()
 	if #com_buffer == 0 then return end
-	local file = io.open(com_path, "ab")
+	local file, err = io.open(com_path, "ab")
 	if not file then
-		_Log.write("Potential problem! If this is the last line you see before crashing, make sure to make changes in `main_communication.lua`. Thanks!", Severity.ERROR, 3)
+		-- Log only the first failure in a row, as this is retried every tick.
+		if not com_saveFailed then
+			_Log.write(string.format("[COMMUNICATION] Could not open the log file at %s (%s), will retry: %s", com_path, tostring(err), "check whether the `logs` folder exists"), Severity.ERROR, 3)
+			com_saveFailed = true
+		end
+		return
 	end
-	assert(file, "Could not open file at " .. com_path)
+	if com_saveFailed then
+		_Log.write("[COMMUNICATION] The log file can be written again.", Severity.SUCCESS, 3)
+		com_saveFailed = false
+	end
 	file:write(table.concat(com_buffer))
 	file:close()
 	com_buffer = {}
