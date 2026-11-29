@@ -47,6 +47,8 @@ function Semaphore:setData(data)
 	self.shortSpeed = data.shortSpeed and not _Utils.tableIsEmpty(data.shortSpeed) and data.shortSpeed or nil
 	---@type string|integer
 	self.nextDefault = data.next or math.huge
+	---IDs of the repeaters showing this semaphore's signal, set in the editor for sceneries which do not link them on their own.
+	---@type string[]?
 	self.repeaters = data.repeaters
 
 	self:init()

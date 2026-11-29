@@ -95,6 +95,7 @@ function SchematicIndex:generateIndex()
                     next = tile.semaphoreNext,
                     fourPhase = tile.semaphoreFourPhase,
                     shortSpeed = tile.semaphoreShortSpeed,
+                    repeaters = tile.semaphoreRepeaters,
                 }
                 local semaphore = _Obj:getSemaphore(tile.semaphoreID)
                 if semaphore then
