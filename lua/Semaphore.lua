@@ -23,6 +23,11 @@ function Semaphore:new(id, data)
 	self.next = Speed.STOP
 	self.speed = self:getStopSpeed() -- Target speed on this semaphore. May not represent what is actually displayed.
 	self.image = self:getSupportedImage(self:getStopSpeed())
+	---The displayed speed and next speed last sent to the client.
+	---@type integer?
+	self.sentSpeed = nil
+	---@type integer?
+	self.sentNextSpeed = nil
 	---@type boolean
 	self.w24 = false
 
@@ -170,12 +175,23 @@ function Semaphore:refreshImage()
 	end
 	-- Avoid changing an image to the same image. Especially important for shape signals, which would play a sound while the signal doesn't change.
 	if self.image == image then
+		-- The displayed speeds can change without changing the image (e.g. a dimmed shape signal showing a stop signal).
+		-- The client is told about them, and the previous semaphore may depend on them, but nothing is sent to the simulator.
+		if self:getDisplayedSpeed() ~= self.sentSpeed or self:getDisplayedNextSpeed() ~= self.sentNextSpeed then
+			self:sendToClient()
+			self:refreshPrev()
+		end
 		return
 	end
 	self.image = image
 	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s", speed, nextSpeed, image), Severity.INFO, 3)
 	self:refreshSim()
-	-- Check the previous semaphore if it needs a signal change.
+	self:refreshPrev()
+end
+
+---Refreshes the previous semaphore, if it still leads to this one, as its signal may depend on this one.
+---@private
+function Semaphore:refreshPrev()
 	if self.prev and self.prev.next == self then
 		self.prev:refreshImage()
 	end
@@ -321,7 +337,15 @@ function Semaphore:refreshSim()
 			_API:eventDispatch(string.lower(repeaterN) .. "_" .. _SignalImageRepeater(speed))
 		end
 	end
-	_Com.setSemaphore(self.id, speed, nextSpeed, self.image)
+	self:sendToClient()
+end
+
+---Sends the displayed speeds and the image of this semaphore to the client, and remembers the sent speeds.
+---@private
+function Semaphore:sendToClient()
+	self.sentSpeed = self:getDisplayedSpeed()
+	self.sentNextSpeed = self:getDisplayedNextSpeed()
+	_Com.setSemaphore(self.id, self.sentSpeed, self.sentNextSpeed, self.image)
 end
 
 return Semaphore

@@ -1,4 +1,4 @@
--- End-to-end test of the timetable and switch messages: this server writes the bytes, the client's real parser reads them.
+-- End-to-end test of the timetable, switch and semaphore messages: this server writes the bytes, the client's real parser reads them.
 -- Needs the client repository: set `CLIENT_PATH` to it, e.g. `CLIENT_PATH=../KolejarzTest2 luajit tests/run.lua`.
 local T = dofile("tests/helper.lua")
 local SERVER, CLIENT = ".", os.getenv("CLIENT_PATH")
@@ -45,7 +45,11 @@ end
 -------------------------------------------------- Server side
 _Com = serverCom
 serverCom.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-serverCom.sendBytes({0x05, 0x02, 0x00, 0xFF})
+serverCom.sendBytes({0x05, 0x03, 0x00, 0xFF})
+serverCom.initSemaphore("SA", 0)
+serverCom.initSemaphore("SB", 0)
+serverCom.setSemaphore("SA", math.huge, nil, "s2")
+serverCom.setSemaphore("SB", -1, 40, "s1")
 serverCom.initSwitch("J1")
 serverCom.initSwitch("J2")
 serverCom.setSwitch("J1", true, false)
@@ -72,6 +76,7 @@ _Obj = clientObj
 feed(stream)
 vehicles = clientObj.vehicles
 check("stream fully parsed (back in the function step)", clientCom.readData.step == "function")
+check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", _Obj:getSemaphore("SA").speed == math.huge and _Obj:getSemaphore("SA").next == nil and _Obj:getSemaphore("SB"):isDim() and _Obj:getSemaphore("SB").next == 40)
 check("switch states: J1 in \"+\", J2 forced in \"-\"", _Obj:getSwitch("J1").state == true and not _Obj:getSwitch("J1").forced and _Obj:getSwitch("J2").state == false and _Obj:getSwitch("J2").forced)
 local train = _Obj:getTimetable("ROJ1")
 check("timetable ROJ1 exists and is a core Timetable", train ~= nil and train.getStopState ~= nil)
@@ -101,9 +106,9 @@ check("time on day 1 survives the round trip", train.stations[1].arrivalAct == T
 _Obj:clear()
 status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
-check("older server (5.0) is accepted", clientCom.readData.step == "function" and status == nil)
-feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x03, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.3) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status ~= nil and _Obj:getTimetable("A") == nil)
+check("older server (5.0) is accepted", clientCom.readData.step == "function" and status == "Połączono!")
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x04, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.4) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 

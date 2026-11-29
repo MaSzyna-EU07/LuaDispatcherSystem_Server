@@ -2,6 +2,7 @@ local json = require("lua.core.json")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local Speed = require("lua.core.Enums.Speed")
 
 local com = {}
 
@@ -292,7 +293,7 @@ function com.init(scenario)
 	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO, 1)
 	com.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-	com.sendBytes({0x05, 0x02, 0x00, 0xFF}) -- version ID
+	com.sendBytes({0x05, 0x03, 0x00, 0xFF}) -- version ID
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
 	os.remove(COM_INPUT_WORK_FILE)
@@ -604,10 +605,33 @@ function com.setSwitch(id, state, forced)
 	com.sendBytes({(state and 1 or 0) + (forced and 16 or 0)})
 end
 
+---Returns the byte for a speed sent to the client. Since protocol 5.3, both the speed and the next speed are encoded the same way:
+--- - `0x00` - stop, `0x05`-`0x08` - Ms1, Ms2, Sz, S1a, `10`-`250` - the speed in km/h,
+--- - `0xFD` - dimmed (`Speed.DIM`), `0xFE` - Vmax (`math.huge`), `0xFF` - none.
+---In older versions, Vmax was `0x01` as the speed and `0xFF` as the next speed, and `0xFF` was also the dimmed state.
+---@param speed integer? The speed.
+---@return integer
+function com.speedToByte(speed)
+	if speed == nil then
+		return 0xFF
+	elseif speed == math.huge then
+		return 0xFE
+	elseif speed == Speed.DIM then
+		return 0xFD
+	end
+	assert(speed >= 0 and speed <= 250, "Speed out of range: " .. tostring(speed))
+	return speed
+end
+
+---Sends the state of a semaphore: its displayed speed and next speed, and its image.
+---@param id string The semaphore ID.
+---@param speed integer The displayed speed.
+---@param nextSpeed integer? The displayed speed on the next semaphore.
+---@param image string The image.
 function com.setSemaphore(id, speed, nextSpeed, image)
 	com.sendBytes({0x14})
 	com.sendBytes(com.getObjID(com_ids.semaphores, id))
-	com.sendBytes({speed == math.huge and 0x01 or speed, nextSpeed or 0xFF})
+	com.sendBytes({com.speedToByte(speed), com.speedToByte(nextSpeed)})
 	com.sendBytes({COM_IMAGES[image]})
 end
 
