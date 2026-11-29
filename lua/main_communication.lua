@@ -82,7 +82,10 @@ local COM_COMMANDS = {
 		---@param switch Switch The switch to be set.
 		---@param state boolean `true` for `+`, `false` for `-`.
 		execute = function(switch, state)
-			switch:setState(state)
+			local success = switch:setState(state)
+			if not success then
+				com.notify(string.format("Switch %s is forced. Unforce it with `ju %s` first.", switch.id, switch.id), NotificationColor.ORANGE)
+			end
 		end
 	},
 	ju = {
@@ -338,7 +341,8 @@ end
 function com.readCommands()
 	-- A leftover work file would make the move fail on Windows. It can only remain after an interrupted tick.
 	os.remove(COM_INPUT_WORK_FILE)
-	if not os.rename(COM_INPUT_FILE, COM_INPUT_WORK_FILE) then
+	local moved = os.rename(COM_INPUT_FILE, COM_INPUT_WORK_FILE)
+	if not moved then
 		-- No command file: the client has not sent anything since the last read.
 		return
 	end

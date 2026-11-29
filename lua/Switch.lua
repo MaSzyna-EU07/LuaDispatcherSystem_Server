@@ -39,11 +39,19 @@ end
 
 ---Sets the Switch state.
 ---The state is named like the switch events in the simulator: `true` dispatches the `<id>+` event and `false` dispatches `<id>-`.
+---A forced switch ("rozprucie") cannot be set until it is unforced: it stays in the position it has been forced into.
+---Returns `false` if the switch is forced and its state has not been changed.
 ---@param state boolean `true` for `+`, `false` for `-`.
+---@return boolean
 function Switch:setState(state)
+	if self.forced then
+		self:say("cannot be set to " .. (state and "+" or "-") .. ", the switch is forced", Severity.ERROR, 3)
+		return false
+	end
 	self.state = state
 	self:say("state=>"..tostring(state), Severity.INFO, 3)
 	self:refreshSim()
+	return true
 end
 
 function Switch:setForced(forced)

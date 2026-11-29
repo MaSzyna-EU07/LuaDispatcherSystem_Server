@@ -22,6 +22,7 @@ local function M(name, opts)
 		isPathModeAllowed = function() return true end,
 		isSwitch = function() return false end,
 		isDoubleSwitch = function() return false end,
+		isSwitchForced = function() return false end,
 		getNeighbor = function(self, dir) return self.nb[dir] end,
 		getPossibleTrackDirections = function(self, dirFrom)
 			if self.routes then

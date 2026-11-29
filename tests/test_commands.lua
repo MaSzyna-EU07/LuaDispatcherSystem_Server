@@ -10,7 +10,14 @@ local calls = {}
 local function record(...) table.insert(calls, {...}) end
 local function mock(kind, id)
 	return setmetatable({kind = kind, id = id}, {__index = function(self, method)
-		return function(obj, ...) record(kind .. ":" .. method, obj.id, ...) return (method == "pathfind" or method == "pathfindTiles") and {"itinerary"} or nil end
+		return function(obj, ...)
+			record(kind .. ":" .. method, obj.id, ...)
+			if method == "pathfind" or method == "pathfindTiles" then
+				return {"itinerary"}
+			end
+			-- A switch which is not forced can be set.
+			return method == "setState" or nil
+		end
 	end})
 end
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
