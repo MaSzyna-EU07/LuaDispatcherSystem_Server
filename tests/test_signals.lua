@@ -1,0 +1,138 @@
+-- Signals: the default next semaphore of automatic semaphores, the link to the previous semaphore, and the default switch position.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+require("lua.main_utils")
+_TileDB = require("lua.core.TileDatabase")()
+local Tile = require("lua.core.Tile")
+local SchematicIndex = require("lua.SchematicIndex")
+local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
+local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
+local Speed = require("lua.core.Enums.Speed")
+
+local logged = {}
+_Log = {write = function(text) table.insert(logged, tostring(text)) end}
+_Com = T.noop()
+_API = setmetatable({eventExists = function() return true end}, {__index = function() return function() end end})
+local Switch = require("lua.Switch")
+local Semaphore = require("lua.Semaphore")
+
+local switches, semaphores = {}, {}
+_Obj = {
+	getSwitch = function(_, id) return switches[id] end,
+	getSemaphore = function(_, id) return semaphores[id] end,
+	assertGetSemaphore = function(_, id) return assert(semaphores[id], id) end,
+}
+
+---Builds a one row schematic from the given tile IDs, with the given semaphore IDs on the semaphore tiles (x -> ID).
+local function build(ids, semaphoreIDs, switchID)
+	local schematic = {shortcut = "TEST", tiles = {}, w = #ids, h = 1}
+	function schematic:getTile(x, y) return self.tiles[x] and self.tiles[x][y] end
+	function schematic:assertGetTile(x, y) return assert(self:getTile(x, y)) end
+	for x = 1, #ids do
+		local t = Tile(schematic, x, 1)
+		t.id, t.trackID = ids[x], "T" .. x
+		if semaphoreIDs[x] then
+			t.semaphoreID = semaphoreIDs[x]
+			semaphores[semaphoreIDs[x]] = semaphores[semaphoreIDs[x]] or Semaphore(semaphoreIDs[x], {})
+		end
+		if t.id:find("^switch") then
+			t.switchID = switchID
+		end
+		schematic.tiles[x] = {t}
+	end
+	local index = SchematicIndex(schematic)
+	index.semaphores = {}
+	for x, id in pairs(semaphoreIDs) do index.semaphores[id] = schematic:getTile(x, 1) end
+	return schematic, index
+end
+
+---Generates the default next semaphore of the automatic semaphore `A` and returns it.
+local function nextOfA(ids, semaphoreIDs, switchState, switchFlip)
+	semaphores = {}
+	logged = {}
+	switches.J1 = Switch("J1")
+	switches.J1.state = switchState
+	local schematic, index = build(ids, semaphoreIDs, "J1")
+	for x = 1, #ids do
+		if schematic:getTile(x, 1).switchID then schematic:getTile(x, 1).switchFlip = switchFlip == true end
+	end
+	semaphores.A:setData({})
+	index:generateSemaphoreNextDefaults()
+	return semaphores.A.nextDefault
+end
+
+-- From right to left: the block semaphore A, a siding switch facing it (straight is "+", the siding goes down-left), the next semaphore B.
+--   T  >B  T  [J1]  T  A<
+local line = {"track-", "semaphore7", "track-", "switchL3", "track-", "semaphore7"}
+
+T.test("the next semaphore is found through a siding switch in its \"+\" position, whatever its current position", function()
+	assert(nextOfA(line, {[2] = "B", [6] = "A"}, true) == "B")
+	assert(nextOfA(line, {[2] = "B", [6] = "A"}, false) == "B", "a switch currently in \"-\"")
+end)
+
+T.test("a flipped switch has its \"+\" position on the other side", function()
+	-- The \"+\" position now leads to the siding, which goes off the schematic: the next semaphore is not known.
+	assert(nextOfA(line, {[2] = "B", [6] = "A"}, true, true) == Speed.STOP)
+end)
+
+T.test("a buffer means the next speed is stop", function()
+	assert(nextOfA({"buffer7", "track-", "track-", "semaphore7"}, {[4] = "A"}, true) == Speed.STOP)
+end)
+
+T.test("a dead end on a semaphore of the other direction is not linked, and it is reported", function()
+	assert(nextOfA({"semaphore3", "track-", "track-", "semaphore7"}, {[1] = "OTHER", [4] = "A"}, true) == Speed.STOP)
+	local reported = false
+	for _, text in ipairs(logged) do reported = reported or text:find("No next semaphore found for `A`", 1, true) ~= nil end
+	assert(reported)
+end)
+
+T.test("the PLUS policy of the track follower", function()
+	switches.J1 = Switch("J1")
+	switches.J1.state = false
+	local schematic = build(line, {}, "J1")
+	-- Through the switch from its common side: the "+" way.
+	local follower = TrackFollower(schematic:getTile(5, 1), 7)
+	follower:setSwitchPolicy(TrackFollowerSwitchPolicy.PLUS)
+	follower:step()
+	follower:step()
+	assert(follower:getTile() == schematic:getTile(3, 1), follower:getTile():getLocation())
+	-- The current position is followed by the normal policy instead.
+	follower = TrackFollower(schematic:getTile(5, 1), 7)
+	follower:step()
+	follower:step()
+	assert(follower:getTile() ~= schematic:getTile(3, 1))
+end)
+
+-------------------------------------------------- Previous semaphore
+T.test("unlinking does not drop the link of another semaphore, and replacing a live link is reported", function()
+	semaphores = {}
+	local a, b, z, other = Semaphore("A", {}), Semaphore("B", {}), Semaphore("Z", {}), Semaphore("O", {})
+	a:setNext(z)
+	logged = {}
+	b:setNext(z)
+	local reported = false
+	for _, text in ipairs(logged) do reported = reported or text:find("replaces A as the previous semaphore of Z", 1, true) ~= nil end
+	assert(z.prev == b and reported)
+	a:setNext(other)
+	assert(z.prev == b, "the link of B must stay")
+	-- B still leads to Z, so A taking it over is reported again.
+	logged = {}
+	a:setNext(z)
+	reported = false
+	for _, text in ipairs(logged) do reported = reported or text:find("replaces B", 1, true) ~= nil end
+	assert(z.prev == a and reported)
+	-- Once A leads elsewhere, Z has no previous semaphore, and linking another one is silent.
+	a:setNext(Speed.STOP)
+	assert(z.prev == nil)
+	logged = {}
+	other:setNext(z)
+	for _, text in ipairs(logged) do assert(not text:find("replaces", 1, true), text) end
+	assert(z.prev == other)
+end)
+
+-------------------------------------------------- Switches
+T.test("switches stand in the \"+\" position until they are set", function()
+	assert(Switch("J9").state == true)
+end)
+
+T.finish()

@@ -190,10 +190,18 @@ function Semaphore:setNext(next)
 	end
 	if self.next and type(self.next) == "table" then
 		self:say("no longer linked to " .. self.next.id, Severity.INFO, 3)
-		self.next.prev = nil
+		-- Another semaphore may have been linked to it since.
+		if self.next.prev == self then
+			self.next.prev = nil
+		end
 	end
 	if next and type(next) == "table" then
 		self:say("now linked to " .. next.id, Severity.INFO, 3)
+		-- Only one semaphore at a time should lead to a semaphore, as all ways to it go through the track in front of it.
+		-- If another one still does, it will not be refreshed when that semaphore changes its signal.
+		if next.prev and next.prev ~= self and next.prev.next == next then
+			self:say(string.format("replaces %s as the previous semaphore of %s, which will not refresh %s anymore", next.prev.id, next.id, next.prev.id), Severity.ERROR, 3)
+		end
 		next.prev = self
 	end
 	self.next = next

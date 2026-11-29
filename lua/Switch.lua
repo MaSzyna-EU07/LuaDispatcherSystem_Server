@@ -10,7 +10,8 @@ function Switch:new(id)
 	_Com.initSwitch(id)
 
 	self.id = id
-	self.state = false
+	-- Switches stand in the "+" (normal) position until they are set.
+	self.state = true
 	self.forced = false
 
 	self:init()

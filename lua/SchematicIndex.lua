@@ -4,6 +4,7 @@ local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
+local Speed = require("lua.core.Enums.Speed")
 
 ---Represents an index of a station schematic. Indexes a schematic, registers objects
 ---and stores a map of object names to tiles for pathfinding convenience.
@@ -220,12 +221,23 @@ function SchematicIndex:generateSemaphoreNextDefaults()
         local semaphore = _Obj:assertGetSemaphore(semaphoreID)
         if not tile:isSemaphoreControllable() and semaphore.nextDefault == math.huge then
             _Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO, 2)
-            -- Scan for the next semaphore.
+            -- Scan for the next semaphore. The switches are passed in their "+" (normal) position: on lines, these are the switches
+            -- of sidings within the block sections, locked in the position leading along the line.
             local follower = TrackFollower(tile, assert(tile:getSemaphoreDirection()))
-            follower:setSwitchPolicy(TrackFollowerSwitchPolicy.STOP_DIVERGING)
+            follower:setSwitchPolicy(TrackFollowerSwitchPolicy.PLUS)
             follower:stepUntil(function(stepTile) return stepTile:isSemaphore() and stepTile:getSemaphoreDirection() == follower.direction end)
-            _Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, follower:getTile().semaphoreID), Severity.INFO, 2)
-            semaphore:setNextDefault(follower:getTile().semaphoreID)
+            local found = follower:getTile()
+            if found ~= tile and found.semaphoreID and found:isSemaphore() and found:getSemaphoreDirection() == follower.direction then
+                _Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, found.semaphoreID), Severity.INFO, 2)
+                semaphore:setNextDefault(found.semaphoreID)
+            elseif found:isBuffer() then
+                _Log.write(string.format("Semaphore `%s` leads to a buffer at %s, its next speed is stop", semaphoreID, found:getLocation()), Severity.INFO, 2)
+                semaphore:setNextDefault(Speed.STOP)
+            else
+                -- The next semaphore is not known, so the safe assumption is that it displays a stop signal.
+                _Log.write(string.format("No next semaphore found for `%s`: the scan stopped at %s. It will assume the next one displays a stop signal. Set its next semaphore in the editor if needed.", semaphoreID, found:getLocation()), Severity.ERROR, 2)
+                semaphore:setNextDefault(Speed.STOP)
+            end
         end
     end
 end
