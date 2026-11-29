@@ -132,6 +132,8 @@ end
 ---Adds the specified vehicle to this track. Duplicates are ignored.
 ---@param vehicle TDynamicObject* The vehicle to be added to this track.
 function Track:addVehicle(vehicle)
+	-- Before the vehicle is counted, so that the tracker can tell whether the train has just entered this track.
+	_Obj.trainTracker:onVehicleEnter(self, vehicle)
 	self.vehicles[vehicle] = (self.vehicles[vehicle] or 0) + 1
 	_Com.incTrackVehicle(self.id, tostring(vehicle))
 	-- The timetable of a vehicle can change at any time (e.g. a new one is issued), so check it each time the vehicle moves.

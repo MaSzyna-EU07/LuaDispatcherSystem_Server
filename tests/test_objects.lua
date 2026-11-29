@@ -19,7 +19,7 @@ _API = {
 	eventDispatchIfExists = function() end,
 	trainGetName = function(_, vehicle) return trainNames[vehicle] end,
 }
-_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end}
+_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, trainTracker = {onVehicleEnter = function() end}}
 local Track = require("lua.Track")
 local Semaphore = require("lua.Semaphore")
 local Blockade = require("lua.Blockade")

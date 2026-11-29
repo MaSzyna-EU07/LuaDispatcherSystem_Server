@@ -3,6 +3,7 @@ local Tile = require("lua.core.Tile")
 local SchematicIndex = require("lua.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
+local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
@@ -90,8 +91,10 @@ end
 ---@param track2 string The ID of the destination track to pathfind to.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
+---@param head TrainHead? Where the front of the train is. If it is on the first track and its direction is known, the semaphore in front of the train is tried first.
+---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be tried as well, e.g. when the train can change direction there.
 ---@return Itinerary[]?
-function Schematic:pathfind(track1, track2, mode, ignoreOccupied)
+function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse)
 	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO, 1)
 	local track1Info = self.index:getTrack(track1)
 	local track2Info = self.index:getTrack(track2)
@@ -107,7 +110,7 @@ function Schematic:pathfind(track1, track2, mode, ignoreOccupied)
 		return nil
 	end
 	-- Attempt to pathfind from any of the semaphores on the starting track.
-	for i, tile in ipairs(self:getPathStartTiles(track1Info, mode)) do
+	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
 		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO, 1)
 		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied)
 		if itineraries then
@@ -163,6 +166,65 @@ function Schematic:getPathStartTiles(trackInfo, mode)
 		end
 	end
 	return tiles
+end
+
+---Returns the semaphore tiles on the given track which a path in the given mode can start from, the one in front of the train first.
+---If the direction of the train is not known, all of them are returned, in the same order as in `:getPathStartTiles()`.
+---If it is known, the semaphores behind the train are returned only if `allowReverse` is set.
+---@private
+---@param trackID string The ID of the track.
+---@param trackInfo TrackIndexData The track to get the semaphores from.
+---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
+---@param head TrainHead? Where the front of the train is.
+---@param allowReverse boolean? Whether the semaphores behind the train should be returned too.
+---@return Tile[]
+function Schematic:getPathStartTilesForTrain(trackID, trackInfo, mode, head, allowReverse)
+	local tiles = self:getPathStartTiles(trackInfo, mode)
+	if not head or head.track ~= trackID or not head.tile or head.tile.schematic ~= self then
+		self:say(string.format("Direction of the train on %s unknown, trying all semaphores", trackID), Severity.INFO, 3)
+		return tiles
+	end
+	local ahead = self:getSemaphoreTileAhead(trackInfo, head)
+	local result = {}
+	for i, tile in ipairs(tiles) do
+		if tile == ahead then
+			table.insert(result, 1, tile)
+		elseif allowReverse then
+			table.insert(result, tile)
+		end
+	end
+	self:say(string.format("Semaphore in front of the train on %s: %s, other ones %s", trackID, ahead and ahead.semaphoreID or "none", allowReverse and "allowed" or "skipped"), Severity.INFO, 3)
+	return result
+end
+
+---Returns the tile of the first semaphore guarding the track of the given train front, which the train is heading towards.
+---Follows the track from the boundary the train has entered it through, with the switches as they are now.
+---Returns `nil` if there is no such semaphore, e.g. when the track ends with a buffer or leads to another track without a semaphore.
+---@private
+---@param trackInfo TrackIndexData The track the front of the train is on.
+---@param head TrainHead Where the front of the train is. The `tile` and `dir` fields must be present.
+---@return Tile?
+function Schematic:getSemaphoreTileAhead(trackInfo, head)
+	local guarding = {}
+	for i, semaphore in ipairs(trackInfo.semaphores) do
+		guarding[semaphore.id] = true
+	end
+	local tile = assert(head.tile, "The direction of the train must be known")
+	local dir = assert(head.dir, "The direction of the train must be known")
+	local follower = TrackFollower(tile, dir)
+	for i = 1, 1000 do
+		-- The semaphore tile itself may already belong to the next track.
+		if tile:isSemaphore() and guarding[tile.semaphoreID] and tile:getSemaphoreDirection() == dir then
+			return tile
+		end
+		if tile.trackID and tile.trackID ~= head.track then
+			return nil
+		end
+		if not follower:step() then
+			return nil
+		end
+		tile, dir = follower:getTile(), follower.direction
+	end
 end
 
 ---Attempts to pathfind between two given tiles on this schematic with the given path mode.

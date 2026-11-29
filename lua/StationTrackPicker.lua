@@ -88,7 +88,7 @@ end
 ---@param tile2 Tile The tile to get to.
 ---@return boolean
 function StationTrackPicker:isReachable(tile1, tile2)
-    if tile1 == tile2 then
+    if _IsSameTrack(tile1, tile2) then
         return true
     end
     self.reachableCache[tile1] = self.reachableCache[tile1] or {}
@@ -101,6 +101,7 @@ end
 ---Returns the track tiles of the given timetable entry's station that the train can stop on, in the order they should be tried.
 ---The track specified in the timetable comes first, then the track the train is already standing on (if it belongs to this station),
 ---and then all other tracks of that station in random order.
+---The train is standing on a station track if the previous tile is on that track, not necessarily the same tile.
 ---@private
 ---@param entry TimetableEntry The timetable entry.
 ---@param prevTile Tile The tile the train is coming from (or is at right now).
@@ -116,7 +117,7 @@ function StationTrackPicker:getCandidates(entry, prevTile)
     local others = {}
     for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
         local stationTile = station.tracks[trackName]
-        if stationTile == prevTile then
+        if _IsSameTrack(stationTile, prevTile) then
             current = stationTile
         elseif stationTile ~= preferred then
             table.insert(others, stationTile)

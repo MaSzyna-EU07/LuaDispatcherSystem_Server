@@ -82,6 +82,39 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     return track and track:getTimetable()
 end
 
+---Returns the tile to start dispatching a train standing on the given tile from.
+---This is the first tile of the track at the front of the train, if the direction of the train is known and that track is on this schematic.
+---Otherwise, the given tile is returned.
+---@param tile Tile A tile the train is standing on.
+---@param timetable Timetable The timetable of the train.
+---@return Tile
+function Dispatcher:getTrainFrontTile(tile, timetable)
+    local head = _Obj.trainTracker:getHead(timetable.id)
+    if head and head.tile and head.tile.schematic == self.schematic then
+        return head.tile
+    end
+    return tile
+end
+
+---Returns whether the given train may change its direction on the given track, i.e. it has a stop on the station this track belongs to.
+---@param timetable Timetable The timetable of the train.
+---@param trackID string The track ID.
+---@return boolean
+function Dispatcher:canTrainReverseOn(timetable, trackID)
+    local trackInfo = self.schematic.index:getTrack(trackID)
+    local station = trackInfo and trackInfo.stationID
+    if not station then
+        return false
+    end
+    for i, entry in ipairs(timetable.stations) do
+        -- Arrival times are present only where the train stops.
+        if entry.name == station and entry.arrival and not entry.departureAct then
+            return true
+        end
+    end
+    return false
+end
+
 ---Returns a list of timetable entries to be dispatched towards for the given timetable, in the order of their servicing.
 ---Already serviced stations or stations where the train does not stop are omitted.
 ---@param timetable Timetable The timetable to source the station list from.
@@ -125,7 +158,7 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
                 _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
             end
             -- The train may already be standing on that track.
-            if stationTile ~= train.steps[#train.steps].tile then
+            if not _IsSameTrack(stationTile, train.steps[#train.steps].tile) then
                 table.insert(train.steps, {tile = stationTile})
             end
         end
@@ -230,8 +263,10 @@ function Dispatcher:dispatchStep(timetable)
         _Log.write(string.format("Tile %s has no track ID", tile2:getLocation()))
         return false
     end
-    -- TODO: Add `true` as the last argument after we figure out how to finish off half-completed steps.
-    local itineraries = self.schematic:pathfind(tile1.trackID, tile2.trackID, PathMode.TRAIN)
+    -- TODO: Add `true` as the `ignoreOccupied` argument after we figure out how to finish off half-completed steps.
+    -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
+    local head = _Obj.trainTracker:getHead(timetable.id)
+    local itineraries = self.schematic:pathfind(tile1.trackID, tile2.trackID, PathMode.TRAIN, nil, head, self:canTrainReverseOn(timetable, tile1.trackID))
     if not itineraries then
         _Log.write("Could not find the path!")
         return false
@@ -269,7 +304,7 @@ function Dispatcher:tick()
                 if timetableID then
                     local timetable = _Obj:getTimetable(timetableID)
                     if timetable then
-                        self:generateStepsForTrain(tile, timetable)
+                        self:generateStepsForTrain(self:getTrainFrontTile(tile, timetable), timetable)
                     end
                 end
             end

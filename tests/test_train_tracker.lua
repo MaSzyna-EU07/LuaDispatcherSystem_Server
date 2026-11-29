@@ -1,0 +1,230 @@
+-- Train direction: track boundaries, the front of a train from the order of entered tracks, and picking the semaphore in front of it.
+local T = dofile("tests/helper.lua")
+_TileDB = require("lua.core.TileDatabase")()
+require("lua.main_utils")
+local Tile = require("lua.core.Tile")
+local Schematic = require("lua.Schematic")
+local SchematicIndex = require("lua.SchematicIndex")
+local Dispatcher = require("lua.Dispatcher")
+local TrainTracker = require("lua.TrainTracker")
+local PathMode = require("lua.core.Enums.PathMode")
+
+-- A straight line from left to right, x = 1..9: track A (1-3), B (4-6), C (7-9).
+-- S_W on (3, 1) faces left and guards B; S_E on (7, 1) faces right and guards B.
+--   A    A   S_W<  B    B    B  >S_E  C    C
+local layout = {"track-", "track-", "semaphore7", "track-", "track-", "track-", "semaphore3", "track-", "track-"}
+local tracks = {"A", "A", "A", "B", "B", "B", "C", "C", "C"}
+local schematic = setmetatable({shortcut = "TEST", tiles = {}, w = 9, h = 1}, {__index = Schematic})
+schematic.say = function() end
+for x = 1, 9 do
+	local t = Tile(schematic, x, 1)
+	t.id, t.trackID = layout[x], tracks[x]
+	schematic.tiles[x] = {t}
+end
+local sW, sE = schematic:getTile(3, 1), schematic:getTile(7, 1)
+sW.semaphoreID, sW.semaphoreAllowTrain = "S_W", true
+sE.semaphoreID, sE.semaphoreAllowTrain = "S_E", true
+local index = SchematicIndex(schematic)
+index:generateBoundaries()
+index.tracks = {
+	A = {semaphores = {}, trainTarget = schematic:getTile(1, 1), stationID = "X"},
+	B = {semaphores = {{id = "S_W"}, {id = "S_E"}}, stationID = "X"},
+	C = {semaphores = {}, trainTarget = schematic:getTile(9, 1)},
+}
+index.semaphores = {S_W = sW, S_E = sE}
+schematic.index = index
+
+local clearTrack = {occupied = false, reserved = false, isClear = function() return true end}
+_Obj = {
+	getSchematicList = function() return {"TEST"} end,
+	getSchematic = function() return schematic end,
+	getTrack = function() return clearTrack end,
+	getSwitch = function() return nil end,
+	getSemaphore = function() return nil end,
+}
+_API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
+
+-------------------------------------------------- Boundaries
+T.test("boundaries between neighboring tracks, both ways", function()
+	local ab, ba = index:getBoundary("A", "B"), index:getBoundary("B", "A")
+	assert(ab.tile == schematic:getTile(4, 1) and ab.dir == 3)
+	assert(ba.tile == schematic:getTile(3, 1) and ba.dir == 7)
+	assert(index:getBoundary("B", "C").tile == sE and index:getBoundary("C", "B").dir == 7)
+	assert(index:getBoundary("A", "C") == nil and index:getBoundary("A", "A") == nil)
+end)
+
+-------------------------------------------------- Train tracker
+local trackObjects = {A = {id = "A", vehicles = {}}, B = {id = "B", vehicles = {}}, C = {id = "C", vehicles = {}}}
+local tracker
+---A vehicle axle enters a track, as in `Track:addVehicle()`.
+local function enter(trackID, vehicle)
+	local track = trackObjects[trackID]
+	tracker:onVehicleEnter(track, vehicle)
+	track.vehicles[vehicle] = (track.vehicles[vehicle] or 0) + 1
+end
+---A track gets free, as in `Track:free()`.
+local function free(trackID)
+	trackObjects[trackID].vehicles = {}
+end
+local function reset()
+	tracker = TrainTracker()
+	_Obj.trainTracker = tracker
+	for _, track in pairs(trackObjects) do track.vehicles = {} end
+	_Ticks = 0
+end
+local function head(id)
+	local h = tracker:getHead(id)
+	return h and string.format("%s %s %s", h.track, h.tile and h.tile.x or "-", h.dir or "-") or "none"
+end
+
+T.test("a train moving right: the front is the last newly entered track", function()
+	reset()
+	local v1, v2, v3 = {timetable = "R1"}, {timetable = "R1"}, {timetable = "R1"}
+	enter("A", v1); enter("A", v2); enter("A", v3)
+	assert(head("R1") == "A - -", head("R1"))
+	_Ticks = 5
+	enter("B", v1); enter("B", v1)
+	assert(head("R1") == "B 4 3", head("R1"))
+	_Ticks = 6
+	enter("B", v2)
+	assert(head("R1") == "B 4 3", "a vehicle behind the front must not move it")
+	_Ticks = 9
+	enter("C", v1)
+	assert(head("R1") == "C 7 3", head("R1"))
+end)
+
+T.test("a vehicle placed across two tracks does not give a direction", function()
+	reset()
+	local v1 = {timetable = "R2"}
+	enter("A", v1); enter("B", v1)
+	assert(head("R2") == "B - -", head("R2"))
+	_Ticks = 3
+	enter("C", v1)
+	assert(head("R2") == "C 7 3", head("R2"))
+end)
+
+T.test("a moving train quickly crossing a short track keeps its direction", function()
+	reset()
+	local v1 = {timetable = "R3"}
+	enter("A", v1)
+	_Ticks = 2
+	enter("B", v1)
+	enter("C", v1)
+	assert(head("R3") == "C 7 3", head("R3"))
+end)
+
+T.test("a train changing direction: the front moves to the other end", function()
+	reset()
+	local front, rear = {timetable = "R4"}, {timetable = "R4"}
+	enter("A", front); enter("A", rear)
+	_Ticks = 2
+	enter("B", front)
+	_Ticks = 3
+	enter("B", rear)
+	free("A")
+	assert(head("R4") == "B 4 3")
+	-- Going back to the left: the rear vehicle enters A first.
+	_Ticks = 20
+	enter("A", rear)
+	assert(head("R4") == "A 3 7", head("R4"))
+end)
+
+T.test("trains next to each other do not mix", function()
+	reset()
+	local x, y = {timetable = "X1"}, {timetable = "Y1"}
+	enter("A", x)
+	enter("C", y)
+	_Ticks = 4
+	enter("B", y)
+	assert(head("Y1") == "B 6 7" and head("X1") == "A - -", head("Y1") .. " / " .. head("X1"))
+end)
+
+T.test("vehicles without a timetable are tracked but have no front, a reissued timetable forgets the front", function()
+	reset()
+	local v = {timetable = "none"}
+	enter("A", v)
+	_Ticks = 1
+	enter("B", v)
+	assert(next(tracker.heads) == nil)
+	local w = {timetable = "R5"}
+	enter("A", w)
+	_Ticks = 2
+	enter("B", w)
+	assert(head("R5") == "B 4 3")
+	tracker:forgetTrain("R5")
+	assert(head("R5") == "none")
+end)
+
+T.test("Track:addVehicle feeds the tracker before counting the vehicle", function()
+	reset()
+	_Com = setmetatable({}, {__index = function() return function() end end})
+	_API.eventCreate = function() end
+	local Track = require("lua.Track")
+	local t1, t2 = Track("A"), Track("B")
+	trackObjects.A, trackObjects.B = t1, t2
+	local v = {timetable = "R6"}
+	t1:addVehicle(v)
+	_Ticks = 1
+	t2:addVehicle(v)
+	t2:addVehicle(v)
+	assert(head("R6") == "B 4 3" and t2.vehicles[v] == 2, head("R6"))
+	trackObjects.A, trackObjects.B = {id = "A", vehicles = {}}, {id = "B", vehicles = {}}
+end)
+
+-------------------------------------------------- Picking the start semaphore
+local function startIDs(head, allowReverse)
+	local ids = {}
+	for _, tile in ipairs(schematic:getPathStartTilesForTrain("B", index.tracks.B, PathMode.TRAIN, head, allowReverse)) do
+		table.insert(ids, tile.semaphoreID)
+	end
+	return table.concat(ids, ",")
+end
+local movingRight = {track = "B", tile = schematic:getTile(4, 1), dir = 3}
+local movingLeft = {track = "B", tile = schematic:getTile(6, 1), dir = 7}
+
+T.test("unknown direction: all semaphores in the index order", function()
+	assert(startIDs(nil, false) == "S_W,S_E")
+	assert(startIDs({track = "B"}, false) == "S_W,S_E")
+	assert(startIDs({track = "A", tile = schematic:getTile(3, 1), dir = 7}, false) == "S_W,S_E", "front on another track")
+end)
+
+T.test("known direction: the semaphore in front first, the ones behind only if reversing is allowed", function()
+	assert(startIDs(movingRight, false) == "S_E", startIDs(movingRight, false))
+	assert(startIDs(movingRight, true) == "S_E,S_W", startIDs(movingRight, true))
+	assert(startIDs(movingLeft, false) == "S_W", startIDs(movingLeft, false))
+	assert(startIDs(movingLeft, true) == "S_W,S_E")
+end)
+
+T.test("pathfind does not send a train backwards unless it can reverse there", function()
+	assert(schematic:pathfind("B", "A", PathMode.TRAIN, true, movingRight, false) == nil)
+	local itineraries = assert(schematic:pathfind("B", "A", PathMode.TRAIN, true, movingRight, true))
+	assert(itineraries[1].semaphore == "S_W")
+	assert(assert(schematic:pathfind("B", "C", PathMode.TRAIN, true, movingRight, false))[1].semaphore == "S_E")
+end)
+
+-------------------------------------------------- Dispatcher
+local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
+
+T.test("a train can reverse only on a station track where it stops", function()
+	local timetable = {id = "R7", stations = {{name = "X", arrival = 1, departure = 2}, {name = "Y", arrival = 3}}}
+	assert(dispatcher:canTrainReverseOn(timetable, "B") == true)
+	assert(dispatcher:canTrainReverseOn(timetable, "C") == false, "not a station track")
+	timetable.stations[1].arrival = nil
+	assert(dispatcher:canTrainReverseOn(timetable, "B") == false, "passing through")
+	timetable.stations[1].arrival, timetable.stations[1].departureAct = 1, 2
+	assert(dispatcher:canTrainReverseOn(timetable, "B") == false, "already departed")
+end)
+
+T.test("dispatching starts from the front of the train when its direction is known", function()
+	reset()
+	local stationTile = schematic:getTile(5, 1)
+	local v = {timetable = "R8"}
+	assert(dispatcher:getTrainFrontTile(stationTile, {id = "R8"}) == stationTile)
+	enter("A", v)
+	_Ticks = 1
+	enter("B", v)
+	assert(dispatcher:getTrainFrontTile(stationTile, {id = "R8"}) == schematic:getTile(4, 1))
+	assert(_IsSameTrack(stationTile, schematic:getTile(4, 1)) and not _IsSameTrack(stationTile, sE))
+end)
+
+T.finish()

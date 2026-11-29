@@ -6,6 +6,7 @@ local ServerTimetable = require("lua.ServerTimetable")
 local Track = require("lua.Track")
 local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
+local TrainTracker = require("lua.TrainTracker")
 
 ---@class Objects : Class
 ---@overload fun(): Objects
@@ -27,6 +28,8 @@ function Objects:new()
     self.switches = {}
     ---@type table<string, Semaphore>
     self.semaphores = {}
+    ---Knows where the trains are and which way they are going.
+    self.trainTracker = TrainTracker()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -71,6 +74,8 @@ end
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
     self.timetables[id] = ServerTimetable(id, data, startTime)
+    -- The train may go the other way with its new timetable.
+    self.trainTracker:forgetTrain(id)
     return self.timetables[id]
 end
 

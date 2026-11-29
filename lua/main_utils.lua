@@ -167,6 +167,14 @@ function _IsNoTimetableName(name)
 	return name == nil or noTimetableNames[name:lower()] == true
 end
 
+---Returns `true` if both tiles are the same tile or belong to the same track.
+---@param tile1 Tile The first tile.
+---@param tile2 Tile The second tile.
+---@return boolean
+function _IsSameTrack(tile1, tile2)
+	return tile1 == tile2 or (tile1.trackID ~= nil and tile1.trackID == tile2.trackID)
+end
+
 ---Tests some of the fundamentals of this program.
 function _Test()
 	_Log.write("Performing tests...")

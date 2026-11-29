@@ -38,6 +38,11 @@ function SchematicIndex:new(schematic)
     ---@alias RoutingInfo {traversable: boolean}
     ---@type table<string, table<string, RoutingInfo>>
     self.routingInfo = {}
+    ---The places where one track meets another, used to tell the direction of trains moving between them.
+    ---Example index: `self.boundaries.sta1_iz1.sta1_iz2`.
+    ---@alias TrackBoundary {tile: Tile, dir: integer} `tile` is the first tile of the second track, entered by moving in the direction `dir`.
+    ---@type table<string, table<string, TrackBoundary>>
+    self.boundaries = {}
 end
 
 ---Registers a switch into this index and also attempts to add it to the device list.
@@ -130,6 +135,8 @@ function SchematicIndex:generateIndex()
             end
         end
     end
+
+    self:generateBoundaries()
 
     -- Also, generate routing information.
     self:scanEntranceSemaphores()
@@ -278,6 +285,36 @@ function SchematicIndex:generateBlockades()
             end
         end
     end
+end
+
+---Finds the places where two different tracks meet: neighboring tiles connected by a track, with different track IDs.
+---Tracks connected through tiles without a track ID or through exits to other schematics are not registered.
+---If two tracks meet in more than one place, only the first one found is kept.
+---@private
+function SchematicIndex:generateBoundaries()
+    for x = 1, self.schematic.w do
+        for y = 1, self.schematic.h do
+            local tile = self.schematic:assertGetTile(x, y)
+            if tile.trackID then
+                for dir = 1, 8 do
+                    local neighbor = tile:hasTrackInDirection(dir) and tile:getNeighbor(dir)
+                    if neighbor and neighbor.trackID and neighbor.trackID ~= tile.trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) then
+                        local boundaries = self.boundaries[tile.trackID] or {}
+                        boundaries[neighbor.trackID] = boundaries[neighbor.trackID] or {tile = neighbor, dir = dir}
+                        self.boundaries[tile.trackID] = boundaries
+                    end
+                end
+            end
+        end
+    end
+end
+
+---Returns the place where a train moving from the first track enters the second one, or `nil` if these tracks do not meet on this schematic.
+---@param track1 string The track the train is leaving.
+---@param track2 string The track the train is entering.
+---@return TrackBoundary?
+function SchematicIndex:getBoundary(track1, track2)
+    return self.boundaries[track1] and self.boundaries[track1][track2]
 end
 
 ---Returns data about the given track. If the track does not exist in the index, returns `nil`.
