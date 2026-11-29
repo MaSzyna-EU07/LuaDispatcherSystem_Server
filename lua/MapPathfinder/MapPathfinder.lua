@@ -17,6 +17,9 @@ function MapPathfinder:new(start, target)
     self.start = start
     self.startInboundExit = nil
     self.startTile = nil -- The tile the train is on, used to check which exits it can reach if it does not come from any of them.
+    ---@type TrainHead?
+    self.startHead = nil -- Where the front of the train is, so that the check respects its direction.
+    self.startAllowReverse = false
     self.target = target
     self.targetTile = nil -- More precise information for the pathfinder
     self.speed = 160
@@ -64,8 +67,12 @@ end
 ---Sets the tile the train is on in the starting schematic.
 ---If the train does not come from any exit (no inbound exit is set), only the exits it can reach from this tile are considered.
 ---@param tile Tile? The tile the train is on.
-function MapPathfinder:setStartTile(tile)
+---@param head TrainHead? Where the front of the train is. If it is on the tile's track, the train must reach the exit going forward, unless `allowReverse` is set.
+---@param allowReverse boolean? Whether the train can go backwards from the tile.
+function MapPathfinder:setStartTile(tile, head, allowReverse)
     self.startTile = tile
+    self.startHead = head
+    self.startAllowReverse = allowReverse == true
 end
 
 ---Sets the target tile to target in the target schematic.
@@ -219,7 +226,7 @@ function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
         -- The train is starting here. If we know where it stands, it must be able to get to that exit.
         if schematic == self.start and self.startTile then
             local tileOut = schematic.index:getExit(exitOut)
-            return tileOut ~= nil and schematic:doesPathExist({self.startTile, tileOut}, self.mode)
+            return tileOut ~= nil and schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, self.startAllowReverse)
         end
         return true
     end

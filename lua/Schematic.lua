@@ -129,8 +129,10 @@ end
 ---@param track2 string? The ID of the destination track to pathfind to.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
+---@param head TrainHead? Where the front of the train is, if the train is on the first track. Restricts the semaphores like in `:pathfind()`.
+---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be used as well.
 ---@return boolean
-function Schematic:canReach(track1, track2, mode, ignoreOccupied)
+function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowReverse)
 	local track1Info = track1 and self.index:getTrack(track1)
 	local track2Info = track2 and self.index:getTrack(track2)
 	if not track1Info or not track2Info then
@@ -140,7 +142,7 @@ function Schematic:canReach(track1, track2, mode, ignoreOccupied)
 	if not target then
 		return false
 	end
-	for i, tile in ipairs(self:getPathStartTiles(track1Info, mode)) do
+	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
 		local pathfinder = Pathfinder(tile, target)
 		pathfinder:setMode(mode)
 		pathfinder:setIgnoreOccupied(ignoreOccupied == true)
@@ -180,7 +182,10 @@ end
 ---@return Tile[]
 function Schematic:getPathStartTilesForTrain(trackID, trackInfo, mode, head, allowReverse)
 	local tiles = self:getPathStartTiles(trackInfo, mode)
-	if not head or head.track ~= trackID or not head.tile or head.tile.schematic ~= self then
+	if not head then
+		return tiles
+	end
+	if head.track ~= trackID or not head.tile or head.tile.schematic ~= self then
 		self:say(string.format("Direction of the train on %s unknown, trying all semaphores", trackID), Severity.INFO, 3)
 		return tiles
 	end
@@ -279,10 +284,12 @@ end
 ---All provided tiles must be a part of this schematic.
 ---@param tiles Tile[] A list of tiles to find a path through.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
+---@param head TrainHead? Where the front of the train is, if the train is on the first tile's track. Restricts the start of the path like in `:pathfind()`.
+---@param allowReverse boolean? If the direction of the train is known, whether it can start backwards.
 ---@return boolean
-function Schematic:doesPathExist(tiles, mode)
+function Schematic:doesPathExist(tiles, mode, head, allowReverse)
 	self:say(string.format("Checking whether path exists between the following tiles: %s", _StrTileList(tiles)))
-	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID then
+	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head then
 		-- Try a more general example by using the index.
 		local routingInfo = self.index:getRoutingInfo(tiles[1].warpID, tiles[2].warpID)
 		local result = routingInfo and routingInfo.traversable or false
@@ -294,7 +301,9 @@ function Schematic:doesPathExist(tiles, mode)
 	for i = 1, #tiles - 1 do
 		local tile1 = tiles[i]
 		local tile2 = tiles[i + 1]
-		if not self:canReach(tile1.trackID, tile2.trackID, mode, true) then
+		-- The direction of the train matters only where it is now.
+		local startHead = i == 1 and head or nil
+		if not self:canReach(tile1.trackID, tile2.trackID, mode, true, startHead, allowReverse) then
 			self:say(string.format("No path found between %s and %s! The answer is: no!", tile1:getLocation(), tile2:getLocation()))
 			return false
 		end

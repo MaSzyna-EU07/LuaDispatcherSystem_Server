@@ -128,7 +128,7 @@ local function mapSetup(reachable)
 		return {warpID = id, getWarpDestination = function() return {schematic = target, warpID = warpID} end}
 	end
 	local exits = {W = exitTile("W", "T_E"), E = exitTile("E", "T_W")}
-	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, getTrack = function() return nil end}
 	start.doesPathExist = function(_, tiles) return reachable[tiles[2].warpID] == true end
 	return start, target, exits
 end
@@ -152,6 +152,7 @@ end)
 
 T.test("Dispatcher: the exit for a train standing at its first station is reachable from its track", function()
 	local Dispatcher = require("lua.Dispatcher")
+	_Obj = {trainTracker = {getHead = function() return nil end}}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}

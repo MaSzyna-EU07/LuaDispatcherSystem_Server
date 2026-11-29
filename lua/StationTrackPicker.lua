@@ -8,7 +8,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---
 ---The track specified in the timetable is preferred. If it is missing or cannot be reached, another track of that station is picked instead.
 ---If no track of a station fits, that station is skipped.
----If even the exit cannot be reached, the tracks are picked as if there was no exit.
+---If even the exit cannot be reached, the tracks are picked as if there was no exit, and `exitReachable` is set to `false`.
+---If the direction of the train is known, the first move from the start tile must respect it (see `:setStartDirection()`).
 ---@class StationTrackPicker : Class
 ---@overload fun(schematic: Schematic, startTile: Tile, entries: TimetableEntry[], exitTile: Tile?): StationTrackPicker
 local StationTrackPicker = Class:derive("StationTrackPicker")
@@ -33,6 +34,21 @@ function StationTrackPicker:new(schematic, startTile, entries, exitTile)
     ---The picked tiles, keyed by the entry index. Skipped stations have no tile.
     ---@type table<integer, Tile>
     self.picked = {}
+    ---Whether the exit can be reached after the picked tracks. Set by `:pick()`.
+    self.exitReachable = true
+    ---Where the front of the train is, and whether it can go backwards from the start tile.
+    ---@type TrainHead?
+    self.startHead = nil
+    self.startAllowReverse = false
+end
+
+---Sets the direction of the train on the start tile, so that the first move respects it like the dispatching will.
+---Must be called before `:pick()`.
+---@param head TrainHead? Where the front of the train is.
+---@param allowReverse boolean Whether the train can go backwards from the start tile.
+function StationTrackPicker:setStartDirection(head, allowReverse)
+    self.startHead = head
+    self.startAllowReverse = allowReverse
 end
 
 ---Picks the station tiles and returns them, keyed by the timetable entry index.
@@ -41,7 +57,9 @@ end
 function StationTrackPicker:pick()
     self.picked = {}
     self.deadEnds = {}
+    self.exitReachable = true
     if not self:pickFrom(1, self.startTile, self.exitTile) then
+        self.exitReachable = false
         _Log.write(string.format("Exit %s cannot be reached from %s, picking station tracks without it", self.exitTile and self.exitTile:getLocation() or "none", self.startTile:getLocation()), Severity.ERROR)
         -- The reachability cache stays valid, as it does not depend on the target.
         self.picked = {}
@@ -93,7 +111,8 @@ function StationTrackPicker:isReachable(tile1, tile2)
     end
     self.reachableCache[tile1] = self.reachableCache[tile1] or {}
     if self.reachableCache[tile1][tile2] == nil then
-        self.reachableCache[tile1][tile2] = self.schematic:doesPathExist({tile1, tile2}, PathMode.TRAIN)
+        local head = tile1 == self.startTile and self.startHead or nil
+        self.reachableCache[tile1][tile2] = self.schematic:doesPathExist({tile1, tile2}, PathMode.TRAIN, head, self.startAllowReverse)
     end
     return self.reachableCache[tile1][tile2]
 end

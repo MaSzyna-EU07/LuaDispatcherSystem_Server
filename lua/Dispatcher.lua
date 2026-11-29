@@ -153,7 +153,14 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
     -- TODO: What about passing through the schematic multiple times?
     -- TODO: There should be a pool of tiles to pick from in case our track is occupied but the track next to it is free!
     local entries = self:getStationListForTimetable(timetable)
-    local stationTiles = StationTrackPicker(self.schematic, tile, entries, exitTile):pick()
+    local picker = StationTrackPicker(self.schematic, tile, entries, exitTile)
+    picker:setStartDirection(self:getTrainHeadOnTile(tile, timetable), self:canTrainReverseOn(timetable, tile.trackID))
+    local stationTiles = picker:pick()
+    if exitTile and not picker.exitReachable then
+        -- A step which can never be dispatched would hold the train on its last station forever.
+        _Log.write(string.format("Exit %s cannot be reached through the picked station tracks, the train %s will not be dispatched out of this schematic", exitTile:getLocation(), timetable.id), Severity.ERROR)
+        exitTile = nil
+    end
     for i, entry in ipairs(entries) do
         local stationTile = stationTiles[i]
         if not stationTile then
@@ -240,6 +247,17 @@ function Dispatcher:getTrainOrder()
     return ids
 end
 
+---Returns where the front of the given train is, if it is on the track of the given tile. Otherwise, returns `nil`.
+---@param tile Tile The tile the train is standing on.
+---@param timetable Timetable The timetable of the train.
+---@return TrainHead?
+function Dispatcher:getTrainHeadOnTile(tile, timetable)
+    local head = _Obj.trainTracker:getHead(timetable.id)
+    if head and head.track == tile.trackID then
+        return head
+    end
+end
+
 ---Returns the exit tile for the specified train to go towards.
 ---Returns `nil` if the tile cannot be found or this is the last station.
 ---@param tile Tile The tile the train is coming from (or currently at).
@@ -261,7 +279,7 @@ function Dispatcher:getExitTileForTrain(tile, timetable)
     -- Make sure to consider only exits that this schematic can physically find the path to.
     -- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
     pathfinder:setInboundExit(tile.warpID)
-    pathfinder:setStartTile(tile)
+    pathfinder:setStartTile(tile, self:getTrainHeadOnTile(tile, timetable), self:canTrainReverseOn(timetable, tile.trackID))
     -- Fetch the target tile on the target schematic.
     -- TODO: Select the penultimate one in case the last one doesn't work?
     -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?

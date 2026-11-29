@@ -202,6 +202,31 @@ T.test("pathfind does not send a train backwards unless it can reverse there", f
 	assert(assert(schematic:pathfind("B", "C", PathMode.TRAIN, true, movingRight, false))[1].semaphore == "S_E")
 end)
 
+T.test("reachability checks for planning respect the direction of a standing train", function()
+	assert(schematic:canReach("B", "A", PathMode.TRAIN, true) == true, "unknown direction")
+	assert(schematic:canReach("B", "A", PathMode.TRAIN, true, movingRight, false) == false)
+	assert(schematic:canReach("B", "A", PathMode.TRAIN, true, movingRight, true) == true)
+	assert(schematic:canReach("B", "C", PathMode.TRAIN, true, movingRight, false) == true)
+	local onB, onA = schematic:getTile(5, 1), schematic:getTile(1, 1)
+	assert(schematic:doesPathExist({onB, onA}, PathMode.TRAIN, movingRight, false) == false)
+	assert(schematic:doesPathExist({onB, onA}, PathMode.TRAIN, movingRight, true) == true)
+end)
+
+T.test("station tracks are picked in the direction of a standing train", function()
+	local StationTrackPicker = require("lua.StationTrackPicker")
+	local onB, onA = schematic:getTile(5, 1), schematic:getTile(1, 1)
+	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}}}
+	local function pick(head, allowReverse)
+		local picker = StationTrackPicker(schematic, onB, {{name = "W"}}, nil)
+		picker:setStartDirection(head, allowReverse)
+		return picker:pick()[1]
+	end
+	assert(pick(movingRight, false) == nil, "the station behind the train must be skipped")
+	assert(pick(movingRight, true) == onA)
+	assert(pick(movingLeft, false) == onA)
+	index.stations = {}
+end)
+
 -------------------------------------------------- Dispatcher
 local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
 

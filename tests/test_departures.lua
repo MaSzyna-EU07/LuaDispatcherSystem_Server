@@ -140,4 +140,18 @@ T.test("a train standing on the picked station track departs from there", functi
 	assert(#steps == 2 and steps[1].entry == stop and steps[2].entry == nil, "steps: " .. #steps)
 end)
 
+T.test("no step to the exit if it cannot be reached through the picked station tracks", function()
+	local d = newDispatcher()
+	local stTile = tile("st1", "X")
+	schematic.index.stations = {X = {tracks = {["1"] = stTile}, platforms = {}}}
+	d.getExitTileForTrain = function() return tile("exitE") end
+	local reachable = schematic.doesPathExist
+	schematic.doesPathExist = function(_, tiles) return tiles[2].trackID ~= "exitE" end
+	local timetable = {id = "R7", stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end}
+	d:generateStepsForTrain(tile("exitW"), timetable)
+	schematic.doesPathExist = reachable
+	local steps = d.trains.R7.steps
+	assert(#steps == 2 and steps[2].tile.trackID == "st1", "steps: " .. #steps)
+end)
+
 T.finish()
