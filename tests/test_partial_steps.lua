@@ -1,0 +1,125 @@
+-- A partially dispatched step: the rest of the route is set later, starting from the semaphore where the dispatched part ends.
+local T = dofile("tests/helper.lua")
+_TileDB = require("lua.core.TileDatabase")()
+require("lua.main_enums")
+require("lua.main_utils")
+local Time = require("lua.core.Time")
+local Tile = require("lua.core.Tile")
+local Schematic = require("lua.Schematic")
+local SchematicIndex = require("lua.SchematicIndex")
+local Dispatcher = require("lua.Dispatcher")
+
+-- A straight line from left to right, x = 1..12. The train stands on A and goes to D.
+--   A    A   >S1  B    B   >S2  C    C    D    D   >S3  E
+-- Itinerary 1: S1 -> S2 over B, itinerary 2: S2 -> S3 over C and D.
+local layout = {"track-", "track-", "semaphore3", "track-", "track-", "semaphore3", "track-", "track-", "track-", "track-", "semaphore3", "track-"}
+local trackIDs = {"A", "A", "B", "B", "B", "C", "C", "C", "D", "D", "E", "E"}
+local schematic = setmetatable({shortcut = "TEST", tiles = {}, w = 12, h = 1}, {__index = Schematic})
+schematic.say = function() end
+for x = 1, 12 do
+	local t = Tile(schematic, x, 1)
+	t.id, t.trackID = layout[x], trackIDs[x]
+	schematic.tiles[x] = {t}
+end
+local semaphoreTiles = {S1 = schematic:getTile(3, 1), S2 = schematic:getTile(6, 1), S3 = schematic:getTile(11, 1)}
+for id, t in pairs(semaphoreTiles) do
+	t.semaphoreID, t.semaphoreAllowTrain = id, true
+end
+local index = SchematicIndex(schematic)
+index.tracks = {
+	A = {semaphores = {{id = "S1"}}},
+	D = {semaphores = {}, trainTarget = schematic:getTile(9, 1)},
+}
+index.semaphores = {S1 = semaphoreTiles.S1, S2 = semaphoreTiles.S2, S3 = semaphoreTiles.S3}
+schematic.index = index
+
+local tracks, semaphores = {}, {}
+local function reset()
+	for _, id in ipairs({"A", "B", "C", "D", "E"}) do
+		tracks[id] = {
+			id = id, occupied = false, reserved = false,
+			isClear = function(self) return not (self.occupied or self.reserved) end,
+			reserve = function(self) self.reserved = true end,
+			getTimetable = function() return nil end,
+		}
+	end
+	for _, id in ipairs({"S1", "S2", "S3"}) do
+		semaphores[id] = {
+			id = id, stop = true, cleared = 0,
+			isStop = function(self) return self.stop end,
+			setW24 = function() end,
+			setSpeed = function(self) self.stop = false; self.cleared = self.cleared + 1 end,
+		}
+	end
+end
+_Obj = {
+	getTrack = function(_, id) return tracks[id] end,
+	assertGetTrack = function(_, id) return assert(tracks[id]) end,
+	getSwitch = function() return nil end,
+	getSemaphore = function(_, id) return semaphores[id] end,
+	assertGetSemaphore = function(_, id) return assert(semaphores[id]) end,
+	trainTracker = {getHead = function() return nil end},
+}
+local notifications = {}
+_Com = {notify = function(text) table.insert(notifications, text) end}
+
+local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
+local timetable = {id = "R1", stations = {}}
+local function newTrain()
+	dispatcher.trains = {R1 = {steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}, step = 1}}
+	return dispatcher.trains.R1
+end
+
+T.test("the dispatched part is kept and the rest is set from its end semaphore", function()
+	reset()
+	local train = newTrain()
+	-- S2 cannot start a route now (it is not showing a stop signal), so only the first itinerary goes through.
+	semaphores.S2.stop = false
+	assert(dispatcher:dispatchStep(timetable) == false)
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S2", tostring(train.steps[1].resumeSemaphore))
+	assert(semaphores.S1.cleared == 1 and tracks.B.reserved and not tracks.C.reserved)
+	-- Still blocked: nothing changes, and S1 is not set again.
+	assert(dispatcher:dispatchStep(timetable) == false)
+	assert(train.steps[1].resumeSemaphore == "S2" and semaphores.S1.cleared == 1)
+	-- The train runs over B and stops at S2. A route from A would now be blocked by the train itself.
+	tracks.B.reserved, tracks.B.occupied = false, true
+	semaphores.S1.stop = true
+	semaphores.S2.stop = true
+	assert(dispatcher:dispatchStep(timetable) == true)
+	assert(train.step == 2 and train.steps[1].resumeSemaphore == nil)
+	assert(semaphores.S2.cleared == 1 and semaphores.S1.cleared == 1 and tracks.C.reserved and tracks.D.reserved)
+end)
+
+T.test("continuing the route does not wait for the departure again", function()
+	reset()
+	local train = newTrain()
+	semaphores.S2.stop = false
+	dispatcher:dispatchStep(timetable)
+	-- The step now waits for a departure far away, and the train is no longer on its track.
+	train.steps[1].entry = {name = "X", arrival = Time.hm(10, 0), departure = Time.hm(23, 0)}
+	_CurrentTime = Time.hm(10, 0)
+	semaphores.S2.stop = true
+	assert(dispatcher:dispatchStep(timetable) == true and train.step == 2)
+end)
+
+T.test("a missing resume semaphore starts the step over", function()
+	reset()
+	local train = newTrain()
+	train.steps[1].resumeSemaphore = "GONE"
+	assert(dispatcher:dispatchStep(timetable) == true)
+	assert(train.step == 2 and semaphores.S1.cleared == 1 and semaphores.S2.cleared == 1)
+end)
+
+T.test("dispatchItineraries reports how many itineraries have been dispatched", function()
+	reset()
+	local itineraries = assert(schematic:pathfind("A", "D", require("lua.core.Enums.PathMode").TRAIN))
+	assert(#itineraries == 2 and itineraries[1].semaphore == "S1" and itineraries[2].semaphore == "S2")
+	semaphores.S1.stop = false
+	local success, count = schematic:dispatchItineraries(itineraries)
+	assert(success == false and count == 0)
+	semaphores.S1.stop = true
+	success, count = schematic:dispatchItineraries(itineraries)
+	assert(success == true and count == 2)
+end)
+
+T.finish()

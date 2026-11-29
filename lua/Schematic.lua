@@ -259,25 +259,27 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied)
 end
 
 ---Reserves all tracks, sets all switches and displays a clear signal on the semaphore.
----Returns `true` if all itineraries have been successfully dispatched, `false` otherwise.
+---Returns `true` if all itineraries have been successfully dispatched, `false` otherwise,
+---and the number of itineraries which have been dispatched.
 ---@param itineraries Itinerary[] The list of itineraries to be dispatched.
----@return boolean
+---@return boolean, integer
 function Schematic:dispatchItineraries(itineraries)
     local dispatched = 0
     for i, itinerary in ipairs(itineraries) do
-        -- Itineraries are dispatched only until the first failing one, so that we aren't left with a partially dispatched route.
+        -- Itineraries are dispatched in order until the first one which cannot be dispatched,
+        -- so that the dispatched part always starts where the train is. The rest starts on the semaphore where that part ends.
         if not itinerary:canBeDispatched() then
             if dispatched == 0 then
                 _Com.notify("None of the itineraries could be dispatched... Check log for details.", NotificationColor.RED)
             else
                 _Com.notify(string.format("Dispatched only %s out of %s itineraries! Check log for details.", dispatched, #itineraries), NotificationColor.ORANGE)
             end
-            return false
+            return false, dispatched
         end
         itinerary:dispatch()
         dispatched = dispatched + 1
     end
-	return true
+	return true, dispatched
 end
 
 ---Returns `true` if the schematic can find a path between all tiles in this order.

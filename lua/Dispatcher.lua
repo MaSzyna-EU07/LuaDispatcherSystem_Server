@@ -11,7 +11,8 @@ local Dispatcher = Class:derive("Dispatcher")
 
 ---@alias Train {steps: TrainStep[], step: integer}
 ---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
----@alias TrainStep {tile: Tile, entry: TimetableEntry?}
+---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
+---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?}
 
 ---How many seconds before the departure time the route leading out of a station track is set.
 ---The dispatcher ticks every 5-30 seconds and the simulation time is known with a minute precision, so it should not be shorter.
@@ -340,7 +341,8 @@ function Dispatcher:dispatchStep(timetable)
         return false
     end
     -- TODO: Probably we should secure ourselves in case some tracks don't have an ID assigned?
-    local tile1 = train.steps[train.step].tile
+    local step = train.steps[train.step]
+    local tile1 = step.tile
     if not tile1.trackID then
         _Log.write(string.format("Tile %s has no track ID", tile1:getLocation()))
         return false
@@ -350,23 +352,41 @@ function Dispatcher:dispatchStep(timetable)
         _Log.write(string.format("Tile %s has no track ID", tile2:getLocation()))
         return false
     end
-    local ready, reason = self:isStepReady(train, timetable)
-    if not ready then
-        _Log.write(string.format("Train %s not dispatched further: %s", timetable.id, reason), Severity.INFO)
-        return false
+    local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
+    if step.resumeSemaphore and not resumeTile then
+        _Log.write(string.format("Semaphore %s to continue the route of train %s from is gone, starting the step over", step.resumeSemaphore, timetable.id), Severity.ERROR)
+        step.resumeSemaphore = nil
     end
-    -- TODO: Add `true` as the `ignoreOccupied` argument after we figure out how to finish off half-completed steps.
-    -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
-    local head = _Obj.trainTracker:getHead(timetable.id)
-    local itineraries = self.schematic:pathfind(tile1.trackID, tile2.trackID, PathMode.TRAIN, nil, head, self:canTrainReverseOn(timetable, tile1.trackID))
+    local itineraries
+    if resumeTile then
+        -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
+        -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
+        -- The departure has been allowed already, so the step is not checked for being ready again.
+        local trackInfo = self.schematic.index:getTrack(tile2.trackID)
+        local target = trackInfo and trackInfo.trainTarget
+        itineraries = target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN)
+    else
+        local ready, reason = self:isStepReady(train, timetable)
+        if not ready then
+            _Log.write(string.format("Train %s not dispatched further: %s", timetable.id, reason), Severity.INFO)
+            return false
+        end
+        -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
+        -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
+        local head = _Obj.trainTracker:getHead(timetable.id)
+        itineraries = self.schematic:pathfind(tile1.trackID, tile2.trackID, PathMode.TRAIN, nil, head, self:canTrainReverseOn(timetable, tile1.trackID))
+    end
     if not itineraries then
         _Log.write("Could not find the path!")
         return false
     end
-    local success = self.schematic:dispatchItineraries(itineraries)
-    -- TODO: Partial step fulfillment could stop the entire thing, because the just reserved path might block itself from advancing further!
+    local success, dispatched = self.schematic:dispatchItineraries(itineraries)
     if success then
+        step.resumeSemaphore = nil
         train.step = train.step + 1
+    elseif dispatched > 0 then
+        step.resumeSemaphore = itineraries[dispatched + 1].semaphore
+        _Log.write(string.format("Route of train %s set up to semaphore %s, the rest will be set from there", timetable.id, step.resumeSemaphore), Severity.INFO)
     end
     return success
 end
