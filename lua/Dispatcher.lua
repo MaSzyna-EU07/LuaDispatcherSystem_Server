@@ -9,7 +9,11 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---@overload fun(schematic: Schematic): Dispatcher
 local Dispatcher = Class:derive("Dispatcher")
 
----@alias Train {steps: TrainStep[], step: integer}
+---A train on the dispatcher's list.
+---`timetable` is the timetable the steps have been planned for, `entered` tells whether the train has been on this schematic,
+---`approachExit` is the exit it has been seen approaching when it was registered, if any,
+---and `dispatchedSemaphores` are the semaphores of the routes set for it.
+---@alias Train {timetable: Timetable, steps: TrainStep[], step: integer, entered: boolean, approachExit: string?, dispatchedSemaphores: string[]}
 ---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
 ---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
 ---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?}
@@ -145,7 +149,7 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
     end
     _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
     ---@type Train
-    local train = {steps = {}, step = 1}
+    local train = {timetable = timetable, steps = {}, step = 1, entered = false, approachExit = tile.warpID, dispatchedSemaphores = {}}
     -- The first step is always at the train.
     table.insert(train.steps, {tile = tile})
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
@@ -381,6 +385,9 @@ function Dispatcher:dispatchStep(timetable)
         return false
     end
     local success, dispatched = self.schematic:dispatchItineraries(itineraries)
+    for i = 1, dispatched do
+        table.insert(train.dispatchedSemaphores, itineraries[i].semaphore)
+    end
     if success then
         step.resumeSemaphore = nil
         train.step = train.step + 1
@@ -391,19 +398,93 @@ function Dispatcher:dispatchStep(timetable)
     return success
 end
 
+---Returns whether any vehicle of the given train is on any track of this schematic.
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function Dispatcher:isTrainOnSchematic(timetableID)
+    for trackID, _ in pairs(self.schematic.index.tracks) do
+        local track = _Obj:getTrack(trackID)
+        if track then
+            for vehicle, _ in pairs(track.vehicles) do
+                if _API:trainGetName(vehicle) == timetableID then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+---Returns why the given train should be removed from the dispatcher, or `nil` if it should stay.
+---The second value is `true` if the train is removed before it could use all the routes planned for it.
+---@param timetableID string The timetable ID of the train.
+---@param train Train The train.
+---@param approaching table<string, string> The timetable IDs of the trains approaching each exit, keyed by the exit ID.
+---@return string?, boolean?
+function Dispatcher:getRemovalReason(timetableID, train, approaching)
+    local timetable = _Obj:getTimetable(timetableID)
+    if not timetable then
+        return "its timetable does not exist", true
+    end
+    if timetable ~= train.timetable then
+        return "its timetable has been issued again", true
+    end
+    if timetable:isFinished() then
+        return "its timetable is finished", false
+    end
+    if train.entered then
+        if not self:isTrainOnSchematic(timetableID) then
+            return "it has left the schematic", train.step < #train.steps
+        end
+    elseif train.approachExit and approaching[train.approachExit] ~= timetableID then
+        return "it is no longer approaching exit " .. train.approachExit, true
+    end
+end
+
+---Removes the trains which are gone or no longer need dispatching here: see `:getRemovalReason()`.
+---The routes already set for a train removed early are not cancelled, as the train may still be using them.
+---Instead, the semaphores which still display a signal for them are reported.
+---@param approaching table<string, string> The timetable IDs of the trains approaching each exit, keyed by the exit ID.
+function Dispatcher:removeGoneTrains(approaching)
+    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
+        local train = self.trains[timetableID]
+        train.entered = train.entered or self:isTrainOnSchematic(timetableID)
+        local reason, early = self:getRemovalReason(timetableID, train, approaching)
+        if reason then
+            self:removeTrain(timetableID)
+            _Log.write(string.format("Train %s removed from schematic %s: %s", timetableID, self.schematic.shortcut, reason), early and Severity.ERROR or Severity.INFO)
+            local leftSet = {}
+            for j, semaphoreID in ipairs(train.dispatchedSemaphores) do
+                local semaphore = _Obj:getSemaphore(semaphoreID)
+                if early and semaphore and not semaphore:isStop() then
+                    table.insert(leftSet, semaphoreID)
+                end
+            end
+            if #leftSet > 0 then
+                local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))
+                _Log.write(text, Severity.ERROR)
+                _Com.notify(text, NotificationColor.ORANGE)
+            end
+        end
+    end
+end
+
 ---Ticks the dispatcher logic.
 function Dispatcher:tick()
     _Log.write("   Ticked schematic: " .. self.schematic.name)
     -- Find out the trains that are coming or on the station and need generating a plan (step list).
     -- Coming trains:
+    ---@type table<string, string>
+    local approaching = {}
     for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.exits)) do
-        local tile = self.schematic.index:assertGetExit(exitID)
-        local timetableID = self:getApproachingTrainTimetableForExit(tile)
-        if timetableID then
-            local timetable = _Obj:getTimetable(timetableID)
-            if timetable then
-                self:generateStepsForTrain(tile, timetable)
-            end
+        approaching[exitID] = self:getApproachingTrainTimetableForExit(self.schematic.index:assertGetExit(exitID))
+    end
+    -- Remove the trains which are gone first, so that a train with a timetable issued again gets a new plan right away.
+    self:removeGoneTrains(approaching)
+    for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.exits)) do
+        local timetable = approaching[exitID] and _Obj:getTimetable(approaching[exitID])
+        if timetable then
+            self:generateStepsForTrain(self.schematic.index:assertGetExit(exitID), timetable)
         end
     end
     -- Trains already here (only when starting the scenery or spawning a train because they don't come from nowhere lol)
@@ -422,15 +503,10 @@ function Dispatcher:tick()
             end
         end
     end
-    -- Dispatch trains for which we've got a plan (step list), and remove any finished timetables.
+    -- Dispatch trains for which we've got a plan (step list).
     -- The trains which depart earlier go first, so that they get the routes they share with the other trains.
     for i, timetableID in ipairs(self:getTrainOrder()) do
-        local timetable = _Obj:assertGetTimetable(timetableID)
-        if timetable:isFinished() then
-            self:removeTrain(timetableID)
-        else
-            self:dispatchTrain(timetable)
-        end
+        self:dispatchTrain(self.trains[timetableID].timetable)
     end
 end
 

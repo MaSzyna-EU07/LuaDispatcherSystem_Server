@@ -1,0 +1,190 @@
+-- The life of a train in a dispatcher: registered when approaching or standing, removed when it has left, did not come, or got a new timetable.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+require("lua.main_utils")
+local Time = require("lua.core.Time")
+local Dispatcher = require("lua.Dispatcher")
+
+-- A schematic with two exits (W, E) and one station track between them: exitW -> st1 -> exitE.
+local tracks, timetables, semaphores, approaching, notifications = {}, {}, {}, {}, {}
+local function tile(trackID, extra)
+	local t = {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return tracks[trackID] end}
+	for k, v in pairs(extra or {}) do t[k] = v end
+	return t
+end
+local exitW, exitE = tile("exitW", {warpID = "W"}), tile("exitE", {warpID = "E"})
+local station = tile("st1", {stationName = "X", stationTrack = "1"})
+local routes
+local schematic = {
+	shortcut = "TEST", name = "Test",
+	index = {
+		tracks = {exitW = {}, st1 = {stationID = "X"}, exitE = {}},
+		exits = {W = exitW, E = exitE},
+		stations = {X = {tracks = {["1"] = station}, platforms = {}}},
+		assertGetExit = function(self, id) return self.exits[id] end,
+		getTrack = function(self, id) return self.tracks[id] end,
+	},
+	pathfind = function(_, from, to) return {{semaphore = "S_" .. from, route = from .. "->" .. to}} end,
+	dispatchItineraries = function(_, itineraries)
+		for _, it in ipairs(itineraries) do
+			table.insert(routes, it.route)
+			semaphores[it.semaphore].stop = false
+		end
+		return true, #itineraries
+	end,
+	doesPathExist = function() return true end,
+}
+_Obj = {
+	getTimetable = function(_, id) return timetables[id] end,
+	getTrack = function(_, id) return tracks[id] end,
+	getSemaphore = function(_, id) return semaphores[id] end,
+	trainTracker = {getHead = function() return nil end},
+}
+_API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
+_Com = {notify = function(text) table.insert(notifications, text) end}
+
+local dispatcher
+local function reset()
+	routes, notifications, approaching, timetables = {}, {}, {}, {}
+	for _, id in ipairs({"exitW", "st1", "exitE"}) do
+		tracks[id] = {id = id, vehicles = {}, getTimetable = function(self)
+			for vehicle in pairs(self.vehicles) do return vehicle.timetable end
+		end}
+		semaphores["S_" .. id] = {isStop = function(self) return self.stop end, stop = true}
+	end
+	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
+	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end
+	dispatcher.getExitTileForTrain = function() return exitE end
+end
+---Creates a timetable stopping at X from 10:20 to 10:25, or passing it without a stop.
+local function timetable(id, stop)
+	local entry = {name = "X", arrival = stop and Time.hm(10, 20) or nil, departure = stop and Time.hm(10, 25) or Time.hm(10, 20)}
+	local t = {id = id, stations = {{name = "A", departure = Time.hm(10, 0)}, entry, {name = "B", arrival = Time.hm(10, 40)}}}
+	t.isFinished = function(self) return self.stations[3].arrivalAct ~= nil end
+	timetables[id] = t
+	return t
+end
+local function place(trackID, vehicle) tracks[trackID].vehicles = vehicle and {[vehicle] = 1} or {} end
+
+T.test("a stopping train stays until it has left the schematic", function()
+	reset()
+	timetable("R1", true)
+	local v = {timetable = "R1"}
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R1"
+	dispatcher:tick()
+	assert(dispatcher.trains.R1 and table.concat(routes, ",") == "exitW->st1", table.concat(routes, ","))
+	-- Entering: no longer seen approaching, but on the schematic.
+	approaching.W = nil
+	place("exitW", v)
+	dispatcher:tick()
+	assert(dispatcher.trains.R1 and dispatcher.trains.R1.entered)
+	place("exitW"); place("st1", v)
+	_CurrentTime = Time.hm(10, 24)
+	dispatcher:tick()
+	assert(table.concat(routes, ",") == "exitW->st1,st1->exitE" and dispatcher.trains.R1.step == 3)
+	place("st1"); place("exitE", v)
+	dispatcher:tick()
+	assert(dispatcher.trains.R1, "still on the exit track")
+	place("exitE")
+	dispatcher:tick()
+	assert(dispatcher.trains.R1 == nil, "left the schematic")
+	assert(#notifications == 0)
+end)
+
+T.test("a passing train dispatched before it arrives is not removed until it has left", function()
+	reset()
+	timetable("R2", false)
+	local v = {timetable = "R2"}
+	approaching.W = "R2"
+	dispatcher:tick()
+	assert(table.concat(routes, ",") == "exitW->exitE", table.concat(routes, ","))
+	dispatcher:tick()
+	assert(dispatcher.trains.R2 and #routes == 1, "kept while approaching, nothing planned again")
+	approaching.W = nil
+	place("exitW", v)
+	dispatcher:tick()
+	place("exitW")
+	dispatcher:tick()
+	assert(dispatcher.trains.R2 == nil)
+end)
+
+T.test("a train which does not come is removed, and the routes set for it are reported", function()
+	reset()
+	timetable("R3", true)
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R3"
+	dispatcher:tick()
+	assert(dispatcher.trains.R3)
+	approaching.W = nil
+	dispatcher:tick()
+	assert(dispatcher.trains.R3 == nil)
+	assert(#notifications == 1 and notifications[1]:find("S_exitW", 1, true), notifications[1])
+	-- If the route has been used or cancelled meanwhile, nothing is reported.
+	reset()
+	timetable("R3", true)
+	approaching.W = "R3"
+	dispatcher:tick()
+	semaphores.S_exitW.stop = true
+	approaching.W = nil
+	dispatcher:tick()
+	assert(dispatcher.trains.R3 == nil and #notifications == 0)
+end)
+
+T.test("a timetable issued again gets a new plan right away", function()
+	reset()
+	local old = timetable("R4", true)
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R4"
+	dispatcher:tick()
+	local new = timetable("R4", true)
+	assert(new ~= old)
+	dispatcher:tick()
+	assert(dispatcher.trains.R4 and dispatcher.trains.R4.timetable == new, "planned again with the new timetable")
+	assert(#notifications == 1 and notifications[1]:find("S_exitW", 1, true), "the route set for the old plan is reported")
+end)
+
+T.test("a train whose timetable does not exist is removed", function()
+	reset()
+	timetable("R7", true)
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R7"
+	dispatcher:tick()
+	timetables.R7 = nil
+	local reason, early = dispatcher:getRemovalReason("R7", dispatcher.trains.R7, approaching)
+	assert(reason == "its timetable does not exist" and early == true, tostring(reason))
+	dispatcher:tick()
+	assert(dispatcher.trains.R7 == nil and #notifications == 1)
+end)
+
+T.test("a train coming back after leaving is planned again", function()
+	reset()
+	timetable("R5", false)
+	local v = {timetable = "R5"}
+	approaching.W = "R5"
+	dispatcher:tick()
+	approaching.W = nil
+	place("exitW", v)
+	dispatcher:tick()
+	place("exitW")
+	dispatcher:tick()
+	assert(dispatcher.trains.R5 == nil)
+	approaching.E = "R5"
+	dispatcher:tick()
+	assert(dispatcher.trains.R5 and dispatcher.trains.R5.approachExit == "E")
+end)
+
+T.test("a finished timetable removes the train", function()
+	reset()
+	local t = timetable("R6", true)
+	local v = {timetable = "R6"}
+	place("st1", v)
+	_CurrentTime = Time.hm(10, 0)
+	dispatcher:tick()
+	assert(dispatcher.trains.R6 and dispatcher.trains.R6.entered == false)
+	t.stations[3].arrivalAct = Time.hm(10, 40)
+	dispatcher:tick()
+	assert(dispatcher.trains.R6 == nil and #notifications == 0)
+end)
+
+T.finish()

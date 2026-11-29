@@ -22,7 +22,7 @@ local schematic = {
 		stations = {},
 	},
 	pathfind = function(_, from, to) return {from .. "->" .. to} end,
-	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1]) return true end,
+	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1]) return true, #itineraries end,
 	doesPathExist = function() return true end,
 }
 _Obj = {trainTracker = {getHead = function() return nil end}}
@@ -33,7 +33,7 @@ end
 ---Registers a train with the given steps (track ID and timetable entry pairs) and returns its timetable.
 local function train(dispatcher, id, steps, stations)
 	local timetable = {id = id, stations = stations}
-	local t = {steps = {}, step = 1}
+	local t = {steps = {}, step = 1, timetable = timetable, entered = false, dispatchedSemaphores = {}}
 	for _, s in ipairs(steps) do
 		table.insert(t.steps, {tile = tile(s[1], stationTracks[s[1]]), entry = s[2]})
 	end

@@ -66,7 +66,7 @@ _Com = {notify = function(text) table.insert(notifications, text) end}
 local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
 local timetable = {id = "R1", stations = {}}
 local function newTrain()
-	dispatcher.trains = {R1 = {steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}, step = 1}}
+	dispatcher.trains = {R1 = {steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}, step = 1, timetable = timetable, entered = true, dispatchedSemaphores = {}}}
 	return dispatcher.trains.R1
 end
 
