@@ -134,6 +134,9 @@ end
 function Track:addVehicle(vehicle)
 	self.vehicles[vehicle] = (self.vehicles[vehicle] or 0) + 1
 	_Com.incTrackVehicle(self.id, tostring(vehicle))
+	-- The timetable of a vehicle can change at any time (e.g. a new one is issued), so check it each time the vehicle moves.
+	local timetableID = _API:trainGetName(vehicle)
+	_Com.setVehicleTimetable(tostring(vehicle), not _IsNoTimetableName(timetableID) and timetableID or nil)
 	self:say("Added vehicle " .. tostring(vehicle) .. ", now " .. tostring(self.vehicles[vehicle]))
 end
 
@@ -169,7 +172,7 @@ end
 function Track:getTimetable()
 	for vehicle, _ in pairs(self.vehicles) do
 		local name = _API:trainGetName(vehicle)
-		if name then
+		if not _IsNoTimetableName(name) then
 			return name
 		end
 	end

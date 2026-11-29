@@ -65,8 +65,51 @@ function Timetable:new(id, data, startTime)
 
     _Log.write("- Stations:")
     self:examine()
+    self:sendToClient()
 
     _Log.write(string.format("Created timetable `%s`!", id))
+end
+
+---Sends the whole timetable to the client.
+function Timetable:sendToClient()
+    _Com.setTimetable(self.id, self.category, self.name, self.line, #self.stations)
+    for i, station in ipairs(self.stations) do
+        _Com.setTimetableStop(self.id, i, station)
+        if station.arrivalAct or station.departureAct then
+            _Com.setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
+        end
+    end
+    _Com.setTimetableCurrentStop(self.id, self.currentStation)
+end
+
+---The progress of a timetable at some point: the current stop index and the actual times of all stops.
+---@alias TimetableProgressSnapshot {currentStation: integer, times: {arrivalAct: Time?, departureAct: Time?}[]}
+
+---Returns the current progress of this timetable: the actual times of all stops and the current stop index.
+---Pass it to `:sendProgressChanges()` after changing the progress to send only what has changed to the client.
+---@private
+---@return TimetableProgressSnapshot
+function Timetable:getProgressSnapshot()
+    local snapshot = {currentStation = self.currentStation, times = {}}
+    for i, station in ipairs(self.stations) do
+        snapshot.times[i] = {arrivalAct = station.arrivalAct, departureAct = station.departureAct}
+    end
+    return snapshot
+end
+
+---Sends the progress of this timetable which has changed since the given snapshot was taken to the client.
+---@private
+---@param snapshot TimetableProgressSnapshot The snapshot from `:getProgressSnapshot()`.
+function Timetable:sendProgressChanges(snapshot)
+    for i, station in ipairs(self.stations) do
+        local times = snapshot.times[i]
+        if station.arrivalAct ~= times.arrivalAct or station.departureAct ~= times.departureAct then
+            _Com.setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
+        end
+    end
+    if self.currentStation ~= snapshot.currentStation then
+        _Com.setTimetableCurrentStop(self.id, self.currentStation)
+    end
 end
 
 ---Returns the name of the first station in this timetable.
@@ -90,6 +133,7 @@ end
 ---Executed when a train with this timetable enters the specified track by its ID.
 ---@param trackID string The track ID.
 function Timetable:onTrackBusy(trackID)
+    local snapshot = self:getProgressSnapshot()
     -- This might be the train entering or leaving the station. Look for a station ID attached to this track... somewhere.
     local stationID = nil
     for i, schematicID in ipairs(_Obj:getSchematicList()) do
@@ -139,6 +183,7 @@ function Timetable:onTrackBusy(trackID)
     end
     self:say("Ping!")
     self:examine()
+    self:sendProgressChanges(snapshot)
 end
 
 ---Prints the current state of this timetable to the simulation log file.

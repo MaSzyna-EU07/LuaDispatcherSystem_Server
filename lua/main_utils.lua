@@ -156,6 +156,17 @@ function _SanitizeASCII(str)
 	return sanitized
 end
 
+---Timetable names (lowercase) which the simulator uses for trains without a timetable.
+local noTimetableNames = {[""] = true, none = true, rozklad = true}
+
+---Returns `true` if the given timetable name, as returned by the simulator, means that the train has no timetable.
+---The check is case-insensitive.
+---@param name string? The timetable name.
+---@return boolean
+function _IsNoTimetableName(name)
+	return name == nil or noTimetableNames[name:lower()] == true
+end
+
 ---Tests some of the fundamentals of this program.
 function _Test()
 	_Log.write("Performing tests...")
@@ -184,5 +195,10 @@ function _Test()
 	assert(_Time.timeToStr(Time.hms(9, 14, 18)) == "9.14.3")
 	assert(_Time.timeToStr(Time.hms(23, 2, 14)) == "23.02.2")
 	assert(_Time.timeToStr(Time.dhms(1, 0, 0, 5)) == "0.00")
+	assert(_IsNoTimetableName(nil))
+	assert(_IsNoTimetableName(""))
+	assert(_IsNoTimetableName("none"))
+	assert(_IsNoTimetableName("Rozklad"))
+	assert(not _IsNoTimetableName("ROJ55101"))
 	_Log.write("Tests complete!")
 end

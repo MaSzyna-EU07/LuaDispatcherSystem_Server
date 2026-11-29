@@ -266,7 +266,10 @@ local com_buffer = "" -- Log buffer. If `com_file` is `nil`, this will be popula
 ---Example index: `com_ids.tracks.sta1_iz2.id`
 ---@alias ComIDTable table<string, {id: integer}>
 ---@type table<string, ComIDTable>
-local com_ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}}
+local com_ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}, timetables = {}}
+---The last timetable name sent for each vehicle, so that `setVehicleTimetable` is only sent when it changes.
+---@type table<string, string|false>
+local com_vehicleTimetables = {}
 local com_counters = {}
 
 function com.init(scenario)
@@ -279,7 +282,7 @@ function com.init(scenario)
 	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO, 1)
 	com.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-	com.sendBytes({0x05, 0x00, 0x00, 0xFF}) -- version ID
+	com.sendBytes({0x05, 0x01, 0x00, 0xFF}) -- version ID
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
 	_CreateLoopEvent("tick_com", com.tick, COM_IO_INTERVAL)
@@ -543,6 +546,15 @@ function com.initVehicle(name)
 	com.initObject(0xF6, com_ids.vehicles, "vehicle", name)
 end
 
+---Registers a timetable by its name (train number), unless it has already been registered.
+---A timetable which is issued again under the same name keeps its ID.
+---@param name string The timetable name, e.g. `"ROJ55101"`.
+function com.initTimetable(name)
+	if not com_ids.timetables[name] then
+		com.initObject(0xF7, com_ids.timetables, "timetable", name)
+	end
+end
+
 function com.setTrack(id, occupied, reserved)
 	com.sendBytes({0x12})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
@@ -590,12 +602,92 @@ function com.decTrackVehicle(id, vehicleID)
 	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
 end
 
-function com.newTimetable(id, name, category, line)
-	
+---Converts a time into a list of three bytes: the number of seconds since 00:00 of day 0. Fractions of a second are dropped.
+---`nil`, as well as times which do not fit (before day 0 or after about 194 days), become `{0xFF, 0xFF, 0xFF}`.
+---@param time Time? The time to be converted.
+---@return [integer, integer, integer]
+function com.timeToBytes(time)
+	local n = time and math.floor(time:getInt())
+	if not n or n < 0 or n >= 0xFFFFFF then
+		if n then
+			_Log.write("[COMMUNICATION] Time out of range: " .. tostring(time), Severity.ERROR, 1)
+		end
+		return {0xFF, 0xFF, 0xFF}
+	end
+	return {math.floor(n / 65536), math.floor(n / 256) % 256, n % 256}
 end
 
-function com.newTimetableStop(timetableID, station)
-	
+---(Re)creates a timetable on the client side, with `stopCount` empty stops. Any previous stops of this timetable are removed.
+---Registers the timetable if necessary. The stops should be sent with `com.setTimetableStop()` afterwards.
+---@param id string The timetable name (train number).
+---@param category string? The train category.
+---@param name string? The train name.
+---@param line string? The train line.
+---@param stopCount integer The number of stops in this timetable.
+function com.setTimetable(id, category, name, line, stopCount)
+	com.initTimetable(id)
+	com.sendBytes({0x30})
+	com.sendBytes(com.getObjID(com_ids.timetables, id))
+	com.sendText(category or "")
+	com.sendText(name or "")
+	com.sendText(line or "")
+	com.sendBytes({stopCount})
+end
+
+---Sends the planned data of a single timetable stop.
+---@param id string The timetable name (train number).
+---@param index integer The stop index, starting from 1.
+---@param entry TimetableEntry The stop data.
+function com.setTimetableStop(id, index, entry)
+	com.sendBytes({0x31})
+	com.sendBytes(com.getObjID(com_ids.timetables, id))
+	com.sendBytes({index})
+	com.sendText(entry.name)
+	com.sendText(entry.track or "")
+	com.sendBytes(com.timeToBytes(entry.arrival))
+	com.sendBytes(com.timeToBytes(entry.departure))
+	com.sendBytes({entry.speed and math.min(entry.speed, 255) or 0})
+	com.sendText(entry.km and tostring(entry.km) or "")
+	com.sendBytes({entry.tracks or 0})
+end
+
+---Sends the actual arrival and departure times of a single timetable stop.
+---@param id string The timetable name (train number).
+---@param index integer The stop index, starting from 1.
+---@param arrivalAct Time? The actual arrival time, if the train has arrived.
+---@param departureAct Time? The actual departure time, if the train has departed.
+function com.setTimetableStopProgress(id, index, arrivalAct, departureAct)
+	com.sendBytes({0x32})
+	com.sendBytes(com.getObjID(com_ids.timetables, id))
+	com.sendBytes({index})
+	com.sendBytes(com.timeToBytes(arrivalAct))
+	com.sendBytes(com.timeToBytes(departureAct))
+end
+
+---Sends the index of the stop the train is currently at or heading to.
+---@param id string The timetable name (train number).
+---@param index integer The stop index, starting from 1.
+function com.setTimetableCurrentStop(id, index)
+	com.sendBytes({0x33})
+	com.sendBytes(com.getObjID(com_ids.timetables, id))
+	com.sendBytes({index})
+end
+
+---Tells the client which timetable the given vehicle has. Only sent when it changes.
+---If the server does not know the timetable's data (e.g. it comes from the scenario file), only its name is registered.
+---@param vehicleID string The vehicle ID.
+---@param timetableID string? The timetable name (train number), or `nil` if the vehicle has no timetable.
+function com.setVehicleTimetable(vehicleID, timetableID)
+	if com_vehicleTimetables[vehicleID] == (timetableID or false) then
+		return
+	end
+	com_vehicleTimetables[vehicleID] = timetableID or false
+	if timetableID then
+		com.initTimetable(timetableID)
+	end
+	com.sendBytes({0x34})
+	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
+	com.sendBytes(com.getObjID(com_ids.timetables, timetableID))
 end
 
 function com.print(message)
