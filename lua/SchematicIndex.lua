@@ -288,7 +288,8 @@ function SchematicIndex:generateBlockades()
 end
 
 ---Finds the places where two different tracks meet: neighboring tiles connected by a track, with different track IDs.
----Tracks connected through tiles without a track ID or through exits to other schematics are not registered.
+---Tracks connected through tiles without a track ID are not registered.
+---Tracks meeting at the exits to other schematics are found by `:getBoundary()` when asked, as the other schematic may not be loaded yet.
 ---If two tracks meet in more than one place, only the first one found is kept.
 ---@private
 function SchematicIndex:generateBoundaries()
@@ -309,12 +310,26 @@ function SchematicIndex:generateBoundaries()
     end
 end
 
----Returns the place where a train moving from the first track enters the second one, or `nil` if these tracks do not meet on this schematic.
+---Returns the place where a train moving from the first track enters the second one, or `nil` if these tracks do not meet.
+---The first track must be on this schematic. The second one may be on another schematic, behind an exit of this one.
 ---@param track1 string The track the train is leaving.
 ---@param track2 string The track the train is entering.
 ---@return TrackBoundary?
 function SchematicIndex:getBoundary(track1, track2)
-    return self.boundaries[track1] and self.boundaries[track1][track2]
+    local boundary = self.boundaries[track1] and self.boundaries[track1][track2]
+    if boundary then
+        return boundary
+    end
+    -- Look for exit boundaries at runtime.
+    for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
+        local tile = self.exits[exitID]
+        local destination = tile.trackID == track1 and tile.warp and tile.warpTargetID and tile:getWarpDestination()
+        if destination and destination.trackID == track2 then
+            -- The exit direction of the destination tile leads into its schematic.
+            local dir = destination:getWarpExitDirection()
+            return dir and {tile = destination, dir = dir}
+        end
+    end
 end
 
 ---Returns data about the given track. If the track does not exist in the index, returns `nil`.

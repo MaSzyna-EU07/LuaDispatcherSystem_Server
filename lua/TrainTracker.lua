@@ -9,15 +9,19 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---This also handles trains changing direction: the next track they enter is on the other end of the train.
 ---
 ---Only the `:inc` events are used, because the `:dec` events are not reliable yet (see `Track:free()`).
+---A vehicle enters a track only when it is not counted on it yet: the axles of a vehicle moving between the parts
+---of the same track send more `:inc` events for it, also after the vehicle has entered the next track.
+---
+---In practice, only the vehicle with the driver has the timetable name, so the front of a train is where that vehicle is.
 ---@class TrainTracker : Class
 ---@overload fun(): TrainTracker
 local TrainTracker = Class:derive("TrainTracker")
 
 ---Where the front of a train is: the track it has entered last, and the track it came from, if known.
 ---@alias TrainHeadData {track: string, from: string?}
----Where the front of a train is: the track it has entered last, and if the direction is known,
+---Where the front of a train is: the track it has entered last, the track it came from (if known), and if the direction is known,
 ---the boundary it has entered that track through (`tile`, the first tile of the track, entered by moving in the direction `dir`).
----@alias TrainHead {track: string, tile: Tile?, dir: integer?}
+---@alias TrainHead {track: string, from: string?, tile: Tile?, dir: integer?}
 ---A track entered by a vehicle and the value of `_Ticks` at that moment.
 ---@alias TrainTrackerEntry {track: string, tick: integer}
 
@@ -38,13 +42,12 @@ end
 ---@param track Track The track.
 ---@param vehicle TDynamicObject* The vehicle.
 function TrainTracker:onVehicleEnter(track, vehicle)
-    local entries = self.vehicleTracks[vehicle] or {}
-    self.vehicleTracks[vehicle] = entries
-    local last = entries[#entries]
-    if last and last.track == track.id then
-        -- Another axle of the vehicle on the same track.
+    if track.vehicles[vehicle] then
+        -- The vehicle is on this track already: another of its axles, or an axle moving between the parts of this track.
         return
     end
+    local entries = self.vehicleTracks[vehicle] or {}
+    self.vehicleTracks[vehicle] = entries
     local timetableID = _API:trainGetName(vehicle)
     if _IsNoTimetableName(timetableID) then
         timetableID = nil
@@ -134,7 +137,7 @@ function TrainTracker:getHead(timetableID)
     end
     -- The boundary is looked up each time, as the schematics and their tiles are recreated when they are reloaded.
     local boundary = data.from and self:findBoundary(data.from, data.track)
-    return {track = data.track, tile = boundary and boundary.tile, dir = boundary and boundary.dir}
+    return {track = data.track, from = data.from, tile = boundary and boundary.tile, dir = boundary and boundary.dir}
 end
 
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.

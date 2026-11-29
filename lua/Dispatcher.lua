@@ -12,8 +12,8 @@ local Dispatcher = Class:derive("Dispatcher")
 ---A train on the dispatcher's list.
 ---`timetable` is the timetable the steps have been planned for, `entered` tells whether the train has been on this schematic,
 ---`approachExit` is the exit it has been seen approaching when it was registered, if any,
----and `dispatchedSemaphores` are the semaphores of the routes set for it.
----@alias Train {timetable: Timetable, steps: TrainStep[], step: integer, entered: boolean, approachExit: string?, dispatchedSemaphores: string[]}
+---`lastSeenApproaching` is when it has been last seen approaching that exit, and `dispatchedSemaphores` are the semaphores of the routes set for it.
+---@alias Train {timetable: Timetable, steps: TrainStep[], step: integer, entered: boolean, approachExit: string?, lastSeenApproaching: Time?, dispatchedSemaphores: string[]}
 ---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
 ---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
 ---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?}
@@ -21,6 +21,10 @@ local Dispatcher = Class:derive("Dispatcher")
 ---How many seconds before the departure time the route leading out of a station track is set.
 ---The dispatcher ticks every 5-30 seconds and the simulation time is known with a minute precision, so it should not be shorter.
 local DEPARTURE_LEAD = 60
+---How many seconds an approaching train may be out of sight before it is considered not coming.
+---Trains disappear for a moment between the controlled tracks, e.g. when passing a track without a track circuit.
+---The simulation time is known with a minute precision, so the actual time is 1-2 minutes.
+local APPROACH_TIMEOUT = 120
 
 ---Creates a Dispatcher, which dispatches routes on a schematic during the simulation.
 ---@param schematic Schematic The schematic which owns this dispatcher.
@@ -84,12 +88,38 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     local follower = TrackFollower(tile, _Dir.invertDir(dir))
     -- Abort the scan if the switch is switched the other way, so we don't "slide" into another path.
     follower:setSwitchForceStop(true)
-    follower:stepUntil(function(scanTile) return scanTile:isTrackOccupied() or (scanTile:isSwitch() and not scanTile:isTrackReserved()) end)
+    -- Remember the track passed before the one the scan stops on, to tell whether the train found there is coming or leaving.
+    local prevTrackID, curTrackID = nil, tile.trackID
+    follower:stepUntil(function(scanTile)
+        if scanTile.trackID and scanTile.trackID ~= curTrackID then
+            prevTrackID, curTrackID = curTrackID, scanTile.trackID
+        end
+        return scanTile:isTrackOccupied() or (scanTile:isSwitch() and not scanTile:isTrackReserved())
+    end)
     -- The moment of truth. Did we catch the rabbit?
     local foundTile = follower:getTile()
     local track = foundTile:getTrack()
     --_Log.write(string.format("Landed on tile %s, track: %s", foundTile:getLocation(), foundTile:getTrack()))
-    return track and track:getTimetable()
+    if not track then
+        return nil
+    end
+    local timetableID = track:getTimetable()
+    if timetableID and prevTrackID and self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
+        return nil
+    end
+    return timetableID
+end
+
+---Returns `true` if the front of the given train is on the given track and it has come there from the other given track.
+---Used to tell apart a train leaving through an exit from a train approaching it.
+---If the direction of the train is not known, returns `false`.
+---@param timetableID string The timetable ID of the train.
+---@param trackID string The track the train has been found on.
+---@param prevTrackID string The track next to it, on the side of this schematic.
+---@return boolean
+function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID)
+    local head = _Obj.trainTracker:getHead(timetableID)
+    return head ~= nil and head.track == trackID and head.from == prevTrackID
 end
 
 ---Returns the tile to start dispatching a train standing on the given tile from.
@@ -149,7 +179,7 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
     end
     _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
     ---@type Train
-    local train = {timetable = timetable, steps = {}, step = 1, entered = false, approachExit = tile.warpID, dispatchedSemaphores = {}}
+    local train = {timetable = timetable, steps = {}, step = 1, entered = false, approachExit = tile.warpID, lastSeenApproaching = tile.warpID and _CurrentTime, dispatchedSemaphores = {}}
     -- The first step is always at the train.
     table.insert(train.steps, {tile = tile})
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
@@ -434,11 +464,29 @@ function Dispatcher:getRemovalReason(timetableID, train, approaching)
     end
     if train.entered then
         if not self:isTrainOnSchematic(timetableID) then
-            return "it has left the schematic", train.step < #train.steps
+            -- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
+            return "it has left the schematic", train.step < #train.steps and #train.dispatchedSemaphores > 0
         end
-    elseif train.approachExit and approaching[train.approachExit] ~= timetableID then
-        return "it is no longer approaching exit " .. train.approachExit, true
+    elseif train.approachExit and _CurrentTime:getInt() - train.lastSeenApproaching:getInt() >= APPROACH_TIMEOUT then
+        -- A train for which a route is still set may still come. It stays until it does or the route is cancelled.
+        if #self:getSemaphoresStillSet(train) == 0 then
+            return "it is no longer approaching exit " .. train.approachExit, true
+        end
     end
+end
+
+---Returns the semaphores of the routes set for the given train which still display a signal other than stop.
+---@param train Train The train.
+---@return string[]
+function Dispatcher:getSemaphoresStillSet(train)
+    local semaphores = {}
+    for i, semaphoreID in ipairs(train.dispatchedSemaphores) do
+        local semaphore = _Obj:getSemaphore(semaphoreID)
+        if semaphore and not semaphore:isStop() then
+            table.insert(semaphores, semaphoreID)
+        end
+    end
+    return semaphores
 end
 
 ---Removes the trains which are gone or no longer need dispatching here: see `:getRemovalReason()`.
@@ -449,17 +497,14 @@ function Dispatcher:removeGoneTrains(approaching)
     for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
         local train = self.trains[timetableID]
         train.entered = train.entered or self:isTrainOnSchematic(timetableID)
+        if train.approachExit and approaching[train.approachExit] == timetableID then
+            train.lastSeenApproaching = _CurrentTime
+        end
         local reason, early = self:getRemovalReason(timetableID, train, approaching)
         if reason then
             self:removeTrain(timetableID)
             _Log.write(string.format("Train %s removed from schematic %s: %s", timetableID, self.schematic.shortcut, reason), early and Severity.ERROR or Severity.INFO)
-            local leftSet = {}
-            for j, semaphoreID in ipairs(train.dispatchedSemaphores) do
-                local semaphore = _Obj:getSemaphore(semaphoreID)
-                if early and semaphore and not semaphore:isStop() then
-                    table.insert(leftSet, semaphoreID)
-                end
-            end
+            local leftSet = early and self:getSemaphoresStillSet(train) or {}
             if #leftSet > 0 then
                 local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))
                 _Log.write(text, Severity.ERROR)

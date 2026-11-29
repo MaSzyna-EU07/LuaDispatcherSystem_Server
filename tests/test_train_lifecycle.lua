@@ -109,26 +109,57 @@ T.test("a passing train dispatched before it arrives is not removed until it has
 	assert(dispatcher.trains.R2 == nil)
 end)
 
-T.test("a train which does not come is removed, and the routes set for it are reported", function()
+T.test("a train out of sight for a moment stays, a train which does not come is removed after a while", function()
 	reset()
 	timetable("R3", true)
 	_CurrentTime = Time.hm(10, 10)
 	approaching.W = "R3"
 	dispatcher:tick()
 	assert(dispatcher.trains.R3)
+	-- No route is held for it, so only the time matters here.
+	semaphores.S_exitW.stop = true
+	-- Out of sight for a moment, e.g. between two controlled tracks.
 	approaching.W = nil
+	_CurrentTime = Time.hm(10, 11)
 	dispatcher:tick()
-	assert(dispatcher.trains.R3 == nil)
-	assert(#notifications == 1 and notifications[1]:find("S_exitW", 1, true), notifications[1])
-	-- If the route has been used or cancelled meanwhile, nothing is reported.
-	reset()
-	timetable("R3", true)
+	assert(dispatcher.trains.R3, "removed too early")
+	-- Seen again: the time starts over.
 	approaching.W = "R3"
 	dispatcher:tick()
-	semaphores.S_exitW.stop = true
 	approaching.W = nil
+	_CurrentTime = Time.hm(10, 12)
 	dispatcher:tick()
-	assert(dispatcher.trains.R3 == nil and #notifications == 0)
+	assert(dispatcher.trains.R3, "the time must start over when the train is seen again")
+	_CurrentTime = Time.hm(10, 13)
+	dispatcher:tick()
+	assert(dispatcher.trains.R3 == nil and #notifications == 0, "not seen for 2 minutes")
+end)
+
+T.test("a train which does not come stays while a route is set for it", function()
+	reset()
+	timetable("R9", true)
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R9"
+	dispatcher:tick()
+	approaching.W = nil
+	_CurrentTime = Time.hm(10, 20)
+	dispatcher:tick()
+	assert(dispatcher.trains.R9, "a train with a route set must stay")
+	-- The route is cancelled: the train is removed, and there is nothing to report.
+	semaphores.S_exitW.stop = true
+	dispatcher:tick()
+	assert(dispatcher.trains.R9 == nil and #notifications == 0)
+end)
+
+T.test("leaving with unfinished steps is an error only if routes have been set for the train", function()
+	reset()
+	local t = timetable("R8", true)
+	local train = {timetable = t, steps = {{tile = exitW}, {tile = exitE}}, step = 1, entered = true, dispatchedSemaphores = {}}
+	local reason, early = dispatcher:getRemovalReason("R8", train, {})
+	assert(reason == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
+	train.dispatchedSemaphores = {"S_exitW"}
+	reason, early = dispatcher:getRemovalReason("R8", train, {})
+	assert(early == true)
 end)
 
 T.test("a timetable issued again gets a new plan right away", function()
