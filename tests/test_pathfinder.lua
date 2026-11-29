@@ -1,0 +1,145 @@
+-- Pathfinder: per-direction entries, path tracing safety, real tiles.
+local T = dofile("tests/helper.lua")
+_TileDB = require("lua.core.TileDatabase")()
+local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
+local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
+local Tile = require("lua.core.Tile")
+
+-- Minimal tile mock. `out` = outgoing directions (any entry direction except going back),
+-- `routes` = outgoing directions per entry direction, `speed` = speed when leaving this tile.
+local function M(name, opts)
+	opts = opts or {}
+	return {
+		name = name, x = opts.x or 0, y = opts.y or 0, nb = {}, out = opts.out or {}, routes = opts.routes,
+		speed = opts.speed or math.huge, sem = opts.sem, semaphoreType = SemaphoreType.SEM, electrified = true,
+		getLocation = function(self) return self.name end,
+		getSemaphoreDirection = function(self) return self.sem end,
+		getWarpExitDirection = function() return nil end,
+		isSemaphore = function(self) return self.sem ~= nil end,
+		isEmpty = function() return false end,
+		isTrackClear = function() return true end,
+		isPathModeAllowed = function() return true end,
+		isSwitch = function() return false end,
+		isDoubleSwitch = function() return false end,
+		getNeighbor = function(self, dir) return self.nb[dir] end,
+		getPossibleTrackDirections = function(self, dirFrom)
+			if self.routes then
+				return self.routes[dirFrom] or {}
+			end
+			local r = {}
+			for _, d in ipairs(self.out) do if d ~= dirFrom then table.insert(r, d) end end
+			return r
+		end,
+		getSpeedForDirections = function(self) return self.speed end,
+	}
+end
+local function link(a, dir, b)
+	a.nb[dir] = b
+	b.nb[_Dir.invertDir(dir)] = a
+end
+local function names(path)
+	local t = {}
+	for _, node in ipairs(path) do table.insert(t, node.tile.name or string.format("(%s,%s)", node.tile.x, node.tile.y)) end
+	return table.concat(t, " -> ")
+end
+
+---Triangle T-D-E where E can re-enter T more cheaply than T was first reached (used to hang path tracing).
+local function triangle()
+	local S = M("S", {sem = 3, out = {3}, speed = 20})
+	local Tt = M("T", {out = {3}})
+	local D = M("D", {sem = 3, out = {6}, speed = 160})
+	local E = M("E", {out = {1, 7}})
+	local X = M("X", {x = 1})
+	link(S, 3, Tt); link(Tt, 3, D); link(D, 6, E); link(E, 1, Tt); link(E, 7, X)
+	return S, X
+end
+
+---Crossing C: entered cheaply from the west it leads to a dead end, entered from the south it leads to the target N.
+local function crossing()
+	local S = M("S", {sem = 3, routes = {[7] = {3, 5}}})
+	local C = M("C", {routes = {[7] = {3}, [5] = {1}}})
+	local Dead = M("Dead")
+	local A = M("A", {routes = {[1] = {3}}})
+	local B = M("B", {routes = {[7] = {1}}})
+	local N = M("N", {y = -1})
+	link(S, 3, C); link(C, 3, Dead); link(S, 5, A); link(A, 3, B); link(B, 1, C); link(C, 1, N)
+	return S, N, C
+end
+
+T.test("triangle: path found and acyclic", function()
+	local S, X = triangle()
+	local path = assert(Pathfinder(S, X):findPath(), "no path")
+	local seen = {}
+	for _, node in ipairs(path) do
+		assert(not seen[node.tile], "tile repeated: " .. node.tile.name)
+		seen[node.tile] = true
+	end
+end)
+
+T.test("costs never decrease along the path", function()
+	local S, X = triangle()
+	local pf = Pathfinder(S, X)
+	local path = assert(pf:findPath())
+	for i = 2, #path do
+		local prev, cur = pf.tiles[path[i - 1].tile][path[i - 1].dir1], pf.tiles[path[i].tile][path[i].dir1]
+		assert(cur.cost.base > prev.cost.base, "cost decreased at " .. path[i].tile.name)
+	end
+end)
+
+T.test("crossing: target reachable only through a second entry direction", function()
+	local S, N, C = crossing()
+	local path = assert(Pathfinder(S, N):findPath(), "no path found")
+	assert(names(path) == "S -> A -> B -> C -> N", "unexpected path: " .. names(path))
+	assert(path[4].tile == C and path[4].dir1 == 5 and path[4].dir2 == 1, "C should be passed south -> north")
+end)
+
+T.test("getPath without direction (client step-by-step mode)", function()
+	local S, N = crossing()
+	local pf = Pathfinder(S, N)
+	local path = assert(pf:findPath())
+	assert(names(assert(pf:getPath(N))) == names(path))
+	assert(pf:getPath(nil) == nil)
+end)
+
+T.test("corrupted backpointer cycle returns nil instead of looping", function()
+	local a, b, c = M("A", {sem = 3, out = {3}}), M("B"), M("C")
+	link(a, 3, b); link(b, 3, c)
+	local pf = Pathfinder(a, c)
+	pf.tiles[b] = {[3] = {cost = {base = 1, heuristic = 0, total = 1}, explored = true, speed = math.huge, dirFrom = 3, prevDirFrom = 7}}
+	pf.tiles[c] = {[7] = {cost = {base = 2, heuristic = 0, total = 2}, explored = true, speed = math.huge, dirFrom = 7, prevDirFrom = 3}}
+	assert(pf:getPath(c, 7) == nil)
+end)
+
+T.test("MapPathfinder: corrupted entry cycle returns nil", function()
+	local A, B = {shortcut = "A"}, {shortcut = "B"}
+	local mp = MapPathfinder(A, B)
+	mp:setEntry(B, "b1", {cost = {base = 1, total = 1}, explored = true, prev = {schematic = A, exit = "a1", exitOut = "x"}})
+	mp:setEntry(A, "a1", {cost = {base = 2, total = 2}, explored = true, prev = {schematic = B, exit = "b1", exitOut = "y"}})
+	assert(mp:getPath(B, "b1") == nil)
+end)
+
+T.test("real tiles: a loop passing the same crossing twice", function()
+	local layout = {
+		["1,6"] = "semaphore3", ["2,6"] = "track-", ["3,6"] = "track+", ["4,6"] = "track-", ["5,6"] = "curve2",
+		["6,5"] = "curve1", ["6,4"] = "track|", ["6,3"] = "track|", ["6,2"] = "curve8", ["5,1"] = "curve7",
+		["4,1"] = "curve6", ["3,2"] = "curve5", ["3,3"] = "track|", ["3,4"] = "track|", ["3,5"] = "track|",
+		["3,7"] = "track|", ["3,8"] = "track|",
+	}
+	local schematic = {shortcut = "TEST", tiles = {}}
+	function schematic:getTile(x, y) return self.tiles[x] and self.tiles[x][y] end
+	for x = 1, 7 do
+		schematic.tiles[x] = {}
+		for y = 1, 8 do
+			local t = Tile(schematic, x, y)
+			t.id = layout[x .. "," .. y] or ""
+			schematic.tiles[x][y] = t
+		end
+	end
+	local path = assert(Pathfinder(schematic:getTile(1, 6), schematic:getTile(3, 8)):findPath(), "no path")
+	local crossings = 0
+	for _, node in ipairs(path) do if node.tile.x == 3 and node.tile.y == 6 then crossings = crossings + 1 end end
+	assert(crossings == 2, "crossing should be passed twice, got " .. crossings)
+end)
+
+T.finish()

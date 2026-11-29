@@ -1,0 +1,82 @@
+-- Communication files: saving the log buffer when the file cannot be opened, and not losing commands appended while executing.
+-- Uses the `logs` folder of the repository (ignored by git). Existing command files there are restored afterwards.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+T.mkdir("logs")
+-- Keep the developer's own command files, the tests below overwrite them.
+local backups = {}
+for _, path in ipairs({"logs/command.txt", "logs/command.txt.work"}) do
+	local file = io.open(path, "rb")
+	if file then
+		backups[path] = file:read("*a")
+		file:close()
+	end
+end
+local function restoreBackups()
+	for _, path in ipairs({"logs/command.txt", "logs/command.txt.work"}) do
+		os.remove(path)
+		if backups[path] then
+			local file = assert(io.open(path, "wb"))
+			file:write(backups[path])
+			file:close()
+		end
+	end
+end
+local dispatched = {}
+_API = {eventDispatch = function(_, name) table.insert(dispatched, name) end}
+_CreateLoopEvent = function() end
+local com = require("lua.main_communication")
+
+local SCENARIO = "test_communication_files_dir/scenario"
+local function logFiles()
+	local files = {}
+	local windows = package.config:sub(1, 1) == "\\"
+	local list = io.popen(windows and 'dir /b "logs\\test_communication_files_dir" 2>nul' or "ls logs/test_communication_files_dir 2>/dev/null")
+	for line in list:lines() do table.insert(files, line) end
+	list:close()
+	return files
+end
+
+T.test("the log buffer is kept while the file cannot be opened and saved afterwards", function()
+	T.rmdir("logs/test_communication_files_dir")
+	com.init(SCENARIO) -- The folder does not exist, so the log file cannot be opened.
+	com.print("first")
+	assert(pcall(com.saveBuffer), "saving must not throw")
+	assert(#logFiles() == 0)
+	com.print("second")
+	T.mkdir("logs/test_communication_files_dir")
+	com.saveBuffer()
+	local files = logFiles()
+	assert(#files == 1, "expected one log file, got " .. #files)
+	local data = _Utils.loadFile("logs/test_communication_files_dir/" .. files[1])
+	assert(data:sub(1, 4) == string.char(0x70, 0xA0, 0xE0, 0x07), "header missing")
+	assert(data:find("first", 1, true) and data:find("second", 1, true), "buffered contents missing")
+	T.rmdir("logs/test_communication_files_dir")
+end)
+
+T.test("commands appended while the previous ones run are executed in the next tick", function()
+	_Utils.saveFile("logs/command.txt", "e first\n")
+	-- Simulate the client appending a command while `e first` is being executed.
+	_API.eventDispatch = function(_, name)
+		table.insert(dispatched, name)
+		if name == "first" then
+			_Utils.saveFile("logs/command.txt", "e second\n", true)
+		end
+	end
+	dispatched = {}
+	com.readCommands()
+	assert(#dispatched == 1 and dispatched[1] == "first")
+	com.readCommands()
+	assert(#dispatched == 2 and dispatched[2] == "second", "the command appended during execution was lost")
+	com.readCommands()
+	assert(#dispatched == 2, "a command must not run twice")
+end)
+
+T.test("no command file means nothing to do, and no work file is left behind", function()
+	os.remove("logs/command.txt")
+	assert(pcall(com.readCommands))
+	assert(io.open("logs/command.txt.work", "r") == nil)
+end)
+
+restoreBackups()
+T.finish()

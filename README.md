@@ -94,6 +94,22 @@ But assuming it works, you can now control stuff from the client app. Probably.
 
 blah blah
 
+# Tests
+
+The tests run in plain LuaJIT, without the simulator: the parts of MaSzyna they need are replaced with stand-ins. Run them from the repository root:
+
+```
+luajit tests/run.lua
+```
+
+Each `tests/test_*.lua` file runs in its own process. `tests/test_e2e.lua` checks that the client reads the timetable messages written by this server; it needs the client repository and is skipped otherwise:
+
+```
+CLIENT_PATH=../LuaDispatcherSystem_Client luajit tests/run.lua
+```
+
+`tests/test_communication_files.lua` uses the `logs` folder of this repository and restores any command files it finds there.
+
 ## Note for AI haters
 
 Hi, the last commit which I've made fully by myself is https://github.com/MaSzyna-EU07/LuaDispatcherSystem_Server/commit/599b50a1633975e98a457e4ca6ed9c0bf6bba67b.

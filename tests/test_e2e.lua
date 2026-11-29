@@ -1,0 +1,103 @@
+-- End-to-end test of the timetable messages: this server writes the bytes, the client's real parser reads them.
+-- Needs the client repository: set `CLIENT_PATH` to it, e.g. `CLIENT_PATH=../KolejarzTest2 luajit tests/run.lua`.
+local T = dofile("tests/helper.lua")
+local SERVER, CLIENT = ".", os.getenv("CLIENT_PATH")
+if not CLIENT or not io.open(CLIENT .. "/communication.lua", "r") then
+	print("  SKIP: set CLIENT_PATH to the client repository to run this test")
+	os.exit(0)
+end
+-- Client modules first: both repositories have files like `lua/Track.lua`.
+package.path = CLIENT .. "/?.lua;" .. package.path
+local Time = require("lua.core.Time")
+
+local serverCom = dofile(SERVER .. "/lua/main_communication.lua")
+local clientCom = dofile(CLIENT .. "/communication.lua")
+package.loaded["Station"] = require("lua.core.class"):derive("Station") -- needs LÖVE
+local Objects = require("Objects")
+local State = require("lua.core.Enums.TimetableStopState")
+
+local stream = ""
+serverCom.send = function(s) stream = stream .. s end
+
+-- Shared mocks: the server's timetable needs schematics, the client needs vehicles.
+local vehicles = {}
+local stationTracks = {st_kotun = "Kotuń"}
+local serverObj = {
+	getSchematicList = function() return {"S"} end,
+	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
+}
+local clientObj = Objects()
+_Obj = serverObj
+local status = nil
+_UI = {bottomPane = {setStatus = function(_, text) status = text end}}
+
+local function check(name, condition)
+	T.test(name, function() assert(condition) end)
+end
+
+local function feed(bytes)
+	clientCom.readData = {step = "validate", byteCounter = 0}
+	for i = 1, #bytes do clientCom.readByte(bytes:sub(i, i)) end
+end
+
+-------------------------------------------------- Server side
+_Com = serverCom
+serverCom.sendBytes({0x70, 0xA0, 0xE0, 0x07})
+serverCom.sendBytes({0x05, 0x01, 0x00, 0xFF})
+serverCom.initVehicle("veh1")
+serverCom.initVehicle("veh2")
+local Timetable = dofile(SERVER .. "/lua/ServerTimetable.lua")
+local data = {category = "ROJ", stations = {
+	{name = "Siedlce", track = "1", stopTime = 1},
+	{name = "Kotuń", travelTime = 5, km = 12.345, speed = 100, tracks = 1},
+}}
+Timetable("ROJ1", data, "10:30")
+local timetable = Timetable("ROJ1", data, "10:30") -- issued again: must reset, not duplicate
+_CurrentTime = Time.hm(10, 32)
+timetable:onTrackBusy("line1")
+_CurrentTime = Time.hm(10, 37)
+timetable:onTrackBusy("st_kotun")
+serverCom.setVehicleTimetable("veh1", "ROJ1")
+serverCom.setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
+serverCom.sendBytes({0xFF})
+
+-------------------------------------------------- Client side
+_Obj = clientObj
+feed(stream)
+vehicles = clientObj.vehicles
+check("stream fully parsed (back in the function step)", clientCom.readData.step == "function")
+local train = _Obj:getTimetable("ROJ1")
+check("timetable ROJ1 exists and is a core Timetable", train ~= nil and train.getStopState ~= nil)
+check("header", train.category == "ROJ" and train.name == nil and train.line == nil)
+check("re-issued timetable has 2 stations, not 4", #train.stations == 2)
+local s1, s2 = train.stations[1], train.stations[2]
+check("stop 1 planned data", s1.name == "Siedlce" and s1.track == "1" and s1.arrival == Time.hm(10, 30) and s1.departure == Time.hm(10, 31) and s1.speed == nil and s1.km == nil and s1.tracks == nil)
+check("stop 2 planned data (UTF-8 name, km, speed, tracks, no departure)", s2.name == "Kotuń" and s2.track == nil and s2.arrival == Time.hm(10, 36) and s2.departure == nil and s2.speed == 100 and s2.km == 12.345 and s2.tracks == 1)
+check("stop 1 progress: departed at 10:32", s1.arrivalAct == nil and s1.departureAct == Time.hm(10, 32))
+check("stop 2 progress: arrived at 10:37", s2.arrivalAct == Time.hm(10, 37) and s2.departureAct == nil)
+check("current stop is 2", train.currentStation == 2)
+check("first/final station", train:getFirstStationName() == "Siedlce" and train:getFinalStationName() == "Kotuń")
+check("stop states: served, current (final station)", train:getStopState(1) == State.SERVED and train:getStopState(2) == State.CURRENT)
+check("timetables for a station", #_Obj:getTimetablesForStation("Kotuń") == 1 and #_Obj:getTimetablesForStation("Mrozy") == 0)
+check("vehicle 1 has timetable ROJ1", vehicles.veh1.timetableID == "ROJ1" and vehicles.veh1:getTimetable() == train)
+check("vehicle 2 has a name-only timetable", vehicles.veh2.timetableID == "SCN7" and not vehicles.veh2:getTimetable():hasStations())
+check("name-only timetable is not listed for any station", #_Obj:getTimetablesForStation("Siedlce") == 1)
+
+-- Times past midnight and on later days survive the round trip.
+stream = ""
+serverCom.setTimetableStopProgress("ROJ1", 1, Time.dhms(1, 0, 15, 30), nil)
+clientCom.readData.step = "function"
+for i = 1, #stream do clientCom.readByte(stream:sub(i, i)) end
+check("time on day 1 survives the round trip", train.stations[1].arrivalAct == Time.dhms(1, 0, 15, 30))
+
+-------------------------------------------------- Versions
+_Obj:clear()
+status = nil
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
+check("older server (5.0) is accepted", clientCom.readData.step == "function" and status == nil)
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x02, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.2) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status ~= nil and _Obj:getTimetable("A") == nil)
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
+check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
+
+T.finish()

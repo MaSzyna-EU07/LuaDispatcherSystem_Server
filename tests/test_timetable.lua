@@ -1,0 +1,74 @@
+-- Timetables: the shared core class, the server class and placing the start time on the right simulation day.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+_Com = T.noop()
+local Time = require("lua.core.Time")
+local Timetable = require("lua.core.Timetable")
+local State = require("lua.core.Enums.TimetableStopState")
+local ServerTimetable = require("lua.ServerTimetable")
+
+local stateNames = {[State.PENDING] = "PENDING", [State.CURRENT] = "CURRENT", [State.SERVED] = "SERVED", [State.SKIPPED] = "SKIPPED"}
+local function states(t)
+	local r = {}
+	for i = 1, #t.stations do r[i] = stateNames[t:getStopState(i)] end
+	return table.concat(r, " ")
+end
+
+T.test("empty timetable", function()
+	local t = Timetable("X1")
+	assert(not t:hasStations() and not t:isFinished() and t.currentStation == 1)
+end)
+
+T.test("stop states through a journey", function()
+	local t = Timetable("X1")
+	t:setHeader("ROJ", nil, "L1")
+	for i, name in ipairs({"A", "B", "C", "D"}) do t:setStop(i, {name = name}) end
+	assert(t:getFirstStationName() == "A" and t:getFinalStationName() == "D")
+	assert(states(t) == "CURRENT PENDING PENDING PENDING", "before departure: " .. states(t))
+	t:setStopProgress(1, nil, Time.hm(10, 0)); t:setCurrentStation(2)
+	assert(states(t) == "SERVED PENDING PENDING PENDING", "heading to B: " .. states(t))
+	t:setStopProgress(2, Time.hm(10, 5), nil)
+	assert(states(t) == "SERVED CURRENT PENDING PENDING", "at B: " .. states(t))
+	t:setStopProgress(2, Time.hm(10, 5), Time.hm(10, 6)); t:setCurrentStation(4); t:setStopProgress(4, Time.hm(10, 20), nil)
+	assert(states(t) == "SERVED SERVED SKIPPED CURRENT", "final: " .. states(t))
+	assert(t:isFinished())
+end)
+
+T.test("new header resets stops and progress; unknown stop progress is ignored", function()
+	local t = Timetable("X1")
+	t:setHeader("ROJ"); t:setStop(1, {name = "A"}); t:setCurrentStation(1)
+	t:setStopProgress(9, Time.hm(1, 1), nil)
+	assert(#t.stations == 1)
+	t:setHeader("ROJ")
+	assert(not t:hasStations() and t.currentStation == 1)
+end)
+
+T.test("ServerTimetable builds the stops and inherits the core methods", function()
+	_CurrentTime = nil
+	local st = ServerTimetable("ROJ1", {category = "ROJ", stations = {{name = "Siedlce", stopTime = 1}, {name = "Kotuń", travelTime = 5}}}, "10:30")
+	assert(getmetatable(ServerTimetable) == Timetable and st.getStopState == Timetable.getStopState)
+	assert(st:getFinalStationName() == "Kotuń" and st.category == "ROJ")
+	assert(st.stations[1].arrival == Time.hm(10, 30) and st.stations[1].departure == Time.hm(10, 31))
+	assert(st.stations[2].arrival == Time.hm(10, 36) and st.stations[2].departure == nil)
+	assert(st:generateSimText():find("Siedlce", 1, true))
+end)
+
+T.test("start time is placed on the simulation day closest to now", function()
+	local day = 24 * 3600
+	local f = ServerTimetable.getStartTimeForDay
+	assert(f(Time.hm(10, 30), nil) == Time.hm(10, 30), "no current time")
+	assert(f(Time.hm(10, 30), Time.dhms(0, 10, 0, 0)):getInt() == Time.hm(10, 30):getInt(), "same day")
+	assert(f(Time.hm(0, 40), Time.dhms(1, 0, 10, 0)):getInt() == day + Time.hm(0, 40):getInt(), "after midnight, starting soon")
+	assert(f(Time.hm(23, 50), Time.dhms(1, 0, 10, 0)):getInt() == Time.hm(23, 50):getInt(), "after midnight, started yesterday")
+	assert(f(Time.hm(0, 20), Time.dhms(0, 23, 50, 0)):getInt() == day + Time.hm(0, 20):getInt(), "before midnight, starting after it")
+end)
+
+T.test("timetable issued after midnight has its times on day 1", function()
+	_CurrentTime = Time.dhms(1, 0, 10, 0)
+	local st = ServerTimetable("ROJ2", {stations = {{name = "A", stopTime = 1}, {name = "B", travelTime = 5}}}, "00:40")
+	assert(st.stations[1].arrival.d == 1 and st.stations[1].arrival.h == 0 and st.stations[1].arrival.m == 40)
+	_CurrentTime = Time.dhms(1, 0, 46, 0)
+	assert((_CurrentTime - st.stations[2].arrival):getInt() == 0, "arriving on time must give no delay")
+end)
+
+T.finish()

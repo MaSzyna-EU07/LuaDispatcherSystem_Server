@@ -1,0 +1,119 @@
+-- Simulation objects: tracks, semaphores, blockades, reloading without duplicates, file helpers.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+require("lua.main_utils")
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
+local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+
+_Com = T.noop()
+-- Counts how many handlers have been created for each event name.
+local eventHandlers = {}
+local trainNames = {}
+_API = {
+	eventCreate = function(_, name, delay, randomDelay, handler)
+		eventHandlers[name] = eventHandlers[name] or {}
+		table.insert(eventHandlers[name], handler)
+	end,
+	eventExists = function() return true end,
+	eventDispatch = function() end,
+	eventDispatchIfExists = function() end,
+	trainGetName = function(_, vehicle) return trainNames[vehicle] end,
+}
+_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end}
+local Track = require("lua.Track")
+local Semaphore = require("lua.Semaphore")
+local Blockade = require("lua.Blockade")
+local Objects = require("lua.Objects")
+
+-------------------------------------------------- Tracks
+T.test("vehicle counting and the timetable of the train on a track", function()
+	for _, case in ipairs({{"ROJ55101", "ROJ55101"}, {"none", "none"}, {"rozklad", "none"}, {"Rozklad", "none"}, {"", "none"}}) do
+		local track = Track("T1")
+		local vehicle = {}
+		trainNames[vehicle] = case[1]
+		track:addVehicle(vehicle)
+		assert(track:getTimetable() == case[2], string.format("%q gave %s", case[1], tostring(track:getTimetable())))
+		track:addVehicle(vehicle)
+		track:removeVehicle(vehicle)
+		assert(track.vehicles[vehicle] == 1)
+		track:removeVehicle(vehicle)
+		assert(track.vehicles[vehicle] == nil and track:getTimetable() == nil)
+	end
+end)
+
+T.test("_IsNoTimetableName", function()
+	assert(_IsNoTimetableName(nil) and _IsNoTimetableName("") and _IsNoTimetableName("none") and _IsNoTimetableName("Rozklad"))
+	assert(not _IsNoTimetableName("ROJ55101"))
+end)
+
+-------------------------------------------------- Semaphores
+T.test("semaphore fields: empty short speeds become nil, type fields do not overwrite the class type", function()
+	local s = Semaphore("A", {type = SemaphoreType.TM, shortSpeed = {}})
+	assert(s.shortSpeed == nil)
+	assert(s.semaphoreType == SemaphoreType.TM and s:get_type() == "Semaphore")
+	assert(s:getStopSpeed() == 5)
+	local s2 = Semaphore("B", {shortSpeed = {[0] = 40}})
+	assert(s2.shortSpeed and s2.shortSpeed[0] == 40)
+end)
+
+T.test("reloading a semaphore does not create its events again", function()
+	eventHandlers = {}
+	local s = Semaphore("C", {})
+	s:setData({})
+	s:setData({})
+	for name, handlers in pairs(eventHandlers) do
+		assert(#handlers == 1, name .. " has " .. #handlers .. " handlers")
+	end
+	assert(eventHandlers["c_s1"] and eventHandlers["c_wyg_sz"] and eventHandlers["c_uszk"])
+end)
+
+T.test("shape semaphore: one Sz-expiry handler both unreserves and stops", function()
+	eventHandlers = {}
+	local s = Semaphore("D", {shape = true})
+	assert(#eventHandlers["d_sygsz_wyg90"] == 1)
+	local unreserved = false
+	s.unreserveAllTracks = function() unreserved = true end
+	s.speed = 7
+	eventHandlers["d_sygsz_wyg90"][1]()
+	assert(unreserved and s.speed == s:getStopSpeed())
+end)
+
+-------------------------------------------------- Blockades and reloading
+local function makeBlockade(id, track)
+	return {type = "sbl", bidirectional = false, blocks = {{track = track}}}
+end
+
+T.test("a destroyed blockade no longer reacts to its tracks", function()
+	local track = Track("BT1")
+	local b = Blockade("B1", makeBlockade("B1", track))
+	b:destroy()
+	local occupied = 0
+	b.occupyBlock = function() occupied = occupied + 1 end
+	track:call("busy")
+	assert(occupied == 0)
+end)
+
+T.test("reloading a blockade replaces it instead of adding a second one", function()
+	local objects = Objects()
+	local track = Track("BT2")
+	local old = objects:addBlockade("B2", makeBlockade("B2", track))
+	local new = objects:addBlockade("B2", makeBlockade("B2", track))
+	assert(objects:getBlockade("B2") == new)
+	-- Only the new blockade may mark its block as occupied when the track becomes busy.
+	track:call("busy")
+	assert(new.occupiedBlocks[1] == true, "the new blockade did not react")
+	assert(old.occupiedBlocks[1] == nil, "the old blockade still reacts")
+	assert(new.blockadeType == "sbl" and new:get_type() == "Blockade" and new.direction == BlockadeDirection.FORWARD)
+end)
+
+-------------------------------------------------- File helpers
+T.test("saveFile/loadFile do not change the default io handles", function()
+	local before_in, before_out = io.input(), io.output()
+	local path = os.tmpname()
+	_Utils.saveFile(path, "abc")
+	local got = _Utils.loadFile(path)
+	os.remove(path)
+	assert(got == "abc" and io.input() == before_in and io.output() == before_out)
+end)
+
+T.finish()

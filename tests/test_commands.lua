@@ -1,0 +1,108 @@
+-- Command table: parsing, validation and execution of every command.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+local PathMode = require("lua.core.Enums.PathMode")
+local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local com = require("lua.main_communication")
+
+-- Records every call made on mock objects.
+local calls = {}
+local function record(...) table.insert(calls, {...}) end
+local function mock(kind, id)
+	return setmetatable({kind = kind, id = id}, {__index = function(self, method)
+		return function(obj, ...) record(kind .. ":" .. method, obj.id, ...) return (method == "pathfind" or method == "pathfindTiles") and {"itinerary"} or nil end
+	end})
+end
+local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
+local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
+_Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), addTrack = function(_, id) record("addTrack", id) end}
+_API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
+_LoadSchematics = function(id) record("loadSchematics", id) end
+objects.schematic.Sch.dispatchItineraries = function() record("dispatchItineraries") return true end
+objects.schematic.Sch.assertGetTile = function(_, x, y) return "tile" .. x .. "," .. y end
+
+local function fmt(v) if type(v) == "table" then return v.id or "table" end return tostring(v) end
+local function dump(list)
+	local out = {}
+	for _, c in ipairs(list) do
+		local p = {}
+		for k = 1, table.maxn(c) do p[k] = fmt(c[k]) end
+		table.insert(out, table.concat(p, " "))
+	end
+	return table.concat(out, " | ")
+end
+---Runs a command and compares the calls it made on the objects with the expected ones. `E` means an error is expected.
+local function test(command, expected)
+	T.test(string.format("`%s`", (command:gsub("\r", "\\r"))), function()
+		calls = {}
+		local ok, err = pcall(com.doCommand, command)
+		local got = dump(ok and calls or {{"ERROR"}})
+		local exp = dump(expected)
+		assert(got == exp, "expected: " .. exp .. "\n       got:      " .. got .. (ok and "" or ("\n       error: " .. tostring(err))))
+	end)
+end
+local E = {{"ERROR"}}
+
+-- s
+test("s A 1", {{"semaphore:setW24", "A", false}, {"semaphore:setSpeed", "A", math.huge, nil}})
+test("s A 40 1 w24", {{"semaphore:setW24", "A", true}, {"semaphore:setSpeed", "A", 40, math.huge}})
+test("s A 1 :B", {{"semaphore:setW24", "A", false}, {"semaphore:setSpeed", "A", math.huge, objects.semaphore.B}})
+test("s A 1 B", {{"semaphore:setW24", "A", false}, {"semaphore:setSpeed", "A", math.huge, objects.semaphore.B}})
+test("s A", E)                 -- missing speed
+test("s A fast", E)            -- invalid speed
+test("s A 1 1 w23", E)         -- invalid flag
+test("s A 1 1 w24 extra", E)   -- too many parameters
+test("s Nope 1", E)            -- unknown semaphore
+-- su, j, ju, t, tr, tc, nt
+test("su A", {{"semaphore:stop", "A"}, {"semaphore:unreserveAllTracks", "A"}})
+test("j J1 +", {{"switch:setState", "J1", true}})
+test("j J1 -", {{"switch:setState", "J1", false}})
+test("j J1 x", E)
+test("ju J1", {{"switch:setForced", "J1", false}})
+test("t T1 free", {{"track:free", "T1"}})
+test("t T1 busy", {{"track:busy", "T1"}})
+test("t T1 res", {{"track:reserve", "T1"}})
+test("t T1 nope", E)
+test("tr T1", {{"track:reserve", "T1", nil}})
+test("tr T1 A", {{"track:reserve", "T1", objects.semaphore.A}})
+test("tc T1 Shunt", {{"track:sendCommand", "T1", "Shunt", 0, 0}})
+test("tc T1 Shunt 5 2.5", {{"track:sendCommand", "T1", "Shunt", 5, 2.5}})
+test("tc T1 Shunt x", E)
+test("nt NewTrack", {{"addTrack", "NewTrack"}})
+-- b
+test("b Bl p", {{"blockade:setDirection", "Bl", BlockadeDirection.FORWARD}})
+test("b Bl n", {{"blockade:setDirection", "Bl", BlockadeDirection.BACKWARD}})
+test("b Bl", {{"blockade:setDirection", "Bl", BlockadeDirection.OFF}})
+test("b Bl q", E)
+-- p, pm
+test("p Sch t1 t2", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.TRAIN}, {"dispatchItineraries"}})
+test("p Sch t1 t2 s", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.SHUNT}, {"dispatchItineraries"}})
+test("p Sch t1", E)
+test("pm Sch 1 2 3 4", {{"schematic:pathfindTiles", "Sch", "tile1,2", "tile3,4", PathMode.TRAIN}, {"dispatchItineraries"}})
+test("pm Sch 1 2 3 x", E)
+-- r, e, st, tt, ttd
+test("r", {{"loadSchematics", nil}})
+test("r NewSch", {{"loadSchematics", "NewSch"}})
+test("e some_event", {{"eventDispatch", "some_event"}})
+test("st trainset loco a b c 0 endtrainset", {{"spawnTrainset", "trainset loco a b c 0 endtrainset"}})
+test("tt T1", {{"track:getTimetable", "T1"}})
+test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"track:setTimetable", "T1", "ROJ1", "table", "10:30"}})
+test("ttd T1 ROJ1 10:30 {broken", E)
+-- general
+test("", {})
+test("j J1 +\r", {{"switch:setState", "J1", true}}) -- Windows line ending
+test("j J1 +   ", {{"switch:setState", "J1", true}}) -- trailing spaces
+test("xyz 1 2", E)
+
+T.test("usage strings", function()
+	assert(com.getCommandUsage("s") == "s <semaphore> <speed> [next] [w24]")
+	assert(com.getCommandUsage("st") == "st <trainset...>")
+	assert(com.getCommandUsage("b") == "b <blockade> [p|n|x]")
+end)
+
+T.test("error messages name the parameter and the usage", function()
+	local _, err = pcall(com.doCommand, "j J1 x")
+	assert(tostring(err):find("parameter `+|-`", 1, true) and tostring(err):find("Usage: j <switch> <+|->", 1, true), tostring(err))
+end)
+
+T.finish()
