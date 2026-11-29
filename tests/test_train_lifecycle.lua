@@ -4,6 +4,7 @@ require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Dispatcher = require("lua.Dispatcher")
+local DispatcherTrain = require("lua.DispatcherTrain")
 
 -- A schematic with two exits (W, E) and one station track between them: exitW -> st1 -> exitE.
 local tracks, timetables, semaphores, approaching, notifications = {}, {}, {}, {}, {}
@@ -55,7 +56,7 @@ local function reset()
 	end
 	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
 	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end
-	dispatcher.getExitTileForTrain = function() return exitE end
+	DispatcherTrain.getExitTile = function() return exitE end
 end
 ---Creates a timetable stopping at X from 10:20 to 10:25, or passing it without a stop.
 local function timetable(id, stop)
@@ -155,11 +156,12 @@ end)
 T.test("leaving with unfinished steps is an error only if routes have been set for the train", function()
 	reset()
 	local t = timetable("R8", true)
-	local train = {timetable = t, steps = {{tile = exitW}, {tile = exitE}}, step = 1, entered = true, dispatchedSemaphores = {}}
-	local reason, early = dispatcher:getRemovalReason("R8", train, {})
+	local train = DispatcherTrain(schematic, t)
+	train.steps, train.entered = {{tile = exitW}, {tile = exitE}}, true
+	local reason, early = train:getRemovalReason()
 	assert(reason == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
 	train.dispatchedSemaphores = {"S_exitW"}
-	reason, early = dispatcher:getRemovalReason("R8", train, {})
+	reason, early = train:getRemovalReason()
 	assert(early == true)
 end)
 
@@ -183,7 +185,7 @@ T.test("a train whose timetable does not exist is removed", function()
 	approaching.W = "R7"
 	dispatcher:tick()
 	timetables.R7 = nil
-	local reason, early = dispatcher:getRemovalReason("R7", dispatcher.trains.R7, approaching)
+	local reason, early = dispatcher.trains.R7:getRemovalReason()
 	assert(reason == "its timetable does not exist" and early == true, tostring(reason))
 	dispatcher:tick()
 	assert(dispatcher.trains.R7 == nil and #notifications == 1)

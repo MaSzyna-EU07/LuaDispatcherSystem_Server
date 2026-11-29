@@ -150,15 +150,14 @@ T.test("MapPathfinder: a train standing on the start schematic leaves only throu
 	assert(mp:findPath() ~= nil, "without the start tile, all exits are considered as before")
 end)
 
-T.test("Dispatcher: the exit for a train standing at its first station is reachable from its track", function()
-	local Dispatcher = require("lua.Dispatcher")
+T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
+	local DispatcherTrain = require("lua.DispatcherTrain")
 	_Obj = {trainTracker = {getHead = function() return nil end}}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
-		local dispatcher = setmetatable({schematic = start}, {__index = Dispatcher})
 		local timetable = {getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final"}}}
-		assert(dispatcher:getExitTileForTrain(standingTile, timetable) == exits[exit])
+		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
 end)
 

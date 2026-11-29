@@ -5,7 +5,7 @@ require("lua.main_utils")
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.SchematicIndex")
-local Dispatcher = require("lua.Dispatcher")
+local DispatcherTrain = require("lua.DispatcherTrain")
 local TrainTracker = require("lua.TrainTracker")
 local PathMode = require("lua.core.Enums.PathMode")
 
@@ -227,28 +227,27 @@ T.test("station tracks are picked in the direction of a standing train", functio
 	index.stations = {}
 end)
 
--------------------------------------------------- Dispatcher
-local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
+-------------------------------------------------- Dispatcher trains
 
 T.test("a train can reverse only on a station track where it stops", function()
 	local timetable = {id = "R7", stations = {{name = "X", arrival = 1, departure = 2}, {name = "Y", arrival = 3}}}
-	assert(dispatcher:canTrainReverseOn(timetable, "B") == true)
-	assert(dispatcher:canTrainReverseOn(timetable, "C") == false, "not a station track")
+	assert(DispatcherTrain(schematic, timetable):canReverseOn("B") == true)
+	assert(DispatcherTrain(schematic, timetable):canReverseOn("C") == false, "not a station track")
 	timetable.stations[1].arrival = nil
-	assert(dispatcher:canTrainReverseOn(timetable, "B") == false, "passing through")
+	assert(DispatcherTrain(schematic, timetable):canReverseOn("B") == false, "passing through")
 	timetable.stations[1].arrival, timetable.stations[1].departureAct = 1, 2
-	assert(dispatcher:canTrainReverseOn(timetable, "B") == false, "already departed")
+	assert(DispatcherTrain(schematic, timetable):canReverseOn("B") == false, "already departed")
 end)
 
 T.test("dispatching starts from the front of the train when its direction is known", function()
 	reset()
 	local stationTile = schematic:getTile(5, 1)
 	local v = {timetable = "R8"}
-	assert(dispatcher:getTrainFrontTile(stationTile, {id = "R8"}) == stationTile)
+	assert(DispatcherTrain(schematic, {id = "R8"}):getFrontTile(stationTile) == stationTile)
 	enter("A", v)
 	_Ticks = 1
 	enter("B", v)
-	assert(dispatcher:getTrainFrontTile(stationTile, {id = "R8"}) == schematic:getTile(4, 1))
+	assert(DispatcherTrain(schematic, {id = "R8"}):getFrontTile(stationTile) == schematic:getTile(4, 1))
 	assert(_IsSameTrack(stationTile, schematic:getTile(4, 1)) and not _IsSameTrack(stationTile, sE))
 end)
 

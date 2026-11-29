@@ -7,7 +7,7 @@ local Time = require("lua.core.Time")
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.SchematicIndex")
-local Dispatcher = require("lua.Dispatcher")
+local DispatcherTrain = require("lua.DispatcherTrain")
 
 -- A straight line from left to right, x = 1..12. The train stands on A and goes to D.
 --   A    A   >S1  B    B   >S2  C    C    D    D   >S3  E
@@ -63,11 +63,11 @@ _Obj = {
 local notifications = {}
 _Com = {notify = function(text) table.insert(notifications, text) end}
 
-local dispatcher = setmetatable({schematic = schematic}, {__index = Dispatcher})
 local timetable = {id = "R1", stations = {}}
 local function newTrain()
-	dispatcher.trains = {R1 = {steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}, step = 1, timetable = timetable, entered = true, dispatchedSemaphores = {}}}
-	return dispatcher.trains.R1
+	local train = DispatcherTrain(schematic, timetable)
+	train.steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}
+	return train
 end
 
 T.test("the dispatched part is kept and the rest is set from its end semaphore", function()
@@ -75,17 +75,17 @@ T.test("the dispatched part is kept and the rest is set from its end semaphore",
 	local train = newTrain()
 	-- S2 cannot start a route now (it is not showing a stop signal), so only the first itinerary goes through.
 	semaphores.S2.stop = false
-	assert(dispatcher:dispatchStep(timetable) == false)
+	assert(train:dispatchStep() == false)
 	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S2", tostring(train.steps[1].resumeSemaphore))
 	assert(semaphores.S1.cleared == 1 and tracks.B.reserved and not tracks.C.reserved)
 	-- Still blocked: nothing changes, and S1 is not set again.
-	assert(dispatcher:dispatchStep(timetable) == false)
+	assert(train:dispatchStep() == false)
 	assert(train.steps[1].resumeSemaphore == "S2" and semaphores.S1.cleared == 1)
 	-- The train runs over B and stops at S2. A route from A would now be blocked by the train itself.
 	tracks.B.reserved, tracks.B.occupied = false, true
 	semaphores.S1.stop = true
 	semaphores.S2.stop = true
-	assert(dispatcher:dispatchStep(timetable) == true)
+	assert(train:dispatchStep() == true)
 	assert(train.step == 2 and train.steps[1].resumeSemaphore == nil)
 	assert(semaphores.S2.cleared == 1 and semaphores.S1.cleared == 1 and tracks.C.reserved and tracks.D.reserved)
 end)
@@ -94,19 +94,19 @@ T.test("continuing the route does not wait for the departure again", function()
 	reset()
 	local train = newTrain()
 	semaphores.S2.stop = false
-	dispatcher:dispatchStep(timetable)
+	train:dispatchStep()
 	-- The step now waits for a departure far away, and the train is no longer on its track.
 	train.steps[1].entry = {name = "X", arrival = Time.hm(10, 0), departure = Time.hm(23, 0)}
 	_CurrentTime = Time.hm(10, 0)
 	semaphores.S2.stop = true
-	assert(dispatcher:dispatchStep(timetable) == true and train.step == 2)
+	assert(train:dispatchStep() == true and train.step == 2)
 end)
 
 T.test("a missing resume semaphore starts the step over", function()
 	reset()
 	local train = newTrain()
 	train.steps[1].resumeSemaphore = "GONE"
-	assert(dispatcher:dispatchStep(timetable) == true)
+	assert(train:dispatchStep() == true)
 	assert(train.step == 2 and semaphores.S1.cleared == 1 and semaphores.S2.cleared == 1)
 end)
 
