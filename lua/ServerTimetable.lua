@@ -17,6 +17,12 @@ function ServerTimetable:new(id, data, startTime)
     self.stationTrackID = nil
     ---@type DepartureCandidate?
     self.departureCandidate = nil
+    ---The indices of the stations where the locomotive runs around its train (`"runAround": true` in the station data).
+    ---TODO: This is temporary. Whether a run-around happens at a station is not guaranteed (e.g. in emergencies), so it should be decided
+    ---at run time and not fixed in the timetable. It is needed now, as only the `@` mark makes the AI drivers leave the W4 of a station
+    ---in the shunting mode, see `RunAround`.
+    ---@type table<integer, true>
+    self.runAroundStations = {}
     _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, startTime))
     self:setHeader(data.category, data.name, data.line)
 
@@ -39,6 +45,9 @@ function ServerTimetable:new(id, data, startTime)
         time = time + (stationData.stopTime or 0) * 60
         -- Departure time is present if this is not the final stop
         station.departure = i < #data.stations and time or nil
+        if stationData.runAround then
+            self.runAroundStations[i] = true
+        end
 
         self:setStop(i, station)
     end
@@ -120,8 +129,14 @@ end
 ---when the front leaves the station track, the time is remembered as a departure candidate, and it is confirmed when
 ---the front leaves the schematic of the station and the station track has been freed since (the cars have left too),
 ---or when the train arrives at a later station. If the front comes back to a track of the station, the candidate is dropped.
+---
+---While the locomotive is running around the train, nothing is marked: it only moves around the station,
+---also through its other tracks, and it comes back to the track it has not stopped being counted on, so that track does not become busy again.
 ---@param trackID string The track ID.
 function ServerTimetable:onTrackBusy(trackID)
+    if _Obj:getRunAround(self.id) then
+        return
+    end
     local snapshot = self:getProgressSnapshot()
     local index = self:getStationIndexForTrack(trackID)
     if index then
@@ -139,16 +154,7 @@ end
 ---@param trackID string The track ID.
 ---@return integer?
 function ServerTimetable:getStationIndexForTrack(trackID)
-    local stationID = nil
-    for i, schematicID in ipairs(_Obj:getSchematicList()) do
-        -- TODO: Instead of iterating against every schematic, consider making a single global index.
-        local schematic = _Obj:assertGetSchematic(schematicID)
-        local trackIndexData = schematic.index:getTrack(trackID)
-        if trackIndexData and trackIndexData.stationID then
-            stationID = trackIndexData.stationID
-            break
-        end
-    end
+    local stationID = _MapIndex:getStationForTrack(trackID)
     if not stationID then
         return nil
     end
@@ -294,6 +300,22 @@ function ServerTimetable:confirmDeparture(time)
     self.currentStation = self.currentStation + 1
 end
 
+---Returns whether the train stops at the given station of this timetable for some time, i.e. the dispatcher waits for its departure time there.
+---A stop without any stopping time is passed through, unless the train starts there (see `DispatcherTrain:isStepReady()`).
+---@param index integer The station index.
+---@return boolean
+function ServerTimetable:hasStopAt(index)
+    local entry = self.stations[index]
+    return entry.arrival ~= nil and entry.departure ~= nil and (index == 1 or entry.arrival ~= entry.departure)
+end
+
+---Returns whether the locomotive runs around its train at the given station of this timetable.
+---@param index integer The station index.
+---@return boolean
+function ServerTimetable:hasRunAroundAt(index)
+    return self.runAroundStations[index] == true
+end
+
 ---Generates timetable text to be parsed by the simulator.
 ---@return string
 function ServerTimetable:generateSimText()
@@ -331,7 +353,9 @@ function ServerTimetable:generateSimText()
         local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
         result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
         local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
-        result = result .. "[       |     |                              po  " .. tracks .. " " .. strDeparture .. " |     ]\n"
+        -- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`.
+        local facilities = self.runAroundStations[i] and "po,@" or "po"
+        result = result .. "[       |     |                              " .. facilities .. "  " .. tracks .. " " .. strDeparture .. " |     ]\n"
     end
     result = result .. "[_______|_____|__________________________________" .. tracks .. "___________|_____]\n"
     return result

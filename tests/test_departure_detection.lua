@@ -31,8 +31,9 @@ _Obj = {
 	assertGetSchematic = function(_, id) return schematics[id] end,
 	getTrack = function(_, id) return tracks[id] end,
 	getTimetable = function(_, id) return timetables[id] end,
+	getRunAround = function() return nil end,
 }
-_MapIndex = {getSchematicForStation = function(_, name) return schematics[stationSchematics[name]] end}
+_MapIndex = {getSchematicForStation = function(_, name) return schematics[stationSchematics[name]] end, getStationForTrack = require("lua.MapIndex").getStationForTrack}
 
 local function reset()
 	for _, trackList in pairs(schematicTracks) do

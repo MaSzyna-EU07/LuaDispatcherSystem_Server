@@ -140,6 +140,26 @@ local COM_COMMANDS = {
 			track:sendCommand(str, num1, num2)
 		end
 	},
+	ob = {
+		description = "Runs the locomotive of the train standing on a track around its train, to its other end.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track the train is standing on.
+		execute = function(track)
+			_Obj:startRunAround(track)
+		end
+	},
+	obx = {
+		description = "Stops the run-around of the train standing on a track. The routes set for it stay.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track the train has been standing on.
+		execute = function(track)
+			_Obj:stopRunAround(track)
+		end
+	},
 	b = {
 		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
 		parameters = {

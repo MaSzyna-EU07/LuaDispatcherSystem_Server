@@ -7,6 +7,7 @@ local Track = require("lua.Track")
 local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
+local RunAround = require("lua.RunAround")
 
 ---@class Objects : Class
 ---@overload fun(): Objects
@@ -30,6 +31,9 @@ function Objects:new()
     self.semaphores = {}
     ---Knows where the trains are and which way they are going.
     self.trainTracker = TrainTracker()
+    ---The run-arounds in progress, keyed by the timetable IDs of their trains.
+    ---@type table<string, RunAround>
+    self.runArounds = {}
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -252,6 +256,78 @@ end
 ---@return string[]
 function Objects:getSemaphoreList()
 	return _Utils.tableGetSortedKeys(self.semaphores)
+end
+
+---Returns the run-around in progress of the train with the given timetable, if any.
+---@param timetableID string The timetable ID of the train.
+---@return RunAround?
+function Objects:getRunAround(timetableID)
+	return self.runArounds[timetableID]
+end
+
+---Starts running the locomotive of the train standing on the given track around its train. Problems are reported to the client.
+---@param track Track The track the train is standing on.
+function Objects:startRunAround(track)
+	local timetableID = track:getTimetable()
+	local problem = nil
+	if not timetableID or _IsNoTimetableName(timetableID) then
+		problem = "there is no train with a timetable"
+	elseif self.runArounds[timetableID] then
+		problem = "it is in progress already"
+	end
+	-- The track may be on more than one schematic: the run-around is planned where the locomotive can be shunted to and from it.
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	if not problem and not schematic then
+		problem = "the track has no shunting target on any schematic"
+	end
+	-- See `RunAround` for why the timetable must say so.
+	local timetable = timetableID and self.timetables[timetableID]
+	if not problem and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
+		problem = "the timetable of the train has no run-around (`runAround`) at its current station"
+	elseif not problem and not timetable:hasStopAt(timetable.currentStation) then
+		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
+		problem = "the train has no stop at its current station"
+	end
+	if problem then
+		_Com.notify(string.format("Run-around on %s not started: %s", track.id, problem), NotificationColor.RED)
+		return
+	end
+	---@cast timetableID string
+	---@cast schematic Schematic
+	local runAround = RunAround(schematic, track.id, timetableID)
+	local planned, reason = runAround:plan()
+	if not planned then
+		_Com.notify(string.format("Run-around of %s on %s not started: %s", timetableID, track.id, reason), NotificationColor.RED)
+		return
+	end
+	self.runArounds[timetableID] = runAround
+	runAround:start()
+end
+
+---Stops the run-around of the train which has been standing on the given track, if any. The routes set for it stay.
+---@param track Track The track the train has been standing on.
+function Objects:stopRunAround(track)
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.runArounds)) do
+		if self.runArounds[timetableID].trackID == track.id then
+			self.runArounds[timetableID]:stop()
+			self.runArounds[timetableID] = nil
+			_Com.notify(string.format("Run-around of %s on %s stopped", timetableID, track.id), NotificationColor.ORANGE)
+		end
+	end
+end
+
+---Advances the run-arounds in progress and forgets the finished ones. Called every second.
+function Objects:updateRunArounds()
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.runArounds)) do
+		local runAround = self.runArounds[timetableID]
+		runAround:update()
+		if runAround:isDone() then
+			self.runArounds[timetableID] = nil
+			-- The plan of the train was made for it arriving, possibly without a way out: it can leave through the exit it came from now.
+			-- The dispatcher makes a new plan for it standing on the track, in its next tick.
+			runAround.schematic.dispatcher:removeTrain(timetableID)
+		end
+	end
 end
 
 return Objects

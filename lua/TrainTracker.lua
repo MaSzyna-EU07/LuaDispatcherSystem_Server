@@ -146,6 +146,24 @@ function TrainTracker:getHead(timetableID)
     return {track = data.track, from = data.from, tile = boundary and boundary.tile, dir = boundary and boundary.dir}
 end
 
+---Sets where the front of the given train is, when it is known otherwise than from its vehicles entering tracks.
+---E.g. after a run-around, the locomotive is back on the track where it has not stopped being counted, so its coming back is not noticed.
+---The vehicles of the train on the given track are treated as if they have entered it now, so the next track they enter is entered from it.
+---@param timetableID string The timetable ID of the train.
+---@param track Track The track the front of the train is on.
+---@param from string? The track behind the front of the train, i.e. at the other end of the given track, as the train is going to move.
+function TrainTracker:setHead(timetableID, track, from)
+    for vehicle, _ in pairs(track.vehicles) do
+        if _API:trainGetName(vehicle) == timetableID then
+            local entries = self.vehicleTracks[vehicle] or {}
+            self.vehicleTracks[vehicle] = entries
+            self:addEntry(entries, track.id)
+        end
+    end
+    self.heads[timetableID] = {track = track.id, from = from}
+    _Log.write(string.format("[TRAIN TRACKER] %s: front set on %s, from %s", timetableID, track.id, from or "unknown"), Severity.INFO)
+end
+
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)

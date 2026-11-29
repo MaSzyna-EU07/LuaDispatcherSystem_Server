@@ -242,6 +242,11 @@ end
 
 ---Dispatches as many steps of this train as possible.
 function DispatcherTrain:dispatch()
+    if _Obj:getRunAround(self.timetable.id) then
+        -- The locomotive is running around the train, and the run-around sets its own routes.
+        _Log.write(string.format("Train %s not dispatched: its locomotive is running around it", self.timetable.id), Severity.INFO)
+        return
+    end
     _Log.write(string.format("Dispatching train %s", self.timetable.id), Severity.INFO)
     for i = 1, 10 do
         local completed = self:dispatchStep()

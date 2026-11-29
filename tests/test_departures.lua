@@ -26,7 +26,7 @@ local schematic = {
 	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1]) return true, #itineraries end,
 	doesPathExist = function() return true end,
 }
-_Obj = {trainTracker = {getHead = function() return nil end}}
+_Obj = {trainTracker = {getHead = function() return nil end}, getRunAround = function() return nil end}
 
 local function entry(name, arrival, departure)
 	return {name = name, arrival = arrival, departure = departure}

@@ -151,6 +151,20 @@ T.test("MapPathfinder: a train standing on the start schematic leaves only throu
 	assert(mp:findPath() ~= nil, "without the start tile, all exits are considered as before")
 end)
 
+T.test("MapPathfinder: a train which turns back cannot leave through the exit it came in from, unless planned from where it stands", function()
+	-- The target is behind exit W only. A train which has come in through W can leave only through E, which leads nowhere useful.
+	local start, target, exits = mapSetup({W = true})
+	exits.E.getWarpDestination = function() return nil end
+	start.index.assertGetRoutingInfo = function(_, exitIn, exitOut) return {traversable = exitIn ~= exitOut} end
+	local mp = MapPathfinder(start, target)
+	mp:setInboundExit("W")
+	assert(mp:findPath() == nil, "planned for arriving through W: no way back")
+	mp = MapPathfinder(start, target)
+	mp:setStartTile(standingTile, nil, true)
+	local path = assert(mp:findPath(), "planned for standing on the track: back through W")
+	assert(path[1].exitOut == "W")
+end)
+
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
 	_Obj = {trainTracker = {getHead = function() return nil end}}

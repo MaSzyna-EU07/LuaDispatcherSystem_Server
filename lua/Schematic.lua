@@ -205,7 +205,6 @@ end
 ---Returns the tile of the first semaphore guarding the track of the given train front, which the train is heading towards.
 ---Follows the track from the boundary the train has entered it through, with the switches as they are now.
 ---Returns `nil` if there is no such semaphore, e.g. when the track ends with a buffer or leads to another track without a semaphore.
----@private
 ---@param trackInfo TrackIndexData The track the front of the train is on.
 ---@param head TrainHead Where the front of the train is. The `tile` and `dir` fields must be present.
 ---@return Tile?

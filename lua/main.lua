@@ -101,6 +101,7 @@ end
 
 function _Loop()
 	_UpdateCurrentTime()
+	_Obj:updateRunArounds()
 	_NextTimeTick()
 end
 

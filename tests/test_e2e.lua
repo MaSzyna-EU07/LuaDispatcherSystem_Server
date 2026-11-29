@@ -25,11 +25,12 @@ local stationTracks = {st_kotun = "Kotuń"}
 local serverObj = {
 	getSchematicList = function() return {"S"} end,
 	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
+	getRunAround = function() return nil end,
 }
 local clientObj = Objects()
 _Obj = serverObj
 -- The line tracks are not on the schematic of the stations.
-_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end}
+_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = require("lua.MapIndex").getStationForTrack}
 local status = nil
 _UI = {bottomPane = {setStatus = function(_, text) status = text end}}
 

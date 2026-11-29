@@ -1,0 +1,357 @@
+local Class = require("lua.core.class")
+local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
+local Severity = require("lua.core.Utils.LogSeverity")
+local PathMode = require("lua.core.Enums.PathMode")
+
+---Runs the locomotive of a train around its train, so that it can leave the other way ("oblot").
+---
+---The train stands on a track with its locomotive in front. The locomotive is uncoupled, and then makes three shunting moves:
+---forward to a track X behind the switches, back through another track to a track Y behind the switches on the other end,
+---and back to the train, where it couples to the other end of the train. The routes are planned before starting,
+---so that the locomotive does not get stuck halfway, but each one is set only right before its move.
+---Moving the locomotive needs only a shunting signal (Ms2), as the driver is shunting by then.
+---
+---The station must be marked with `@` in the timetable of the train (`ServerTimetable:hasRunAroundAt()`): an AI driver standing at the W4
+---of a station from its timetable turns any shunting order back into driving as a train, unless the station has that mark.
+---With it, the driver uncouples the locomotive on their own after stopping (with the cars behind it), goes on shunting and no longer
+---looks at that W4. That is why no command is sent to uncouple: sent to an uncoupled locomotive, `Shunt 0 0` would hold it in place.
+---@class RunAround : Class
+---@overload fun(schematic: Schematic, trackID: string, timetableID: string): RunAround
+local RunAround = Class:derive("RunAround")
+
+---How many seconds to wait before setting each route: after the start, so that the driver has uncoupled the locomotive,
+---and after changing the direction, so that the driver has changed the cab.
+local ROUTE_DELAY = 20
+---How many seconds to wait after the locomotive has cleared the route of its move before changing its direction:
+---the track circuits overlap, so the tracks behind it are freed before it has passed the semaphore it goes back from, and while it is still moving.
+---Changing the direction of a moving locomotive stops it.
+local STOP_DELAY = 10
+
+---A shunting move of the locomotive: the semaphore its route starts on (`start`), the track it goes to (`target`),
+---the tracks of the dispatched part of its route (`tracks`), the ones of them which have been occupied since (`passed`),
+---whether the whole route has been set (`routeSet`), and whether the locomotive has cleared it (`done`).
+---@alias RunAroundMove {start: string, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean}
+
+---Creates a run-around for the train standing on the given track. Call `:plan()` and then `:start()`.
+---@param schematic Schematic The schematic the train is on.
+---@param trackID string The track the train is standing on.
+---@param timetableID string The timetable of the train.
+function RunAround:new(schematic, trackID, timetableID)
+    self.schematic = schematic
+    self.trackID = trackID
+    self.timetableID = timetableID
+    ---The three moves of the locomotive.
+    ---@type RunAroundMove[]
+    self.moves = {}
+    ---@type "planned"|"moving"|"done"
+    self.state = "planned"
+    ---The current move.
+    self.move = 0
+    ---When the route of the current move can be set, as `_Ticks`.
+    ---@type integer?
+    self.routeAllowedAt = nil
+    ---When the direction of the locomotive can be changed after its move, as `_Ticks`.
+    ---@type integer?
+    self.directionChangeAt = nil
+    ---The track next to the track of the train at the end the locomotive leaves from in its first move.
+    ---The front of the train is set to come from there when the run-around is done, as the train will then leave the other way.
+    ---@type string?
+    self.farEnd = nil
+end
+
+---Writes a message about this run-around to the log, and optionally to the client.
+---@private
+---@param text string The message.
+---@param color NotificationColor? If given, the message is also shown in the client with this color.
+function RunAround:say(text, color)
+    local message = string.format("Run-around of %s on %s: %s", self.timetableID, self.trackID, text)
+    _Log.write(message, color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
+    if color then
+        _Com.notify(message, color)
+    end
+end
+
+---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account, or `nil` if there is none.
+---@private
+---@param startTile Tile The semaphore tile to start from.
+---@param targetTile Tile The target tile.
+---@return Path?
+function RunAround:findPath(startTile, targetTile)
+    local pathfinder = Pathfinder(startTile, targetTile)
+    pathfinder:setMode(PathMode.SHUNT)
+    return pathfinder:findPath()
+end
+
+---Returns where the locomotive will be after going along the given path, when it enters the given track.
+---@private
+---@param path Path The path.
+---@param trackID string The track.
+---@return TrainHead?
+function RunAround:getArrival(path, trackID)
+    for i, node in ipairs(path) do
+        if node.tile.trackID == trackID and node.dir1 then
+            return {track = trackID, tile = node.tile, dir = _Dir.invertDir(node.dir1)}
+        end
+    end
+end
+
+---Returns the semaphore tiles on the given track behind a locomotive arriving there as given, i.e. the ones it can go back from.
+---@private
+---@param trackID string The track.
+---@param arrival TrainHead Where the locomotive arrives.
+---@return Tile[]
+function RunAround:getSemaphoresBehind(trackID, arrival)
+    local trackInfo = self.schematic.index:getTrack(trackID)
+    if not trackInfo then
+        return {}
+    end
+    local ahead = self.schematic:getSemaphoreTileAhead(trackInfo, arrival)
+    local tiles = {}
+    for i, semaphore in ipairs(trackInfo.semaphores) do
+        local tile = self.schematic.index:getSemaphore(semaphore.id)
+        if tile and tile ~= ahead then
+            table.insert(tiles, tile)
+        end
+    end
+    return tiles
+end
+
+---Returns the first track of the given path other than the track of the train, or `nil` if there is none.
+---@private
+---@param path Path The path.
+---@return string?
+function RunAround:getFirstTrackOff(path)
+    for i, node in ipairs(path) do
+        if node.tile.trackID and node.tile.trackID ~= self.trackID then
+            return node.tile.trackID
+        end
+    end
+end
+
+---Returns the IDs of the tracks of this schematic which have a shunting target, except the given ones, sorted.
+---@private
+---@param except table<string, true> The tracks to be skipped.
+---@return string[]
+function RunAround:getShuntingTracks(except)
+    local tracks = {}
+    for i, trackID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.tracks)) do
+        if not except[trackID] and self.schematic.index:getTrack(trackID).shuntTarget then
+            table.insert(tracks, trackID)
+        end
+    end
+    return tracks
+end
+
+---Returns whether the given path goes through the given track.
+---@private
+---@param path Path The path.
+---@param trackID string The track.
+---@return boolean
+function RunAround:pathGoesThrough(path, trackID)
+    for i, node in ipairs(path) do
+        if node.tile.trackID == trackID then
+            return true
+        end
+    end
+    return false
+end
+
+---Plans the three moves of the locomotive. Returns `false` and the reason if the run-around is not possible right now.
+---All three moves must be possible on the tracks free right now, and the last one must come to the train from the side it has arrived from.
+---@return boolean, string?
+function RunAround:plan()
+    local head = _Obj.trainTracker:getHead(self.timetableID)
+    if not head or head.track ~= self.trackID or not head.tile or not head.from then
+        return false, "the direction of the train is not known"
+    end
+    local trackInfo = self.schematic.index:getTrack(self.trackID)
+    if not trackInfo or not trackInfo.shuntTarget then
+        return false, "the track of the train has no shunting target"
+    end
+    local start1 = self.schematic:getSemaphoreTileAhead(trackInfo, head)
+    if not start1 then
+        return false, "there is no semaphore in front of the locomotive"
+    end
+    for i, x in ipairs(self:getShuntingTracks({[self.trackID] = true})) do
+        local path1 = self:findPath(start1, self.schematic.index:getTrack(x).shuntTarget)
+        local arrivalX = path1 and self:getArrival(path1, x)
+        if arrivalX then
+            for j, y in ipairs(self:getShuntingTracks({[self.trackID] = true, [x] = true})) do
+                for k, start2 in ipairs(self:getSemaphoresBehind(x, arrivalX)) do
+                    local path2 = self:findPath(start2, self.schematic.index:getTrack(y).shuntTarget)
+                    local arrivalY = path2 and self:getArrival(path2, y)
+                    if arrivalY then
+                        for l, start3 in ipairs(self:getSemaphoresBehind(y, arrivalY)) do
+                            local path3 = self:findPath(start3, trackInfo.shuntTarget)
+                            -- The locomotive must come back to the end of the train it has not been on, i.e. from the side the train has arrived from.
+                            if path3 and self:pathGoesThrough(path3, head.from) then
+                                self.moves = {
+                                    {start = start1.semaphoreID, target = x, tracks = {}, passed = {}, routeSet = false, done = false},
+                                    {start = start2.semaphoreID, target = y, tracks = {}, passed = {}, routeSet = false, done = false},
+                                    {start = start3.semaphoreID, target = self.trackID, tracks = {}, passed = {}, routeSet = false, done = false},
+                                }
+                                -- The arrival on X has been found on this path.
+                                assert(path1, "The path of the first move must exist")
+                                self.farEnd = self:getFirstTrackOff(path1)
+                                self:say(string.format("planned through %s and %s", x, y))
+                                return true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false, "no free way around the train"
+end
+
+---Starts the run-around. The driver uncouples the locomotive on their own, see the class description.
+function RunAround:start()
+    assert(#self.moves == 3, "Plan the run-around first")
+    self.state = "moving"
+    self.move = 1
+    self.routeAllowedAt = _Ticks + ROUTE_DELAY
+    self:say(string.format("started, going through %s and %s", self.moves[1].target, self.moves[2].target), NotificationColor.GREEN)
+end
+
+---Returns whether the run-around has finished.
+---@return boolean
+function RunAround:isDone()
+    return self.state == "done"
+end
+
+---Advances the run-around. Called every second.
+function RunAround:update()
+    if self.state ~= "moving" then
+        return
+    end
+    local move = self.moves[self.move]
+    if not move.routeSet then
+        if _Ticks >= self.routeAllowedAt then
+            self:setRoute(move)
+        end
+        return
+    end
+    if not move.done then
+        move.done = self:isMoveDone(move)
+        if not move.done then
+            return
+        end
+        self:stopWatching(move)
+        if self.move == #self.moves then
+            self.state = "done"
+            -- The locomotive has come back to the track where it is still counted, so the train tracker has not noticed it.
+            -- The train will leave from here through the end the locomotive is at now.
+            _Obj.trainTracker:setHead(self.timetableID, _Obj:assertGetTrack(self.trackID), self.farEnd)
+            self:say("done, the locomotive is at the other end of the train", NotificationColor.GREEN)
+            return
+        end
+        self.directionChangeAt = _Ticks + STOP_DELAY
+        return
+    end
+    if _Ticks >= self.directionChangeAt then
+        -- The locomotive stands behind the switches: it goes back from here.
+        _Obj:assertGetTrack(move.target):sendCommand("Change_direction", 0, 0)
+        self.move = self.move + 1
+        self.routeAllowedAt = _Ticks + ROUTE_DELAY
+    end
+end
+
+---Starts watching the given track of the route of the given move, to know when the locomotive has gone over it.
+---The track is watched for being occupied, as a short track could be occupied for less time than between two updates.
+---@private
+---@param move RunAroundMove The move.
+---@param trackID string The track ID.
+function RunAround:watch(move, trackID)
+    local track = _Obj:getTrack(trackID)
+    if not track or move.tracks[trackID] then
+        return
+    end
+    move.tracks[trackID] = true
+    if track.occupied then
+        move.passed[trackID] = true
+    end
+    track:monitor("busy", RunAround.onTrackBusy, self, move, trackID)
+end
+
+---Executed when a watched track of the route of a move is occupied.
+---@private
+---@param move RunAroundMove The move.
+---@param trackID string The track ID.
+function RunAround:onTrackBusy(move, trackID)
+    move.passed[trackID] = true
+end
+
+---Stops watching the tracks of the route of the given move.
+---@private
+---@param move RunAroundMove The move.
+function RunAround:stopWatching(move)
+    for trackID, _ in pairs(move.tracks) do
+        local track = _Obj:getTrack(trackID)
+        if track then
+            track:unmonitor("busy", self)
+        end
+    end
+end
+
+---Stops the run-around, e.g. when it is stopped by the player. The routes which have been set stay.
+function RunAround:stop()
+    if self.state == "moving" then
+        self:stopWatching(self.moves[self.move])
+    end
+    self.state = "done"
+end
+
+---Sets the route of the given move, or as much of it as possible. The rest is tried again on the next update.
+---@private
+---@param move RunAroundMove The move.
+function RunAround:setRoute(move)
+    local startTile = self.schematic.index:getSemaphore(move.start)
+    local trackInfo = self.schematic.index:getTrack(move.target)
+    local itineraries = startTile and trackInfo and self.schematic:pathfindTiles(startTile, trackInfo.shuntTarget, PathMode.SHUNT)
+    if not itineraries then
+        return
+    end
+    local success, dispatched = self.schematic:dispatchItineraries(itineraries)
+    for i = 1, dispatched do
+        for trackID, _ in pairs(itineraries[i].tracks) do
+            self:watch(move, trackID)
+        end
+    end
+    if success then
+        move.routeSet = true
+        if self.move == #self.moves then
+            -- Couple to the cars at the end of the route, and then wait as a train: the driver looks at the W4 of the station again,
+            -- stops there and leaves at the departure time.
+            -- TODO: The couplers are not known. `3` couples freight cars, passenger cars need more bits (e.g. the air pipe and heating).
+            -- The locomotive is where the previous move has taken it.
+            _Obj:assertGetTrack(self.moves[self.move - 1].target):sendCommand("Shunt", -3, 3)
+        end
+        self:say(string.format("move %s of %s: to %s", self.move, #self.moves, move.target))
+    elseif dispatched > 0 then
+        -- Continue from the semaphore where the dispatched part ends.
+        move.start = itineraries[dispatched + 1].semaphore
+    end
+end
+
+---Returns whether the locomotive has cleared the route of the given move: the target track is occupied, and all the other tracks of the route
+---have been occupied and are free again, e.g. the switches it goes back through. The track occupancy is used instead of the train tracker,
+---as the locomotive may still be counted on a track it comes back to, e.g. the one where its cars stand.
+---@private
+---@param move RunAroundMove The move.
+---@return boolean
+function RunAround:isMoveDone(move)
+    local target = _Obj:getTrack(move.target)
+    if not (target and target.occupied) then
+        return false
+    end
+    for trackID, _ in pairs(move.tracks) do
+        local track = _Obj:getTrack(trackID)
+        if trackID ~= move.target and track and (not move.passed[trackID] or track.occupied) then
+            return false
+        end
+    end
+    return true
+end
+
+return RunAround
