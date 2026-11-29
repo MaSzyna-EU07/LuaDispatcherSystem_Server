@@ -16,7 +16,7 @@ function ServerTimetable:new(id, data, startTime)
     self:setHeader(data.category, data.name, data.line)
 
     -- Generate actual data.
-    local time = _Time.timeToObj(startTime)
+    local time = ServerTimetable.getStartTimeForDay(_Time.timeToObj(startTime), _CurrentTime)
     for i, stationData in ipairs(data.stations) do
         ---@type TimetableEntry
         local station = {
@@ -43,6 +43,26 @@ function ServerTimetable:new(id, data, startTime)
     self:sendToClient()
 
     _Log.write(string.format("Created timetable `%s`!", id))
+end
+
+---Moves the given start time of day to the simulation day closest to the current time, so that the timetable times can be compared with the actual ones.
+---For example, a timetable starting at 00:40 issued at 00:10 on day 1 starts on day 1, and one starting at 23:50 issued at 00:10 on day 1 started on day 0.
+---@param startTime Time The start time of day (day 0).
+---@param currentTime Time? The current simulation time. If not given, the start time is returned unchanged.
+---@return Time
+function ServerTimetable.getStartTimeForDay(startTime, currentTime)
+    if not currentTime then
+        return startTime
+    end
+    local day = 24 * 3600
+    local time = startTime + currentTime.d * day
+    local difference = time:getInt() - currentTime:getInt()
+    if difference > day / 2 then
+        time = time - day
+    elseif difference < -day / 2 then
+        time = time + day
+    end
+    return time
 end
 
 ---Sends the whole timetable to the client.

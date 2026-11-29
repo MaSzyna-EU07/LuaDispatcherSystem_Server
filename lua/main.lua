@@ -102,8 +102,21 @@ function _Loop()
 	_NextTimeTick()
 end
 
+---The current simulation day, starting from 0. Incremented when the simulation time goes past midnight.
+_Day = 0
+---Whether `_CurrentTime` has been read from the simulator at least once. Before that, it holds a placeholder.
+local timeRead = false
+
 function _UpdateCurrentTime()
-	_CurrentTime = Time.hm(_API:getTime())
+	local h, m = _API:getTime()
+	local time = Time.dhms(_Day, h, m, 0)
+	-- The simulator only gives the time of day. If it suddenly jumps back by more than 12 hours, midnight has passed.
+	if timeRead and time:getInt() < _CurrentTime:getInt() - 12 * 3600 then
+		_Day = _Day + 1
+		time = Time.dhms(_Day, h, m, 0)
+	end
+	_CurrentTime = time
+	timeRead = true
 end
 
 function _NextTimeTick()
