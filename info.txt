@@ -36,21 +36,19 @@ Stacje: "Mijanka", "Koniec"
 
 Stałe:
 
-- sygnał na semaforze:
-	0 Stop
-	1 Vmax
-	2 40
-	3 60
-	4 100
-	5 Ms2
-	6 Ms1
+- prędkość na semaforze (enum `Speed` w lua/core/Enums/Speed.lua; pozostałe wartości to prędkość w km/h):
+	-1 ciemny (DIM)
+	0 Stop (S1)
+	5 Ms1
+	6 Ms2
 	7 Sz
+	8 S1a
+	40, 60, 100, ... prędkość w km/h
+	math.huge Vmax (w komendzie `s` zapisywane jako 1)
 
-- typ semafora:
+- typ semafora (enum `SemaphoreType` w lua/core/Enums/SemaphoreType.lua):
 	0 semafor
 	1 Tm
-	2 Tz?
-	3 SBL?
 
 - verbose value:
 	1 tylko błędy

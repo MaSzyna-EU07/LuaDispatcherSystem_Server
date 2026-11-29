@@ -210,8 +210,13 @@ end
 function Dispatcher:dispatchStep(timetable)
     _Log.write(string.format("Dispatching step for train %s", timetable.id), Severity.INFO)
     local train = self.trains[timetable.id]
-    if not train or train.step == #train.steps then
-        _Log.write(string.format("Train %s is not registered or has reached its last step", timetable.id), Severity.ERROR)
+    if not train then
+        _Log.write(string.format("Train %s is not registered", timetable.id), Severity.ERROR)
+        return false
+    end
+    if train.step == #train.steps then
+        -- This is the normal state of a train which has been fully dispatched through this schematic.
+        _Log.write(string.format("Train %s has reached its last step", timetable.id), Severity.INFO)
         return false
     end
     -- TODO: Probably we should secure ourselves in case some tracks don't have an ID assigned?

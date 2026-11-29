@@ -178,6 +178,10 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied)
 		-- The first tile must be a semaphore.
 		return nil
 	end
+	if mode == PathMode.TRAIN and tile1.semaphoreType == SemaphoreType.TM then
+		-- Shunting semaphores cannot start a train path. Same rule as in `:getPathStartTiles()`.
+		return nil
+	end
 	-- Summon a pathfinder and let it find the path...
 	local pathfinder = Pathfinder(tile1, tile2)
 	pathfinder:setMode(mode)

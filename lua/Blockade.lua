@@ -19,7 +19,7 @@ function Blockade:new(id, data)
 
 	_Log.write("Creating blockade: " .. id, Severity.INFO, 3)
     self.id = id
-    self.type = data.type
+    self.blockadeType = data.type -- Not `type`, as that would overwrite the class type field.
     self.bidirectional = data.bidirectional
     self.direction = BlockadeDirection.FORWARD
     ---@type table<integer, true>

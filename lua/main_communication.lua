@@ -262,7 +262,10 @@ local COM_SAVE_BUFFER = true
 local com_path = ""
 ---@type file*?
 local com_file = nil -- File handle. If present, the log contents will be instantly saved there.
-local com_buffer = "" -- Log buffer. If `com_file` is `nil`, this will be populated with contents.
+---Log buffer. If `com_file` is `nil`, this will be populated with contents.
+---The pieces are joined only when saving, as concatenating strings one by one would be quadratic.
+---@type string[]
+local com_buffer = {}
 ---Example index: `com_ids.tracks.sta1_iz2.id`
 ---@alias ComIDTable table<string, {id: integer}>
 ---@type table<string, ComIDTable>
@@ -314,7 +317,7 @@ function com.send(str)
 		com_file:write(str)
 		com_file:flush()
 	else
-		com_buffer = com_buffer .. str
+		table.insert(com_buffer, str)
 	end
 end
 
@@ -476,15 +479,15 @@ function com.getCommandUsage(name)
 end
 
 function com.saveBuffer()
-	if com_buffer == "" then return end
+	if #com_buffer == 0 then return end
 	local file = io.open(com_path, "ab")
 	if not file then
 		_Log.write("Potential problem! If this is the last line you see before crashing, make sure to make changes in `main_communication.lua`. Thanks!", Severity.ERROR, 3)
 	end
 	assert(file, "Could not open file at " .. com_path)
-	file:write(com_buffer)
+	file:write(table.concat(com_buffer))
 	file:close()
-	com_buffer = ""
+	com_buffer = {}
 end
 
 ---Converts an object ID into a list of two bytes.

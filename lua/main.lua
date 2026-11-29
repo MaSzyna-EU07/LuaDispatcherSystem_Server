@@ -104,7 +104,6 @@ end
 
 function _UpdateCurrentTime()
 	_CurrentTime = Time.hm(_API:getTime())
-	_Log.write("Time: " .. _CurrentTime:str(), Severity.INFO, 1)
 end
 
 function _NextTimeTick()

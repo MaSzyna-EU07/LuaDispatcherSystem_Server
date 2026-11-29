@@ -23,9 +23,6 @@ function MapPathfinder:new(start, target)
     self.electrified = false
     self.bidirectional = true
 
-    -- TODO: Incorporate this for faster lowest cost search?
-    self.possibilitySortFn = function(a, b) return a.cost < b.cost end
-
     -- Each entry in this table is an exploration possibility.
     --
     -- The entries are keyed per schematic AND THEN per that schematic's inbound exit, because a route can incorporate going through a single schematic
@@ -192,11 +189,11 @@ end
 ---@private
 ---@return Schematic?, string?
 function MapPathfinder:getNextUnexploredSchematic()
-    local lowestSchematic, lowestExit = nil, nil
+    local lowestSchematic, lowestExit, lowestEntry = nil, nil, nil
     for schematic, entries in pairs(self.schematics) do
         for exit, entry in pairs(entries) do
-            if not entry.explored and (not lowestSchematic or not lowestExit or entry.cost.total < self:getEntry(lowestSchematic, lowestExit).cost.total) then
-                lowestSchematic, lowestExit = schematic, exit ~= "" and exit or nil
+            if not entry.explored and (not lowestEntry or entry.cost.total < lowestEntry.cost.total) then
+                lowestSchematic, lowestExit, lowestEntry = schematic, exit ~= "" and exit or nil, entry
             end
         end
     end

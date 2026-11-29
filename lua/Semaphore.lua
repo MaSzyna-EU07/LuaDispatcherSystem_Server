@@ -31,11 +31,13 @@ end
 ---Sets different data for this Semaphore. Use when reloading the schematic.
 ---@param data table Data for this Semaphore.
 function Semaphore:setData(data)
-	self.type = data.type or SemaphoreType.SEM
+	---@type SemaphoreType
+	self.semaphoreType = data.type or SemaphoreType.SEM
 	self.shape = data.shape or false
 	self.fourPhase = data.fourPhase or false
+	-- An empty table means no short speeds. Keep it `nil` then, so that the displayed speed does not have to walk the whole chain of next semaphores.
 	---@type table<integer, integer>?
-	self.shortSpeed = data.shortSpeed
+	self.shortSpeed = data.shortSpeed and not _Utils.tableIsEmpty(data.shortSpeed) and data.shortSpeed or nil
 	---@type string|integer
 	self.nextDefault = data.next or math.huge
 	self.repeaters = data.repeaters
@@ -54,7 +56,7 @@ end
 function Semaphore:init()
 	_Log.write("Creating semaphore: " .. self.id, Severity.INFO, 3)
 	_Log.write("- Creating event callbacks...", Severity.INFO, 3)
-	if self.type == SemaphoreType.SEM then
+	if self.semaphoreType == SemaphoreType.SEM then
 		_API:eventCreate(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), 0, 0, function() self:stop() end)
 		_API:eventCreate(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), 0, 0, function() self:unreserveAllTracks() end)
 		if self.shape then
@@ -62,7 +64,7 @@ function Semaphore:init()
 			_API:eventCreate(string.lower(self.id) .. "_sygsz_wyg90", 0, 0, function() self:stop() end)
 		end
 	end
-	if self.type == SemaphoreType.TM then
+	if self.semaphoreType == SemaphoreType.TM then
 		_API:eventCreate(string.lower(self.id) .. "_ms1", 0, 0, function() self:stop() end)
 	end
 	_API:eventCreate(string.lower(self.id) .. "_uszk", 0, 0, function() self:dim() end)
@@ -205,7 +207,7 @@ end
 ---@private
 ---@return Speed
 function Semaphore:getStopSpeed()
-	return self.type == SemaphoreType.TM and Speed.MS1 or Speed.STOP
+	return self.semaphoreType == SemaphoreType.TM and Speed.MS1 or Speed.STOP
 end
 
 ---Returns whether this semaphore is currently displaying a stop signal.
@@ -246,13 +248,6 @@ function Semaphore:getDisplayedNextSpeed()
 		return 100
 	end
 	return nextSpeed
-end
-
----Returns `true` if the next semaphore is showing that its next semaphore is showing a stop signal.
----@private
----@return boolean
-function Semaphore:isNextNextStop()
-	return type(self.next) == "table" and self.next:getNextSpeed() == Speed.STOP
 end
 
 ---Returns the speed 2 semaphores ahead. If it is unknown, returns `nil`.
