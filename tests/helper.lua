@@ -6,6 +6,8 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _Dir = require("lua.core.Utils.DirUtils")
 _Log = {write = function() end}
+-- The simulator provides this module. The tests replace whatever they use of it.
+package.preload["eu07.events"] = function() return {} end
 
 local helper = {count = 0, failures = 0}
 

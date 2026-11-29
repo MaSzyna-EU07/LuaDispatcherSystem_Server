@@ -15,19 +15,6 @@ function API:new()
     -- The API has no state.
 end
 
----Returns whether this server is running in dummy mode (standalone instead of as a part of real MaSzyna instance).
----@return boolean
-function API:isGui()
-    return api.gui
-end
-
----Updates the dummy server instance's internals.
----Throws an error if it is a real MaSzyna instance.
----@param dt number Time delta in seconds.
-function API:update(dt)
-    api.update(dt)
-end
-
 ---Prints a message to the log.
 ---@param message string The message to be printed to the log.
 function API:log(message)
