@@ -289,7 +289,7 @@ function com.init(scenario)
 	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO, 1)
 	com.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-	com.sendBytes({0x05, 0x01, 0x00, 0xFF}) -- version ID
+	com.sendBytes({0x05, 0x02, 0x00, 0xFF}) -- version ID
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
 	os.remove(COM_INPUT_WORK_FILE)
@@ -589,6 +589,11 @@ function com.setTrack(id, occupied, reserved)
 	com.sendBytes({(occupied and 1 or 0) + (reserved and 2 or 0)})
 end
 
+---Sends the switch state. Since protocol 5.2, the state bit is set for the "+" position, as in the simulator.
+---In older versions it was set for the "-" position.
+---@param id string The switch ID.
+---@param state boolean `true` for "+", `false` for "-".
+---@param forced boolean Whether the switch is forced ("rozprucie").
 function com.setSwitch(id, state, forced)
 	com.sendBytes({0x13})
 	com.sendBytes(com.getObjID(com_ids.switches, id))

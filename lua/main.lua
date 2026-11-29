@@ -9,6 +9,7 @@ _API = require("lua.API")
 _Com = require("lua.main_communication")
 
 local Time = require("lua.core.Time")
+local ProjectMigration = require("lua.core.ProjectMigration")
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
@@ -54,6 +55,7 @@ function _LoadSchematics(schematicID)
 	local projFilename = _Filename:sub(1, _Filename:len() - 5) .. ".json"
 	local projData = _Utils.loadJson(projFilename)
 	if projData then
+		ProjectMigration.migrate(projData)
 		_Log.write("Project file (re)loaded: " .. projFilename, Severity.SUCCESS, 3)
 		if schematicID then
 			-- Load a single schematic.
