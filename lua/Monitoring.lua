@@ -45,7 +45,8 @@ end
 ---@param action string The action ID to be executed.
 function Monitoring:call(action)
     if self.actions[action] then
-        for i, f in ipairs(self.actions[action]) do
+        -- The functions may unsubscribe themselves, so a copy of the list is iterated, so that no other function is skipped.
+        for i, f in ipairs(_Utils.copyTable(self.actions[action])) do
             f.f(unpack(f.params))
         end
     end

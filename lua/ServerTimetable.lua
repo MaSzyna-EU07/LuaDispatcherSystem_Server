@@ -12,6 +12,11 @@ local ServerTimetable = Timetable:derive("ServerTimetable")
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
 function ServerTimetable:new(id, data, startTime)
     Timetable.new(self, id)
+    ---The track of the current station the front of the train has last been on.
+    ---@type string?
+    self.stationTrackID = nil
+    ---@type DepartureCandidate?
+    self.departureCandidate = nil
     _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, startTime))
     self:setHeader(data.category, data.name, data.line)
 
@@ -108,59 +113,185 @@ function ServerTimetable:sendProgressChanges(snapshot)
 end
 
 ---Executed when a train with this timetable enters the specified track by its ID.
+---In practice, this is the vehicle with the driver, i.e. the front of the train in most cases.
+---
+---Arrivals are marked when the train enters a track of its next station. Departures are marked in two stages, so that
+---a locomotive moving away from its train (e.g. a locomotive change or running around the train) does not mark one:
+---when the front leaves the station track, the time is remembered as a departure candidate, and it is confirmed when
+---the front leaves the schematic of the station and the station track has been freed since (the cars have left too),
+---or when the train arrives at a later station. If the front comes back to a track of the station, the candidate is dropped.
 ---@param trackID string The track ID.
 function ServerTimetable:onTrackBusy(trackID)
     local snapshot = self:getProgressSnapshot()
-    -- This might be the train entering or leaving the station. Look for a station ID attached to this track... somewhere.
+    local index = self:getStationIndexForTrack(trackID)
+    if index then
+        self:onStationTrackEntered(trackID, index)
+    elseif self.currentStation < #self.stations then
+        self:onOtherTrackEntered(trackID)
+    end
+    self:say("Ping!")
+    self:examine()
+    self:sendProgressChanges(snapshot)
+end
+
+---Returns the index of the first station from the current one onwards which the given track belongs to, or `nil` if there is none.
+---@private
+---@param trackID string The track ID.
+---@return integer?
+function ServerTimetable:getStationIndexForTrack(trackID)
     local stationID = nil
     for i, schematicID in ipairs(_Obj:getSchematicList()) do
         -- TODO: Instead of iterating against every schematic, consider making a single global index.
         local schematic = _Obj:assertGetSchematic(schematicID)
         local trackIndexData = schematic.index:getTrack(trackID)
         if trackIndexData and trackIndexData.stationID then
-            -- Found a station!
             stationID = trackIndexData.stationID
             break
         end
     end
-    if stationID then
-        -- Bingo! We've just entered a station. Which one?
-        for i = self.currentStation, #self.stations do
-            local stationEntry = self.stations[i]
-            if stationEntry.name == stationID then
-                self:say(string.format("Arrived to %s at %s", stationEntry.name, _CurrentTime:str()))
-                -- If this is not the station we were supposed to go now, but instead later, advance the marker and print a warning.
-                if i > self.currentStation then
-                    self:say(string.format("WARNING: While doing so, %s stations have been omitted from the timetable!", i - self.currentStation))
-                    -- If the current station has arrival and no departure time set, set it now before skipping over stations.
-                    local currentStationEntry = self.stations[self.currentStation]
-                    if (currentStationEntry.arrivalAct or self.currentStation == 1) and not currentStationEntry.departureAct then
-                        currentStationEntry.departureAct = _CurrentTime
-                    end
-                    self.currentStation = i
-                end
-                -- Mark the arrival time.
-                stationEntry.arrivalAct = _CurrentTime
-                -- Avoid looking for another station. We've marked this one, that's enough. Especially important if we are going to be back here later.
-                break
-            end
-        end
-    elseif self.currentStation < #self.stations then
-        -- We have entered a non-station track, so we need to mark the current station as left if we have arrived but not departed yet.
-        -- TODO: Stuff like loco swapping or turning the loco around will trigger this mechanism! Make sure to rewrite this mechanism
-        -- so that it activates when the train LEAVES the station track.
-        local stationEntry = self.stations[self.currentStation]
-        if (stationEntry.arrivalAct or self.currentStation == 1) and not stationEntry.departureAct then
-            self:say(string.format("Departed from %s at %s", stationEntry.name, _CurrentTime:str()))
-            -- Mark the departure time.
-            stationEntry.departureAct = _CurrentTime
-            -- Advance to the next station!
-            self.currentStation = self.currentStation + 1
+    if not stationID then
+        return nil
+    end
+    -- Look from the current station onwards, so that a station visited again later is not mistaken for an earlier one.
+    for i = self.currentStation, #self.stations do
+        if self.stations[i].name == stationID then
+            return i
         end
     end
-    self:say("Ping!")
-    self:examine()
+end
+
+---Returns whether the train has arrived at its current station (or starts there) and has not departed from it yet.
+---@private
+---@return boolean
+function ServerTimetable:isAtCurrentStation()
+    local entry = self.stations[self.currentStation]
+    return (entry.arrivalAct ~= nil or self.currentStation == 1) and not entry.departureAct
+end
+
+---Handles the train entering a track of the given station of its timetable.
+---@private
+---@param trackID string The track ID.
+---@param index integer The index of the station.
+function ServerTimetable:onStationTrackEntered(trackID, index)
+    local entry = self.stations[index]
+    if index == self.currentStation then
+        -- Back on a track of the current station, e.g. after a locomotive change: the train has not departed.
+        self:dropDepartureCandidate()
+        self.stationTrackID = trackID
+        if not entry.arrivalAct then
+            entry.arrivalAct = _CurrentTime
+            self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()))
+        end
+        return
+    end
+    -- A later station: the train has surely departed from the current one.
+    if self:isAtCurrentStation() then
+        self:confirmDeparture(self.departureCandidate and self.departureCandidate.time or _CurrentTime)
+    end
+    if index > self.currentStation then
+        self:say(string.format("WARNING: %s stations have been omitted from the timetable!", index - self.currentStation))
+        self.currentStation = index
+    end
+    self:dropDepartureCandidate()
+    self.stationTrackID = trackID
+    entry.arrivalAct = _CurrentTime
+    self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()))
+end
+
+---Handles the train entering a track which does not belong to any further station of its timetable.
+---@private
+---@param trackID string The track ID.
+function ServerTimetable:onOtherTrackEntered(trackID)
+    if not self:isAtCurrentStation() then
+        return
+    end
+    if not self.departureCandidate then
+        -- The front has just left the station track: the train may be departing, or only a locomotive may be moving away.
+        self:setDepartureCandidate()
+    end
+    if not self:isTrackOnSchematicOf(trackID, self.stations[self.currentStation].name) then
+        self.departureCandidate.frontLeft = true
+        self:tryConfirmDeparture()
+    end
+end
+
+---Returns whether the given track is on the schematic of the given station.
+---If the schematic of the station is not known, returns `true`, so that the departure is confirmed only by arriving at a later station.
+---@private
+---@param trackID string The track ID.
+---@param station string The station name.
+---@return boolean
+function ServerTimetable:isTrackOnSchematicOf(trackID, station)
+    local schematic = _MapIndex:getSchematicForStation(station)
+    return schematic == nil or schematic.index:getTrack(trackID) ~= nil
+end
+
+---A departure which has not been confirmed yet: when the front of the train has left the station track (`time`), which track it was (`trackID`),
+---whether that track has been freed since (`trackFreed`), and whether the front has left the schematic of the station (`frontLeft`).
+---@alias DepartureCandidate {time: Time, trackID: string?, trackFreed: boolean, frontLeft: boolean}
+
+---Remembers the current time as a departure candidate and starts listening for the station track to be freed.
+---@private
+function ServerTimetable:setDepartureCandidate()
+    local track = self.stationTrackID and _Obj:getTrack(self.stationTrackID)
+    -- Without a known, occupied station track, there is nothing to wait for.
+    local trackFreed = not (track and track.occupied)
+    ---@type DepartureCandidate
+    self.departureCandidate = {time = _CurrentTime, trackID = self.stationTrackID, trackFreed = trackFreed, frontLeft = false}
+    if not trackFreed then
+        -- The track is known and occupied here, otherwise it would count as freed.
+        assert(track, "The station track must exist to wait for it to be freed")
+        track:monitor("free", ServerTimetable.onDepartureTrackFree, self)
+    end
+    self:say(string.format("Left the track of %s at %s, the departure will be confirmed once the train has left the station", self.stations[self.currentStation].name, _CurrentTime:str()))
+end
+
+---Forgets the departure candidate, if any, and stops listening for its station track to be freed.
+---@private
+function ServerTimetable:dropDepartureCandidate()
+    local candidate = self.departureCandidate
+    if not candidate then
+        return
+    end
+    local track = candidate.trackID and _Obj:getTrack(candidate.trackID)
+    if track then
+        track:unmonitor("free", self)
+    end
+    self.departureCandidate = nil
+end
+
+---Executed when the station track of the departure candidate is freed.
+---@private
+function ServerTimetable:onDepartureTrackFree()
+    -- A timetable issued again replaces this one, which may still be listening.
+    if not self.departureCandidate or _Obj:getTimetable(self.id) ~= self then
+        return
+    end
+    local snapshot = self:getProgressSnapshot()
+    self.departureCandidate.trackFreed = true
+    self:tryConfirmDeparture()
     self:sendProgressChanges(snapshot)
+end
+
+---Confirms the departure candidate if both the front of the train has left the schematic of the station and the station track has been freed.
+---@private
+function ServerTimetable:tryConfirmDeparture()
+    local candidate = self.departureCandidate
+    if candidate and candidate.frontLeft and candidate.trackFreed then
+        self:confirmDeparture(candidate.time)
+    end
+end
+
+---Marks the departure from the current station at the given time and moves on to the next station.
+---@private
+---@param time Time The departure time.
+function ServerTimetable:confirmDeparture(time)
+    local entry = self.stations[self.currentStation]
+    entry.departureAct = time
+    self:say(string.format("Departed from %s at %s", entry.name, time:str()))
+    self:dropDepartureCandidate()
+    self.stationTrackID = nil
+    self.currentStation = self.currentStation + 1
 end
 
 ---Generates timetable text to be parsed by the simulator.
