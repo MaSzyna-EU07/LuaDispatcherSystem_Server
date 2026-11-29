@@ -1,44 +1,19 @@
-local Class = require("lua.core.class")
+local Timetable = require("lua.core.Timetable")
 
----@class Timetable : Class
----@overload fun(id: string, data: table, startTime: string): Timetable
-local Timetable = Class:derive("Timetable")
+---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
+---exports itself to the simulator and keeps the client up to date.
+---@class ServerTimetable : Timetable
+---@overload fun(id: string, data: table, startTime: string): ServerTimetable
+local ServerTimetable = Timetable:derive("ServerTimetable")
 
----@class TimetableEntry
----@field name string Station name.
----@field track string? Track this train should stop on or go through. The train is not guaranteed to go exactly there, though.
----@field arrival Time? The arrival time. May be absent if the train is not stopping there.
----@field arrivalAct Time? The actual arrival time. Counted when the train enters the station track.
----@field departure Time? The departure time. May be absent if this is the final stop.
----@field departureAct Time? The actual departure time. Counted when the train leaves the station track.
----@field speed integer? Specifies a new maximum speed. Due to how MaSzyna works, this applies BEFORE the station, not after it.
----@field km number? Kilometer this station is on.
----@field tracks 1|2? If specified, specifies the new amount of tracks on the route past this station.
--- TODO: Add a line number
--- TODO: Add radio channel number
--- TODO: Add blockade type
--- TODO: Add station type
--- TODO: Add station description
-
----Creates a new Timetable.
+---Creates a new Timetable from the timetable data and sends it to the client.
 ---@param id string Timetable ID (train number).
 ---@param data table Timetable data.
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
-function Timetable:new(id, data, startTime)
+function ServerTimetable:new(id, data, startTime)
+    Timetable.new(self, id)
     _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, startTime))
-    self.id = id
-
-    -- TODO: Add loco type, loco haul and required brake force to the timetable data
-    ---@type string?
-    self.category = data.category
-    ---@type string?
-    self.name = data.name
-    ---@type string?
-    self.line = data.line
-
-    ---@type TimetableEntry[]
-    self.stations = {}
-    self.currentStation = 1 -- Index of the current station, or the next station.
+    self:setHeader(data.category, data.name, data.line)
 
     -- Generate actual data.
     local time = _Time.timeToObj(startTime)
@@ -60,7 +35,7 @@ function Timetable:new(id, data, startTime)
         -- Departure time is present if this is not the final stop
         station.departure = i < #data.stations and time or nil
 
-        self.stations[i] = station
+        self:setStop(i, station)
     end
 
     _Log.write("- Stations:")
@@ -71,7 +46,7 @@ function Timetable:new(id, data, startTime)
 end
 
 ---Sends the whole timetable to the client.
-function Timetable:sendToClient()
+function ServerTimetable:sendToClient()
     _Com.setTimetable(self.id, self.category, self.name, self.line, #self.stations)
     for i, station in ipairs(self.stations) do
         _Com.setTimetableStop(self.id, i, station)
@@ -89,7 +64,7 @@ end
 ---Pass it to `:sendProgressChanges()` after changing the progress to send only what has changed to the client.
 ---@private
 ---@return TimetableProgressSnapshot
-function Timetable:getProgressSnapshot()
+function ServerTimetable:getProgressSnapshot()
     local snapshot = {currentStation = self.currentStation, times = {}}
     for i, station in ipairs(self.stations) do
         snapshot.times[i] = {arrivalAct = station.arrivalAct, departureAct = station.departureAct}
@@ -100,7 +75,7 @@ end
 ---Sends the progress of this timetable which has changed since the given snapshot was taken to the client.
 ---@private
 ---@param snapshot TimetableProgressSnapshot The snapshot from `:getProgressSnapshot()`.
-function Timetable:sendProgressChanges(snapshot)
+function ServerTimetable:sendProgressChanges(snapshot)
     for i, station in ipairs(self.stations) do
         local times = snapshot.times[i]
         if station.arrivalAct ~= times.arrivalAct or station.departureAct ~= times.departureAct then
@@ -112,27 +87,9 @@ function Timetable:sendProgressChanges(snapshot)
     end
 end
 
----Returns the name of the first station in this timetable.
----@return string
-function Timetable:getFirstStationName()
-    return self.stations[1].name
-end
-
----Returns the name of the final station in this timetable.
----@return string
-function Timetable:getFinalStationName()
-    return self.stations[#self.stations].name
-end
-
----Returns `true` if the train has arrived to the final station.
----@return boolean
-function Timetable:isFinished()
-    return self.stations[#self.stations].arrivalAct ~= nil
-end
-
 ---Executed when a train with this timetable enters the specified track by its ID.
 ---@param trackID string The track ID.
-function Timetable:onTrackBusy(trackID)
+function ServerTimetable:onTrackBusy(trackID)
     local snapshot = self:getProgressSnapshot()
     -- This might be the train entering or leaving the station. Look for a station ID attached to this track... somewhere.
     local stationID = nil
@@ -186,36 +143,9 @@ function Timetable:onTrackBusy(trackID)
     self:sendProgressChanges(snapshot)
 end
 
----Prints the current state of this timetable to the simulation log file.
-function Timetable:examine()
-    _Log.write("========================================================================================================")
-    _Log.write("        > Timetable for train: " .. self.id)
-    _Log.write("                         | Arrival             | Departure           |       |       |       |       ")
-    _Log.write("     Station             | Plan  | Act   | +/- | Plan  | Act   | +/- | Track | Speed | Km    | Tracks")
-    _Log.write("-------------------------|-------|-------|-----|-------|-------|-----|-------|-------|-------|-------")
-    for i, station in ipairs(self.stations) do
-        local strCurrent = self.currentStation == i and ">>>" or "   "
-        local strStation = _Utils.strPad(station.name, 20)
-        local strArr = _Utils.strPad(station.arrival and _Time.timeToStrRJ(station.arrival) or "  |  ", 7)
-        local strArrAct = _Utils.strPad(station.arrivalAct and _Time.timeToStrRJ(station.arrivalAct) or "", 7)
-        local arrDelay = station.arrival and station.arrivalAct and (station.arrivalAct - station.arrival):getInt()
-        local strArrDelay = _Utils.strPad(arrDelay and (arrDelay >= 60 and "+" .. math.floor(arrDelay / 60) or tostring(math.floor(arrDelay / 60))) or "", 5)
-        local strDep = _Utils.strPad(station.departure and _Time.timeToStrRJ(station.departure) or "", 7)
-        local strDepAct = _Utils.strPad(station.departureAct and _Time.timeToStrRJ(station.departureAct) or "", 7)
-        local depDelay = station.departure and station.departureAct and (station.departureAct - station.departure):getInt()
-        local strDepDelay = _Utils.strPad(depDelay and (depDelay >= 60 and "+" .. math.floor(depDelay / 60) or tostring(math.floor(depDelay / 60))) or "", 5)
-        local strTrack = _Utils.strPad(station.track or "", 5)
-        local strSpeed = _Utils.strPad(station.speed and tostring(station.speed) or "", 5)
-        local strKm = _Utils.strPad(station.km and tostring(station.km) or "", 7)
-        local strTracks = _Utils.strPad(station.tracks and tostring(station.tracks) or "", 5)
-        _Log.write(string.format("%s %s |%s|%s|%s|%s|%s|%s| %s | %s |%s| %s", strCurrent, strStation, strArr, strArrAct, strArrDelay, strDep, strDepAct, strDepDelay, strTrack, strSpeed, strKm, strTracks))
-    end
-    _Log.write("========================================================================================================")
-end
-
 ---Generates timetable text to be parsed by the simulator.
 ---@return string
-function Timetable:generateSimText()
+function ServerTimetable:generateSimText()
     local station1 = _SanitizeASCII(_Utils.strReplace(self.stations[1].name, " ", "_"))
     local station2 = _SanitizeASCII(_Utils.strReplace(self.stations[#self.stations].name, " ", "_"))
 
@@ -257,16 +187,8 @@ function Timetable:generateSimText()
 end
 
 ---Saves the timetable text to a temporary file that can be loaded by the simulator.
-function Timetable:exportSim()
+function ServerTimetable:exportSim()
     _Utils.saveFile("scenery/luascript/rj_tmp.txt", self:generateSimText())
 end
 
----Sends an information about this timetable to the log.
----@param text string The message to be written.
----@param severity LogSeverity? The message severity.
----@param weight integer? The message weight.
-function Timetable:say(text, severity, weight)
-	_Log.write(string.format("%s: %s", self.id, text), severity, weight)
-end
-
-return Timetable
+return ServerTimetable

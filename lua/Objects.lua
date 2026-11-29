@@ -2,7 +2,7 @@ local Class = require("lua.core.class")
 local Schematic = require("lua.Schematic")
 local Blockade = require("lua.Blockade")
 local Station = require("lua.Station")
-local Timetable = require("lua.Timetable")
+local ServerTimetable = require("lua.ServerTimetable")
 local Track = require("lua.Track")
 local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
@@ -18,7 +18,7 @@ function Objects:new()
     self.blockades = {}
     ---@type table<string, Station>
     self.stations = {}
-    ---@type table<string, Timetable>
+    ---@type table<string, ServerTimetable>
     self.timetables = {}
     -- Keys for `tracks`, `switches` and `semaphores` are guaranteed to be lowercase.
     ---@type table<string, Track>
@@ -62,9 +62,9 @@ end
 ---@param id string The timetable ID (its full name).
 ---@param data table The timetable data.
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
----@return Timetable
+---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
-    self.timetables[id] = Timetable(id, data, startTime)
+    self.timetables[id] = ServerTimetable(id, data, startTime)
     return self.timetables[id]
 end
 
@@ -143,14 +143,14 @@ end
 
 ---Returns a Timetable based on its name (number), or `nil` if it's not found.
 ---@param name string Timetable shortcut.
----@return Timetable?
+---@return ServerTimetable?
 function Objects:getTimetable(name)
 	return self.timetables[name]
 end
 
 ---Returns a Timetable based on its name (number), or throws an error if it's not found.
 ---@param name string Timetable shortcut.
----@return Timetable
+---@return ServerTimetable
 function Objects:assertGetTimetable(name)
     local timetable = assert(self:getTimetable(name), "Tried to access a nonexistent timetable: " .. tostring(name))
     return timetable
