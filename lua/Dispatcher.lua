@@ -10,7 +10,12 @@ local PathMode = require("lua.core.Enums.PathMode")
 local Dispatcher = Class:derive("Dispatcher")
 
 ---@alias Train {steps: TrainStep[], step: integer}
----@alias TrainStep {tile: Tile}
+---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
+---@alias TrainStep {tile: Tile, entry: TimetableEntry?}
+
+---How many seconds before the departure time the route leading out of a station track is set.
+---The dispatcher ticks every 5-30 seconds and the simulation time is known with a minute precision, so it should not be shorter.
+local DEPARTURE_LEAD = 60
 
 ---Creates a Dispatcher, which dispatches routes on a schematic during the simulation.
 ---@param schematic Schematic The schematic which owns this dispatcher.
@@ -157,9 +162,11 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
             if entry.track and stationTile.stationTrack ~= entry.track then
                 _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
             end
-            -- The train may already be standing on that track.
             if not _IsSameTrack(stationTile, train.steps[#train.steps].tile) then
-                table.insert(train.steps, {tile = stationTile})
+                table.insert(train.steps, {tile = stationTile, entry = entry})
+            else
+                -- The train is already standing on that track, so it departs from where it is now.
+                train.steps[#train.steps].entry = entry
             end
         end
     end
@@ -169,8 +176,68 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
     self.trains[timetable.id] = train
     _Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
     for i, step in ipairs(train.steps) do
-        _Log.write(string.format("    %s %s", train.step == i and ">" or " ", step.tile:getLocation()))
+        _Log.write(string.format("    %s %s%s", train.step == i and ">" or " ", step.tile:getLocation(), step.entry and (" (" .. step.entry.name .. ")") or ""))
     end
+end
+
+---Returns whether the route leading out of the current step of the given train can be set now.
+---If the train stops on the current step's track, the route is set only when the train is standing there
+---and the departure time is less than `DEPARTURE_LEAD` seconds away. Otherwise, it can be set right away.
+---Returns the reason as the second value if the route cannot be set yet.
+---@param train Train The train.
+---@param timetable Timetable The timetable of the train.
+---@return boolean, string?
+function Dispatcher:isStepReady(train, timetable)
+    local step = train.steps[train.step]
+    local entry = step.entry
+    if not entry or not entry.departure then
+        return true
+    end
+    -- A stop without any stopping time is passed through, unless the train starts there.
+    if entry.arrival == entry.departure and entry ~= timetable.stations[1] then
+        return true
+    end
+    local track = step.tile:getTrack()
+    if not track or track:getTimetable() ~= timetable.id then
+        return false, string.format("waiting for the train to arrive at %s", entry.name)
+    end
+    if _CurrentTime:getInt() < entry.departure:getInt() - DEPARTURE_LEAD then
+        return false, string.format("waiting for the departure from %s at %s", entry.name, entry.departure:str())
+    end
+    return true
+end
+
+---Returns the time by which the given train should be dispatched, as `Time:getInt()`: its next departure, or its next arrival if it is not stopping yet.
+---Used to dispatch the trains which depart earlier first. Returns `math.huge` if there is no such time.
+---@param train Train The train.
+---@return number
+function Dispatcher:getTrainPriorityTime(train)
+    for i = train.step, #train.steps do
+        local entry = train.steps[i].entry
+        local time = entry and (entry.departure or entry.arrival)
+        if time then
+            return time:getInt()
+        end
+    end
+    return math.huge
+end
+
+---Returns the timetable IDs of the trains to be dispatched, the ones which should be dispatched first coming first.
+---@return string[]
+function Dispatcher:getTrainOrder()
+    local ids = _Utils.tableGetSortedKeys(self.trains)
+    local times = {}
+    for i, id in ipairs(ids) do
+        times[id] = self:getTrainPriorityTime(self.trains[id])
+    end
+    -- The sort is not stable, so the IDs break the ties.
+    table.sort(ids, function(a, b)
+        if times[a] ~= times[b] then
+            return times[a] < times[b]
+        end
+        return a < b
+    end)
+    return ids
 end
 
 ---Returns the exit tile for the specified train to go towards.
@@ -263,6 +330,11 @@ function Dispatcher:dispatchStep(timetable)
         _Log.write(string.format("Tile %s has no track ID", tile2:getLocation()))
         return false
     end
+    local ready, reason = self:isStepReady(train, timetable)
+    if not ready then
+        _Log.write(string.format("Train %s not dispatched further: %s", timetable.id, reason), Severity.INFO)
+        return false
+    end
     -- TODO: Add `true` as the `ignoreOccupied` argument after we figure out how to finish off half-completed steps.
     -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
     local head = _Obj.trainTracker:getHead(timetable.id)
@@ -311,7 +383,8 @@ function Dispatcher:tick()
         end
     end
     -- Dispatch trains for which we've got a plan (step list), and remove any finished timetables.
-    for timetableID, train in pairs(self.trains) do
+    -- The trains which depart earlier go first, so that they get the routes they share with the other trains.
+    for i, timetableID in ipairs(self:getTrainOrder()) do
         local timetable = _Obj:assertGetTimetable(timetableID)
         if timetable:isFinished() then
             self:removeTrain(timetableID)
