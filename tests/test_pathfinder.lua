@@ -119,6 +119,48 @@ T.test("MapPathfinder: corrupted entry cycle returns nil", function()
 	assert(mp:getPath(B, "b1") == nil)
 end)
 
+---Two schematics: the start one has exits W and E, both leading to the target one.
+---`reachable` tells which exits the train standing on the start schematic can get to.
+local function mapSetup(reachable)
+	local target = {shortcut = "T", index = {getExits = function() return {} end, getTileForStationAndTrack = function() return nil end}}
+	local start = {shortcut = "S"}
+	local function exitTile(id, warpID)
+		return {warpID = id, getWarpDestination = function() return {schematic = target, warpID = warpID} end}
+	end
+	local exits = {W = exitTile("W", "T_E"), E = exitTile("E", "T_W")}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
+	start.doesPathExist = function(_, tiles) return reachable[tiles[2].warpID] == true end
+	return start, target, exits
+end
+local standingTile = {trackID = "st1", getLocation = function() return "S(1, 1)" end}
+
+T.test("MapPathfinder: a train standing on the start schematic leaves only through an exit it can reach", function()
+	for _, exit in ipairs({"W", "E"}) do
+		local start, target = mapSetup({[exit] = true})
+		local mp = MapPathfinder(start, target)
+		mp:setStartTile(standingTile)
+		local path = assert(mp:findPath(), "no path through " .. exit)
+		assert(path[1].exitOut == exit, "left through " .. tostring(path[1].exitOut) .. " instead of " .. exit)
+	end
+	local start, target = mapSetup({})
+	local mp = MapPathfinder(start, target)
+	mp:setStartTile(standingTile)
+	assert(mp:findPath() == nil, "no exit is reachable")
+	mp = MapPathfinder(start, target)
+	assert(mp:findPath() ~= nil, "without the start tile, all exits are considered as before")
+end)
+
+T.test("Dispatcher: the exit for a train standing at its first station is reachable from its track", function()
+	local Dispatcher = require("lua.Dispatcher")
+	for _, exit in ipairs({"W", "E"}) do
+		local start, target, exits = mapSetup({[exit] = true})
+		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
+		local dispatcher = setmetatable({schematic = start}, {__index = Dispatcher})
+		local timetable = {getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final"}}}
+		assert(dispatcher:getExitTileForTrain(standingTile, timetable) == exits[exit])
+	end
+end)
+
 T.test("real tiles: a loop passing the same crossing twice", function()
 	local layout = {
 		["1,6"] = "semaphore3", ["2,6"] = "track-", ["3,6"] = "track+", ["4,6"] = "track-", ["5,6"] = "curve2",

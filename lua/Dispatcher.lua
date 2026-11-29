@@ -259,7 +259,9 @@ function Dispatcher:getExitTileForTrain(tile, timetable)
     end
     local pathfinder = MapPathfinder(self.schematic, targetSchematic)
     -- Make sure to consider only exits that this schematic can physically find the path to.
+    -- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
     pathfinder:setInboundExit(tile.warpID)
+    pathfinder:setStartTile(tile)
     -- Fetch the target tile on the target schematic.
     -- TODO: Select the penultimate one in case the last one doesn't work?
     -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?

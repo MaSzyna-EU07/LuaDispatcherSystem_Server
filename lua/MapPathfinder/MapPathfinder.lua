@@ -16,6 +16,7 @@ local MapPathfinder = Class:derive("MapPathfinder")
 function MapPathfinder:new(start, target)
     self.start = start
     self.startInboundExit = nil
+    self.startTile = nil -- The tile the train is on, used to check which exits it can reach if it does not come from any of them.
     self.target = target
     self.targetTile = nil -- More precise information for the pathfinder
     self.speed = 160
@@ -58,6 +59,13 @@ end
 ---@param exitIn string? The exit to be considered as the entrance for this Pathfinder.
 function MapPathfinder:setInboundExit(exitIn)
     self.startInboundExit = exitIn
+end
+
+---Sets the tile the train is on in the starting schematic.
+---If the train does not come from any exit (no inbound exit is set), only the exits it can reach from this tile are considered.
+---@param tile Tile? The tile the train is on.
+function MapPathfinder:setStartTile(tile)
+    self.startTile = tile
 end
 
 ---Sets the target tile to target in the target schematic.
@@ -208,7 +216,11 @@ end
 ---@return boolean
 function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
     if not exitIn then
-        -- TODO: This is not always true! Depending on the track, we might be barred from accessing some exits.
+        -- The train is starting here. If we know where it stands, it must be able to get to that exit.
+        if schematic == self.start and self.startTile then
+            local tileOut = schematic.index:getExit(exitOut)
+            return tileOut ~= nil and schematic:doesPathExist({self.startTile, tileOut}, self.mode)
+        end
         return true
     end
     local tileIn = schematic.index:getExit(exitIn)
