@@ -140,16 +140,6 @@ local COM_COMMANDS = {
 			track:sendCommand(str, num1, num2)
 		end
 	},
-	nt = {
-		description = "Registers a new track. This DOES NOT WORK !!!",
-		parameters = {
-			{name = "track", type = "string"}
-		},
-		---@param trackID string The ID of the track to be registered.
-		execute = function(trackID)
-			_Obj:addTrack(trackID)
-		end
-	},
 	b = {
 		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
 		parameters = {

@@ -22,7 +22,7 @@ local function mock(kind, id)
 end
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
 local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
-_Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), addTrack = function(_, id) record("addTrack", id) end}
+_Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade")}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end
 objects.schematic.Sch.dispatchItineraries = function() record("dispatchItineraries") return true end
@@ -75,7 +75,7 @@ test("tr T1 A", {{"track:reserve", "T1", objects.semaphore.A}})
 test("tc T1 Shunt", {{"track:sendCommand", "T1", "Shunt", 0, 0}})
 test("tc T1 Shunt 5 2.5", {{"track:sendCommand", "T1", "Shunt", 5, 2.5}})
 test("tc T1 Shunt x", E)
-test("nt NewTrack", {{"addTrack", "NewTrack"}})
+test("nt NewTrack", E) -- tracks are registered by indexing the schematics
 -- b
 test("b Bl p", {{"blockade:setDirection", "Bl", BlockadeDirection.FORWARD}})
 test("b Bl n", {{"blockade:setDirection", "Bl", BlockadeDirection.BACKWARD}})
