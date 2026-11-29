@@ -38,6 +38,16 @@ function Blockade:new(id, data)
     end
 end
 
+---Detaches this blockade from its tracks, so that it no longer controls the semaphores.
+---Must be called before this blockade is replaced by a new one (e.g. when reloading the schematic).
+function Blockade:destroy()
+    for i, block in ipairs(self.blocks) do
+        block.track:unmonitor("busy", self)
+        block.track:unmonitor("free", self)
+    end
+    _Log.write("Destroyed blockade: " .. self.id, Severity.INFO, 3)
+end
+
 ---Initializes the blockade state.
 function Blockade:init()
 	_Log.write("Initializing blockade: " .. self.id, Severity.INFO, 3)

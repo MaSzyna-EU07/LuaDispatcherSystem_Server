@@ -13,6 +13,8 @@ function Semaphore:new(id, data)
 	_Com.initSemaphore(id, data.type or SemaphoreType.SEM)
 
 	self.id = id
+	---@type table<string, true>
+	self.createdEvents = {} -- Names of the events created by `:createEvent()`, so that `:init()` does not create them again.
 	self:setData(data)
 
 	---@type Semaphore?
@@ -57,19 +59,35 @@ function Semaphore:init()
 	_Log.write("Creating semaphore: " .. self.id, Severity.INFO, 3)
 	_Log.write("- Creating event callbacks...", Severity.INFO, 3)
 	if self.semaphoreType == SemaphoreType.SEM then
-		_API:eventCreate(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), 0, 0, function() self:stop() end)
-		_API:eventCreate(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), 0, 0, function() self:unreserveAllTracks() end)
-		if self.shape then
+		self:createEvent(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
+		self:createEvent(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
+			self:unreserveAllTracks()
 			-- Shape signals don't explicitly set themselves to Sr1 when the Sz signal expires.
-			_API:eventCreate(string.lower(self.id) .. "_sygsz_wyg90", 0, 0, function() self:stop() end)
-		end
+			if self.shape then
+				self:stop()
+			end
+		end)
 	end
 	if self.semaphoreType == SemaphoreType.TM then
-		_API:eventCreate(string.lower(self.id) .. "_ms1", 0, 0, function() self:stop() end)
+		self:createEvent(string.lower(self.id) .. "_ms1", function() self:stop() end)
 	end
-	_API:eventCreate(string.lower(self.id) .. "_uszk", 0, 0, function() self:dim() end)
+	self:createEvent(string.lower(self.id) .. "_uszk", function() self:dim() end)
 
 	_Log.write("Created semaphore: " .. self.id, Severity.SUCCESS, 2)
+end
+
+---Creates an event handler, unless this semaphore has already created one with this name.
+---`:init()` is called again whenever the schematic is reloaded, and creating the same event again would add another handler.
+---The handlers call this semaphore's methods, so the ones created earlier stay valid.
+---@private
+---@param name string The event name.
+---@param handler function The function to be called when the event is executed.
+function Semaphore:createEvent(name, handler)
+	if self.createdEvents[name] then
+		return
+	end
+	self.createdEvents[name] = true
+	_API:eventCreate(name, 0, 0, handler)
 end
 
 function Semaphore:__tostring()

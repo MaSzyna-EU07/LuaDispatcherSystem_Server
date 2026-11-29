@@ -15,13 +15,29 @@ function Monitoring:new()
 end
 
 ---Adds a new function for the specified action to be executed.
----Note that once the function is added, it cannot be removed.
+---It can be removed with `:unmonitor()`.
 ---@param action string The action ID to be monitored.
 ---@param f function The function to be called when the action is performed.
 ---@param ... any Parameters for the function to be executed with.
 function Monitoring:monitor(action, f, ...)
     self.actions[action] = self.actions[action] or {}
     table.insert(self.actions[action], {f = f, params = {...}})
+end
+
+---Removes all functions registered for the specified action which belong to the specified owner.
+---The owner is the first parameter the function has been registered with, usually the subscribing object itself.
+---@param action string The action ID.
+---@param owner any The owner whose functions should be removed.
+function Monitoring:unmonitor(action, owner)
+    local list = self.actions[action]
+    if not list then
+        return
+    end
+    for i = #list, 1, -1 do
+        if list[i].params[1] == owner then
+            table.remove(list, i)
+        end
+    end
 end
 
 ---Calls an action.

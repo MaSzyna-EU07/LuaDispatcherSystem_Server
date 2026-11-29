@@ -189,7 +189,7 @@ function Track:setTimetable(number, data, startTime)
 	self:sendCommand("Timetable:luascript/rj_tmp", 0, 0)
 end
 
--- Wow, the following two functions would not be here if only Lua was like Java and included interfaces!
+-- Wow, the following three functions would not be here if only Lua was like Java and included interfaces!
 -- Oh well...
 
 ---Subscribes the track to the specified action. When that action is performed, the specified function will be called.
@@ -198,6 +198,13 @@ end
 ---@param ... any Parameters for the function to be executed with.
 function Track:monitor(action, f, ...)
 	self.monitoring:monitor(action, f, ...)
+end
+
+---Unsubscribes the specified owner from the specified action.
+---@param action "busy"|"free" The action to stop listening for.
+---@param owner any The owner, i.e. the first parameter the functions have been subscribed with.
+function Track:unmonitor(action, owner)
+	self.monitoring:unmonitor(action, owner)
 end
 
 ---Performs the specified action for the listeners to handle. Executes all previously subscribed functions.

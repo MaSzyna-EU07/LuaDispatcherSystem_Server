@@ -39,11 +39,17 @@ function Objects:addSchematic(id)
 end
 
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
+---If a blockade with this name already exists (e.g. when reloading the schematic), it is destroyed first,
+---so that it stops controlling the semaphores together with the new one.
 ---Returns the created object.
 ---@param id string The blockade ID (shortcut).
 ---@param data table The blockade data.
 ---@return Blockade
 function Objects:addBlockade(id, data)
+    local oldBlockade = self.blockades[id]
+    if oldBlockade then
+        oldBlockade:destroy()
+    end
     self.blockades[id] = Blockade(id, data)
     return self.blockades[id]
 end
