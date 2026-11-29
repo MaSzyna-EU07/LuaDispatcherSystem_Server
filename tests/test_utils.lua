@@ -1,0 +1,46 @@
+-- Utility functions: UTF-8 length, ASCII sanitization, time parsing and formatting, timetable names.
+-- These checks used to run in `_Test()` every time the server was loaded.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+local utf8 = require("lua.core.utf8")
+local Time = require("lua.core.Time")
+
+T.test("UTF-8 length", function()
+	assert(utf8.len("Pchnąć w tę łódź ośm skrzyń fig") == 31)
+	assert(utf8.len("") == 0)
+end)
+
+T.test("ASCII sanitization", function()
+	assert(_SanitizeASCII("Warszawa Wschodnia") == "Warszawa Wschodnia")
+	assert(_SanitizeASCII("Sulejówek Miłosna") == "Sulejowek Milosna")
+	assert(_SanitizeASCII("Pchnąć w tę łódź ośm skrzyń fig") == "Pchnac w te lodz osm skrzyn fig")
+	assert(_SanitizeASCII("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ") == "acelnoszzACELNOSZZ")
+end)
+
+T.test("time parsing", function()
+	local time1 = _Time.timeToObj("10:30")
+	assert(time1.h == 10 and time1.m == 30 and time1.s == 0)
+	local time2 = _Time.timeToObj("9:14.3")
+	assert(time2.h == 9 and time2.m == 14 and time2.s == 18)
+	local time3 = _Time.timeToObj("23:02:14")
+	assert(time3.h == 23 and time3.m == 2 and time3.s == 14)
+	local time4 = _Time.timeToObj("3.11")
+	assert(time4.h == 3 and time4.m == 11)
+end)
+
+T.test("time formatting for the simulator", function()
+	assert(_Time.timeToStr(Time.hm(10, 30)) == "10.30")
+	assert(_Time.timeToStr(Time.hms(9, 14, 18)) == "9.14.3")
+	assert(_Time.timeToStr(Time.hms(23, 2, 14)) == "23.02.2")
+	assert(_Time.timeToStr(Time.dhms(1, 0, 0, 5)) == "0.00")
+end)
+
+T.test("names which mean no timetable", function()
+	assert(_IsNoTimetableName(nil))
+	assert(_IsNoTimetableName(""))
+	assert(_IsNoTimetableName("none"))
+	assert(_IsNoTimetableName("Rozklad"))
+	assert(not _IsNoTimetableName("ROJ55101"))
+end)
+
+T.finish()

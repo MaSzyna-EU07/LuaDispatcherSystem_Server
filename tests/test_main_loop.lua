@@ -1,6 +1,6 @@
 -- Main loop: counting simulation days from the time of day given by the simulator.
 local T = dofile("tests/helper.lua")
--- `main.lua` runs `_Test()` and sets up the real logger when loaded; keep the test output quiet.
+-- `main.lua` sets up the real logger when loaded; keep the test output quiet.
 local realPrint = print
 print = function() end
 require("lua.main")

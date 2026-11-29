@@ -1,5 +1,4 @@
 local utf8 = require "lua.core.utf8"
-local Time = require "lua.core.Time"
 
 ---Returns the value matching the highest number key of table `t` below or equal to the specified value `n`.
 ---@param t table The table to be searched.
@@ -173,40 +172,4 @@ end
 ---@return boolean
 function _IsSameTrack(tile1, tile2)
 	return tile1 == tile2 or (tile1.trackID ~= nil and tile1.trackID == tile2.trackID)
-end
-
----Tests some of the fundamentals of this program.
-function _Test()
-	_Log.write("Performing tests...")
-	assert(utf8.len("Pchnąć w tę łódź ośm skrzyń fig") == 31)
-	assert(utf8.len("") == 0)
-	assert(_SanitizeASCII("Warszawa Wschodnia") == "Warszawa Wschodnia")
-	assert(_SanitizeASCII("Sulejówek Miłosna") == "Sulejowek Milosna")
-	assert(_SanitizeASCII("Pchnąć w tę łódź ośm skrzyń fig") == "Pchnac w te lodz osm skrzyn fig")
-	assert(_SanitizeASCII(asciiInput) == asciiOutput)
-	local time1 = _Time.timeToObj("10:30")
-	assert(time1.h == 10)
-	assert(time1.m == 30)
-	assert(time1.s == 0)
-	local time2 = _Time.timeToObj("9:14.3")
-	assert(time2.h == 9)
-	assert(time2.m == 14)
-	assert(time2.s == 18)
-	local time3 = _Time.timeToObj("23:02:14")
-	assert(time3.h == 23)
-	assert(time3.m == 2)
-	assert(time3.s == 14)
-	local time4 = _Time.timeToObj("3.11")
-	assert(time4.h == 3)
-	assert(time4.m == 11)
-	assert(_Time.timeToStr(Time.hm(10, 30)) == "10.30")
-	assert(_Time.timeToStr(Time.hms(9, 14, 18)) == "9.14.3")
-	assert(_Time.timeToStr(Time.hms(23, 2, 14)) == "23.02.2")
-	assert(_Time.timeToStr(Time.dhms(1, 0, 0, 5)) == "0.00")
-	assert(_IsNoTimetableName(nil))
-	assert(_IsNoTimetableName(""))
-	assert(_IsNoTimetableName("none"))
-	assert(_IsNoTimetableName("Rozklad"))
-	assert(not _IsNoTimetableName("ROJ55101"))
-	_Log.write("Tests complete!")
 end
