@@ -522,6 +522,13 @@ end
 ---Ticks the dispatcher logic.
 function Dispatcher:tick()
     _Log.write("   Ticked schematic: " .. self.schematic.name)
+    if not self.schematic.index.hasControllableSemaphores then
+        -- Nothing can be dispatched here (e.g. on a line), so the trains are not followed either.
+        -- The list is empty unless the schematic had something to dispatch before it was reloaded: the dispatcher outlives reloads.
+        -- Such trains would never be dispatched nor removed, and their plans would point at the tiles from before the reload.
+        self.trains = {}
+        return
+    end
     -- Find out the trains that are coming or on the station and need generating a plan (step list).
     -- Coming trains:
     ---@type table<string, string>

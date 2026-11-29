@@ -18,6 +18,7 @@ local routes
 local schematic = {
 	shortcut = "TEST", name = "Test",
 	index = {
+		hasControllableSemaphores = true,
 		tracks = {exitW = {}, st1 = {stationID = "X"}, exitE = {}},
 		exits = {W = exitW, E = exitE},
 		stations = {X = {tracks = {["1"] = station}, platforms = {}}},

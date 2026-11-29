@@ -43,6 +43,8 @@ function SchematicIndex:new(schematic)
     ---@alias TrackBoundary {tile: Tile, dir: integer} `tile` is the first tile of the second track, entered by moving in the direction `dir`.
     ---@type table<string, table<string, TrackBoundary>>
     self.boundaries = {}
+    ---Whether this schematic has any semaphore a route can be set from. If not (e.g. on lines), there is nothing to dispatch here.
+    self.hasControllableSemaphores = false
 end
 
 ---Registers a switch into this index and also attempts to add it to the device list.
@@ -80,7 +82,10 @@ function SchematicIndex:generateIndex()
                     self:registerSwitch(tile.switchID, tile)
                 end
             end
-            if tile.semaphoreID and tile:isSemaphore() then
+            -- A mirror of a semaphore (e.g. a station entrance semaphore shown on a line) is not registered:
+            -- no route can be set from it, and the semaphore itself belongs to the schematic with its real tile.
+            if tile.semaphoreID and tile:isSemaphore() and not tile.semaphoreFake then
+                self.hasControllableSemaphores = self.hasControllableSemaphores or tile:isSemaphoreControllable()
                 -- Register the semaphore.
                 self.semaphores[tile.semaphoreID] = tile
                 local data = {
@@ -137,6 +142,9 @@ function SchematicIndex:generateIndex()
     end
 
     self:generateBoundaries()
+    if not self.hasControllableSemaphores then
+        _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO, 2)
+    end
 
     -- Also, generate routing information.
     self:scanEntranceSemaphores()
@@ -154,7 +162,8 @@ function SchematicIndex:scanEntranceSemaphores()
             local follower = TrackFollower(tileIn, exitDir)
             follower:setSwitchPolicy(TrackFollowerSwitchPolicy.STOP)
             follower:setSwitchForceStop(true)
-            follower:stepUntil(function(tile) return tile:isSemaphore() and tile:getSemaphoreDirection() == follower.direction and tile:isSemaphoreControllable() end)
+            -- Mirrors of semaphores are not entrance semaphores, as no route can be set from them.
+            follower:stepUntil(function(tile) return tile:isSemaphore() and tile:getSemaphoreDirection() == follower.direction and tile:isSemaphoreControllable() and not tile.semaphoreFake end)
             if follower.tile.schematic == self.schematic then
                 -- Entrance semaphores on other schematics are not interesting us.
                 _Log.write(string.format("Found entrance semaphore %s at %s", follower.tile.semaphoreID, follower.tile:getLocation()))
