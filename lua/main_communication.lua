@@ -20,6 +20,240 @@ local COM_BLOCKADES = {
 	x = BlockadeDirection.OFF
 } -- Used only for client->server communication
 
+---@alias CommandParameterType "string"|"number"|"integer"|"speed"|"next"|"switchState"|"pathMode"|"blockadeDirection"|"enum"|"json"|"track"|"switch"|"semaphore"|"schematic"|"blockade"
+
+---Describes a single command parameter.
+--- - `name` is used in error messages and in the command usage.
+--- - If `optional` is set, the parameter can be omitted and `default` is used instead. Optional parameters must come after the required ones.
+--- - If `greedy` is set, the parameter takes the rest of the command, spaces included. Only the last parameter can be greedy.
+--- - `values` maps the accepted raw values to the parsed ones. Used only by the `"enum"` type.
+---@alias CommandParameterManifest {name: string, type: CommandParameterType, optional: boolean?, default: any?, greedy: boolean?, values: table<string, any>?}
+
+---Describes a single command. `execute` is called with the parsed parameters, in order.
+---@alias CommandManifest {description: string, parameters: CommandParameterManifest[], execute: fun(...)}
+
+---Dispatches the given itineraries, or notifies the client if that is not possible.
+---@param schematic Schematic The schematic the itineraries are on.
+---@param itineraries Itinerary[]? The itineraries to be dispatched. `nil` means the path has not been found.
+local function dispatchOrNotify(schematic, itineraries)
+	if not itineraries or not schematic:dispatchItineraries(itineraries) then
+		com.notify("Pathfinding failed... :(", NotificationColor.RED)
+	end
+end
+
+---All commands which can be sent to the server, keyed by the command name.
+---A command is a single line, with the name and the parameters separated by spaces.
+---@type table<string, CommandManifest>
+local COM_COMMANDS = {
+	s = {
+		description = "Sets a semaphore. Speed `1` means Vmax. If `next` is a semaphore ID, it should be prefixed with a `:` character, like `s MMz_A 1 :MMz_X`.",
+		parameters = {
+			{name = "semaphore", type = "semaphore"},
+			{name = "speed", type = "speed"},
+			{name = "next", type = "next", optional = true},
+			{name = "w24", type = "enum", values = {w24 = true}, optional = true, default = false}
+		},
+		---@param semaphore Semaphore The semaphore to be set.
+		---@param speed number The speed to be displayed.
+		---@param next Semaphore|number? The next semaphore or the speed on it. If not specified, the semaphore's default is used.
+		---@param w24 boolean Whether the W24 sign should be displayed.
+		execute = function(semaphore, speed, next, w24)
+			semaphore:setW24(w24)
+			semaphore:setSpeed(speed, next)
+		end
+	},
+	su = {
+		description = "Stops a semaphore and unreserves all tracks it has claimed.",
+		parameters = {
+			{name = "semaphore", type = "semaphore"}
+		},
+		---@param semaphore Semaphore The semaphore to be stopped.
+		execute = function(semaphore)
+			semaphore:stop()
+			semaphore:unreserveAllTracks()
+		end
+	},
+	j = {
+		description = "Sets a switch.",
+		parameters = {
+			{name = "switch", type = "switch"},
+			{name = "+|-", type = "switchState"}
+		},
+		---@param switch Switch The switch to be set.
+		---@param state boolean `true` for `+`, `false` for `-`.
+		execute = function(switch, state)
+			switch:setState(state)
+		end
+	},
+	ju = {
+		description = "Unforces a switch.",
+		parameters = {
+			{name = "switch", type = "switch"}
+		},
+		---@param switch Switch The switch to be unforced.
+		execute = function(switch)
+			switch:setForced(false)
+		end
+	},
+	t = {
+		description = "Sets a track state.",
+		parameters = {
+			{name = "track", type = "track"},
+			-- The values are names of the `Track` methods to be called.
+			{name = "free|busy|res", type = "enum", values = {free = "free", busy = "busy", res = "reserve"}}
+		},
+		---@param track Track The track to be set.
+		---@param method "free"|"busy"|"reserve" The name of the `Track` method to be called.
+		execute = function(track, method)
+			track[method](track)
+		end
+	},
+	tr = {
+		description = "Reserves a track, optionally for a semaphore.",
+		parameters = {
+			{name = "track", type = "track"},
+			{name = "semaphore", type = "semaphore", optional = true}
+		},
+		---@param track Track The track to be reserved.
+		---@param semaphore Semaphore? The semaphore the track should be reserved for, if any.
+		execute = function(track, semaphore)
+			track:reserve(semaphore)
+		end
+	},
+	tc = {
+		description = "Sends a command to the train on a track.",
+		parameters = {
+			{name = "track", type = "track"},
+			{name = "str", type = "string"},
+			{name = "num1", type = "number", optional = true, default = 0},
+			{name = "num2", type = "number", optional = true, default = 0}
+		},
+		---@param track Track The track the train is on.
+		---@param str string The command string.
+		---@param num1 number The first number.
+		---@param num2 number The second number.
+		execute = function(track, str, num1, num2)
+			track:sendCommand(str, num1, num2)
+		end
+	},
+	nt = {
+		description = "Registers a new track. This DOES NOT WORK !!!",
+		parameters = {
+			{name = "track", type = "string"}
+		},
+		---@param trackID string The ID of the track to be registered.
+		execute = function(trackID)
+			_Obj:addTrack(trackID)
+		end
+	},
+	b = {
+		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
+		parameters = {
+			{name = "blockade", type = "blockade"},
+			{name = "p|n|x", type = "blockadeDirection", optional = true, default = BlockadeDirection.OFF}
+		},
+		---@param blockade Blockade The blockade to be switched.
+		---@param direction BlockadeDirection The new direction.
+		execute = function(blockade, direction)
+			blockade:setDirection(direction)
+		end
+	},
+	p = {
+		description = "Pathfinds and dispatches a route between two tracks: `t` - train, `s` - shunting.",
+		parameters = {
+			{name = "schematic", type = "schematic"},
+			{name = "track1", type = "string"},
+			{name = "track2", type = "string"},
+			{name = "t|s", type = "pathMode", optional = true, default = PathMode.TRAIN}
+		},
+		---@param schematic Schematic The schematic to pathfind on.
+		---@param track1 string The ID of the track to pathfind from.
+		---@param track2 string The ID of the track to pathfind to.
+		---@param mode PathMode Whether to display a train or a shunting signal.
+		execute = function(schematic, track1, track2, mode)
+			dispatchOrNotify(schematic, schematic:pathfind(track1, track2, mode))
+		end
+	},
+	pm = {
+		description = "Pathfinds and dispatches a route between two tiles given by their coordinates: `t` - train, `s` - shunting.",
+		parameters = {
+			{name = "schematic", type = "schematic"},
+			{name = "x1", type = "integer"},
+			{name = "y1", type = "integer"},
+			{name = "x2", type = "integer"},
+			{name = "y2", type = "integer"},
+			{name = "t|s", type = "pathMode", optional = true, default = PathMode.TRAIN}
+		},
+		---@param schematic Schematic The schematic to pathfind on.
+		---@param x1 integer The X coordinate of the tile to pathfind from. Must be a semaphore tile.
+		---@param y1 integer The Y coordinate of the tile to pathfind from.
+		---@param x2 integer The X coordinate of the tile to pathfind to.
+		---@param y2 integer The Y coordinate of the tile to pathfind to.
+		---@param mode PathMode Whether to display a train or a shunting signal.
+		execute = function(schematic, x1, y1, x2, y2, mode)
+			dispatchOrNotify(schematic, schematic:pathfindTiles(schematic:assertGetTile(x1, y1), schematic:assertGetTile(x2, y2), mode))
+		end
+	},
+	r = {
+		description = "Reloads all schematics, or only the specified one.",
+		parameters = {
+			-- Not a `schematic`, because a new schematic which does not exist yet can be loaded too.
+			{name = "schematic", type = "string", optional = true}
+		},
+		---@param schematicID string? The shortcut of the schematic to be (re)loaded. If not specified, all schematics are reloaded.
+		execute = function(schematicID)
+			_LoadSchematics(schematicID)
+		end
+	},
+	e = {
+		description = "Dispatches an event.",
+		parameters = {
+			{name = "event", type = "string"}
+		},
+		---@param event string The name of the event to be dispatched.
+		execute = function(event)
+			_API:eventDispatch(event)
+		end
+	},
+	st = {
+		description = "Spawns a trainset.",
+		parameters = {
+			{name = "trainset", type = "string", greedy = true}
+		},
+		---@param trainset string The trainset entry to be parsed and spawned.
+		execute = function(trainset)
+			_API:spawnTrainset(trainset)
+		end
+	},
+	tt = {
+		description = "Creates a notification specifying what timetable the train on the given track has.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track the train is on.
+		execute = function(track)
+			local result = track:getTimetable()
+			com.notify(result and "Timetable: " .. result or "No timetable found! :(", result and NotificationColor.GREEN or NotificationColor.RED)
+		end
+	},
+	ttd = {
+		description = "Generates a timetable and gives it to the train on the given track. Timetable data is in stringified JSON.",
+		parameters = {
+			{name = "track", type = "track"},
+			{name = "number", type = "string"},
+			{name = "time", type = "string"},
+			{name = "data", type = "json", greedy = true}
+		},
+		---@param track Track The track the train is on.
+		---@param number string The full train number, e.g. `"ROJ55101"`.
+		---@param time string The starting timetable time, e.g. `"10:30"`.
+		---@param data table The timetable data.
+		execute = function(track, number, time, data)
+			track:setTimetable(number, data, time)
+		end
+	}
+}
+
 -- Settings that should be changeable by the player!
 local COM_IO_INTERVAL = 0.25
 local COM_INPUT_FILE = "logs/command.txt"
@@ -107,19 +341,82 @@ function com.doCommands(commands)
 	end
 end
 
+---Executes a single command. Throws an error if the command is unknown or its parameters are invalid.
+---@param command string The command, with the name and the parameters separated by spaces.
 function com.doCommand(command)
+	-- Ignore trailing whitespace, including `\r` from Windows line endings.
+	command = command:gsub("%s+$", "")
 	if command == "" then
 		return
 	end
 	_Log.write("[COMMUNICATION] Processing command: `" .. command .. "`", Severity.INFO, 1)
 	local operands = _Utils.strSplit(command, " ")
-	if operands[1] == "s" then
-		-- Sets a semaphore. `s <semaphore_id> <speed> [next] ["w24"]`
-		-- If `next` is a semaphore ID, it should be prefixed with a `:` character, like `s MMz_A 1 :MMz_X`.
-		_Obj:assertGetSemaphore(operands[2]):setW24(operands[5] == "w24")
+	local name = operands[1]
+	local manifest = COM_COMMANDS[name]
+	if not manifest then
+		error("Unrecognized command: " .. tostring(name), 0)
+	end
+	local parameters = com.parseParameters(name, operands)
+	manifest.execute(unpack(parameters, 1, #manifest.parameters))
+end
+
+---Parses the parameters of the given command.
+---Returns the parsed parameters in order. Omitted optional parameters get their default values, which can be `nil`.
+---Throws an error if a required parameter is missing, a parameter is invalid or there are too many parameters.
+---@param name string The command name. It must exist in the command table.
+---@param operands string[] The command split by spaces. The first element is the command name.
+---@return any[]
+function com.parseParameters(name, operands)
+	local manifests = COM_COMMANDS[name].parameters
+	local parameters = {}
+	for i, manifest in ipairs(manifests) do
+		local raw = operands[i + 1]
+		if manifest.greedy and raw then
+			-- Take the rest of the command.
+			raw = table.concat(operands, " ", i + 1)
+		end
+		if not raw or raw == "" then
+			if not manifest.optional then
+				error(string.format("Missing parameter `%s`. Usage: %s", manifest.name, com.getCommandUsage(name)), 0)
+			end
+			parameters[i] = manifest.default
+		else
+			local value = com.parseParameter(manifest, raw)
+			if value == nil then
+				error(string.format("Invalid value `%s` for parameter `%s` (expected %s). Usage: %s", raw, manifest.name, manifest.type, com.getCommandUsage(name)), 0)
+			end
+			parameters[i] = value
+		end
+	end
+	local lastManifest = manifests[#manifests]
+	if #operands - 1 > #manifests and not (lastManifest and lastManifest.greedy) then
+		error(string.format("Too many parameters. Usage: %s", com.getCommandUsage(name)), 0)
+	end
+	return parameters
+end
+
+---Parses a command parameter.
+---Returns `nil` if the raw value is not valid for this parameter.
+---Object parameters (tracks, semaphores, etc.) throw an error if the object does not exist.
+---@param manifest CommandParameterManifest The parameter manifest.
+---@param raw string The raw string to be parsed.
+---@return any?
+function com.parseParameter(manifest, raw)
+	if manifest.type == "string" then
+		return raw
+	elseif manifest.type == "number" then
+		return tonumber(raw)
+	elseif manifest.type == "integer" then
+		local n = tonumber(raw)
+		return n and math.floor(n)
+	elseif manifest.type == "speed" then
+		local speed = tonumber(raw)
+		-- 1 is an alias for `math.huge` (Vmax)
+		return speed == 1 and math.huge or speed
+	elseif manifest.type == "next" then
 		-- Convert the next speed/semaphore to a number.
 		---@type Speed|Semaphore|string?
-		local next = tonumber(operands[4]) or operands[4]
+		local next = tonumber(raw) or raw
 		if type(next) == "string" then
 			-- Remove the leading `:` character. This allows using fully numeric semaphore IDs, like 442 (enter `:442` as the argument).
 			next = _Obj:assertGetSemaphore(_Utils.strStartsWith(next, ":") and next:sub(2) or next)
@@ -127,90 +424,52 @@ function com.doCommand(command)
 			-- 1 is an alias for `math.huge` (Vmax)
 			next = math.huge
 		end
-		local speed = assert(tonumber(operands[3]), "Missing speed parameter")
-		_Obj:assertGetSemaphore(operands[2]):setSpeed(speed == 1 and math.huge or speed, next)
-	elseif operands[1] == "su" then
-		-- Stops a semaphore and unreserves all claimed tracks. `s <semaphore_id>`
-		_Obj:assertGetSemaphore(operands[2]):stop()
-		_Obj:assertGetSemaphore(operands[2]):unreserveAllTracks()
-	elseif operands[1] == "j" then
-		-- Sets a switch. `j <switch_id> <"+"|"-">`
-		_Obj:assertGetSwitch(operands[2]):setState(operands[3] == "+")
-	elseif operands[1] == "ju" then
-		-- Unforces a switch. `ju <switch_id>`
-		_Obj:assertGetSwitch(operands[2]):setForced(false)
-	elseif operands[1] == "t" then
-		-- Sets a track. `t <track_id> <"free"|"busy"|"res">`
-		if operands[3] == "free" then
-			_Obj:assertGetTrack(operands[2]):free()
-		elseif operands[3] == "busy" then
-			_Obj:assertGetTrack(operands[2]):busy()
-		elseif operands[3] == "res" then
-			_Obj:assertGetTrack(operands[2]):reserve()
+		return next
+	elseif manifest.type == "switchState" then
+		if raw == "+" then
+			return true
+		elseif raw == "-" then
+			return false
 		end
-	elseif operands[1] == "tr" then
-		-- Reserves a track with a semaphore. `tr <track_id> [semaphore_id]`
-		_Obj:assertGetTrack(operands[2]):reserve(operands[3] and _Obj:assertGetSemaphore(operands[3]))
-	elseif operands[1] == "tc" then
-		-- Sends a command to the specified train on a track. `tc <track_id> <str> [num1] [num2]`
-		_Obj:assertGetTrack(operands[2]):sendCommand(operands[3], tonumber(operands[4]) or 0, tonumber(operands[5]) or 0)
-	elseif operands[1] == "nt" then
-		-- Registers a new track. `nt <track_id>`
-		-- This DOES NOT WORK !!!
-		_Obj:addTrack(operands[2])
-	elseif operands[1] == "b" then
-		-- Switches the blockade direction. `b <blockade_id> <n|p|x>`
-		_Obj:assertGetBlockade(operands[2]):setDirection(COM_BLOCKADES[operands[3]] or BlockadeDirection.OFF)
-	elseif operands[1] == "p" then
-		-- Pathfinds a route. `p <schematic_id> <track1_id> <track2_id> [t|s]`
-		local schematic = _Obj:assertGetSchematic(operands[2])
-		local itineraries = schematic:pathfind(operands[3], operands[4], operands[5] == "s" and PathMode.SHUNT or PathMode.TRAIN)
-		local result = false
-		if itineraries then
-			result = schematic:dispatchItineraries(itineraries)
+	elseif manifest.type == "pathMode" then
+		if raw == "t" then
+			return PathMode.TRAIN
+		elseif raw == "s" then
+			return PathMode.SHUNT
 		end
-		if not result then
-			com.notify("Pathfinding failed... :(", NotificationColor.RED)
+	elseif manifest.type == "blockadeDirection" then
+		return COM_BLOCKADES[raw]
+	elseif manifest.type == "enum" then
+		return manifest.values[raw]
+	elseif manifest.type == "json" then
+		local success, data = pcall(json.decode, raw)
+		if success then
+			return data
 		end
-	elseif operands[1] == "pm" then
-		-- Pathfinds a route by specifying coordinates. `p <schematic_id> <x1> <y1> <x2> <y2> [t|s]`
-		local schematic = _Obj:assertGetSchematic(operands[2])
-		local x1, y1, x2, y2 = math.floor(assert(tonumber(operands[3]))), math.floor(assert(tonumber(operands[4]))), math.floor(assert(tonumber(operands[5]))), math.floor(assert(tonumber(operands[6])))
-		local tile1 = schematic:assertGetTile(x1, y1)
-		local tile2 = schematic:assertGetTile(x2, y2)
-		local mode = operands[7] == "s" and PathMode.SHUNT or PathMode.TRAIN
-		local itineraries = schematic:pathfindTiles(tile1, tile2, mode)
-		local result = false
-		if itineraries then
-			result = schematic:dispatchItineraries(itineraries)
-		end
-		if not result then
-			com.notify("Pathfinding failed... :(", NotificationColor.RED)
-		end
-	elseif operands[1] == "r" then
-		-- Reloads all schematics. `r [schematic_id]`
-		_LoadSchematics(operands[2])
-	elseif operands[1] == "e" then
-		-- Dispatches an event. `e <event>`
-		_API:eventDispatch(operands[2])
-	elseif operands[1] == "st" then
-		-- Spawns a trainset. `st <trainset>`
-		_API:spawnTrainset(string.sub(command, 4))
-	elseif operands[1] == "tt" then
-		-- Creates a notification specifying what timetable has the train on the given track. `tt <track_id>`
-		local result = _Obj:assertGetTrack(operands[2]):getTimetable()
-		com.notify(result and "Timetable: " .. result or "No timetable found! :(", result and NotificationColor.GREEN or NotificationColor.RED)
-	elseif operands[1] == "ttd" then
-		-- Generates a timetable and gives it to the train on the given track. `ttd <track_id> <number> <time> <timetable_data...>`
-		-- Timetable data is in stringified JSON.
-		local data = ""
-		for i = 5, #operands do
-			data = data == "" and operands[i] or (data .. " " .. operands[i])
-		end
-		_Obj:assertGetTrack(operands[2]):setTimetable(operands[3], json.decode(data), operands[4])
-	else
-		error("Unrecognized command: " .. tostring(operands[1]))
+	elseif manifest.type == "track" then
+		return _Obj:assertGetTrack(raw)
+	elseif manifest.type == "switch" then
+		return _Obj:assertGetSwitch(raw)
+	elseif manifest.type == "semaphore" then
+		return _Obj:assertGetSemaphore(raw)
+	elseif manifest.type == "schematic" then
+		return _Obj:assertGetSchematic(raw)
+	elseif manifest.type == "blockade" then
+		return _Obj:assertGetBlockade(raw)
 	end
+end
+
+---Returns the usage of the given command, for example `s <semaphore> <speed> [next] [w24]`.
+---Required parameters are in angle brackets, optional ones are in square brackets. Greedy parameters end with `...`.
+---@param name string The command name. It must exist in the command table.
+---@return string
+function com.getCommandUsage(name)
+	local usage = name
+	for i, manifest in ipairs(COM_COMMANDS[name].parameters) do
+		local text = manifest.name .. (manifest.greedy and "..." or "")
+		usage = usage .. " " .. (manifest.optional and ("[" .. text .. "]") or ("<" .. text .. ">"))
+	end
+	return usage
 end
 
 function com.saveBuffer()
@@ -329,6 +588,14 @@ function com.decTrackVehicle(id, vehicleID)
 	com.sendBytes({0x25})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
 	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
+end
+
+function com.newTimetable(id, name, category, line)
+	
+end
+
+function com.newTimetableStop(timetableID, station)
+	
 end
 
 function com.print(message)
