@@ -1,3 +1,4 @@
 logs/*
 install.sh
 install_*.sh
+.claude/settings.local.json
