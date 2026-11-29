@@ -144,7 +144,7 @@ function SchematicIndex:generateIndex()
 
     self:generateBoundaries()
     if not self.hasControllableSemaphores then
-        _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO, 2)
+        _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO)
     end
 
     -- Also, generate routing information.
@@ -220,7 +220,7 @@ function SchematicIndex:generateSemaphoreNextDefaults()
     for semaphoreID, tile in pairs(self.semaphores) do
         local semaphore = _Obj:assertGetSemaphore(semaphoreID)
         if not tile:isSemaphoreControllable() and semaphore.nextDefault == math.huge then
-            _Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO, 2)
+            _Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO)
             -- Scan for the next semaphore. The switches are passed in their "+" (normal) position: on lines, these are the switches
             -- of sidings within the block sections, locked in the position leading along the line.
             local follower = TrackFollower(tile, assert(tile:getSemaphoreDirection()))
@@ -228,14 +228,14 @@ function SchematicIndex:generateSemaphoreNextDefaults()
             follower:stepUntil(function(stepTile) return stepTile:isSemaphore() and stepTile:getSemaphoreDirection() == follower.direction end)
             local found = follower:getTile()
             if found ~= tile and found.semaphoreID and found:isSemaphore() and found:getSemaphoreDirection() == follower.direction then
-                _Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, found.semaphoreID), Severity.INFO, 2)
+                _Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, found.semaphoreID), Severity.INFO)
                 semaphore:setNextDefault(found.semaphoreID)
             elseif found:isBuffer() then
-                _Log.write(string.format("Semaphore `%s` leads to a buffer at %s, its next speed is stop", semaphoreID, found:getLocation()), Severity.INFO, 2)
+                _Log.write(string.format("Semaphore `%s` leads to a buffer at %s, its next speed is stop", semaphoreID, found:getLocation()), Severity.INFO)
                 semaphore:setNextDefault(Speed.STOP)
             else
                 -- The next semaphore is not known, so the safe assumption is that it displays a stop signal.
-                _Log.write(string.format("No next semaphore found for `%s`: the scan stopped at %s. It will assume the next one displays a stop signal. Set its next semaphore in the editor if needed.", semaphoreID, found:getLocation()), Severity.ERROR, 2)
+                _Log.write(string.format("No next semaphore found for `%s`: the scan stopped at %s. It will assume the next one displays a stop signal. Set its next semaphore in the editor if needed.", semaphoreID, found:getLocation()), Severity.ERROR)
                 semaphore:setNextDefault(Speed.STOP)
             end
         end
@@ -249,7 +249,7 @@ function SchematicIndex:generateBlockades()
         for y = 1, self.schematic.h do
             local tile = self.schematic:assertGetTile(x, y)
             if tile.blockadeID and tile:isBlockadeGenerator() then
-                _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO, 2)
+                _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
                 ---@type BlockadeIndexData
                 local blockadeData = {tracks = {}, semaphores = {}, semaphoresN = {}}
                 -- Start going through tiles until we find a controlled semaphore.
@@ -257,7 +257,7 @@ function SchematicIndex:generateBlockades()
                 local n = 0
                 while not (follower.tile:isSemaphore() and follower.tile:isSemaphoreControllable()) do
                     local scanTile = follower.tile
-                    _Log.write(string.format("Traversing: %s", scanTile:getLocation()), Severity.INFO, 1)
+                    _Log.write(string.format("Traversing: %s", scanTile:getLocation()), Severity.INFO)
                     -- Scan the traversed tile.
                     if scanTile.trackID then
                         table.insert(blockadeData.tracks, _Obj:assertGetTrack(scanTile.trackID))
@@ -283,13 +283,13 @@ function SchematicIndex:generateBlockades()
                 -- Before we confirm the blockade, verify a few assumptions.
                 local valid = true
                 if #blockadeData.tracks == 0 then
-                    _Log.write(string.format("Blockade `%s` invalid: No tracks found!", tile.blockadeID), Severity.FAIL, 2)
+                    _Log.write(string.format("Blockade `%s` invalid: No tracks found!", tile.blockadeID), Severity.FAIL)
                     valid = false
                 elseif #blockadeData.semaphores ~= #blockadeData.tracks - 1 then
-                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores (%s) does not match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphores, #blockadeData.tracks), Severity.FAIL, 2)
+                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores (%s) does not match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphores, #blockadeData.tracks), Severity.FAIL)
                     valid = false
                 elseif #blockadeData.semaphoresN > 0 and #blockadeData.semaphoresN ~= #blockadeData.tracks - 1 then
-                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores-N (%s) does neither equal 0 nor match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphoresN, #blockadeData.tracks), Severity.FAIL, 2)
+                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores-N (%s) does neither equal 0 nor match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphoresN, #blockadeData.tracks), Severity.FAIL)
                     valid = false
                 end
                 if valid then
@@ -447,40 +447,40 @@ end
 
 ---Prints the index contents to the log.
 function SchematicIndex:print()
-    _Log.write(string.format("Schematic index for station %s:", self.schematic.name), Severity.INFO, 2)
-    _Log.write("- Tracks:", Severity.INFO, 2)
+    _Log.write(string.format("Schematic index for station %s:", self.schematic.name), Severity.INFO)
+    _Log.write("- Tracks:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.tracks)) do
         local data = self.tracks[id]
         local trainLocation = self:getTileLocation(data.trainTarget)
         local shuntLocation = self:getTileLocation(data.shuntTarget)
         local semaphoreList = _StrSemaphoreList(data.semaphores)
         local stationID = data.stationID
-        _Log.write(string.format("  - %s: P -> %s, M -> %s, semaphores: %s, station: %s", id, trainLocation, shuntLocation, semaphoreList, stationID), Severity.INFO, 2)
+        _Log.write(string.format("  - %s: P -> %s, M -> %s, semaphores: %s, station: %s", id, trainLocation, shuntLocation, semaphoreList, stationID), Severity.INFO)
     end
-    _Log.write("- Switches:", Severity.INFO, 2)
+    _Log.write("- Switches:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.switches)) do
-        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.switches[id])), Severity.INFO, 2)
+        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.switches[id])), Severity.INFO)
     end
-    _Log.write("- Semaphores:", Severity.INFO, 2)
+    _Log.write("- Semaphores:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.semaphores)) do
-        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.semaphores[id])), Severity.INFO, 2)
+        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.semaphores[id])), Severity.INFO)
     end
-    _Log.write("- Exits:", Severity.INFO, 2)
+    _Log.write("- Exits:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
-        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.exits[id])), Severity.INFO, 2)
+        _Log.write(string.format("  - %s: %s", id, self:getTileLocation(self.exits[id])), Severity.INFO)
     end
-    _Log.write("- Blockades:", Severity.INFO, 2)
+    _Log.write("- Blockades:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.blockades)) do
         local data = self.blockades[id]
-        _Log.write(string.format("  - %s:", id), Severity.INFO, 2)
-        _Log.write(string.format("    - tracks: %s", _StrTrackList(data.tracks)), Severity.INFO, 2)
-        _Log.write(string.format("    - semaphores: %s", _StrSemaphoreList(data.semaphores)), Severity.INFO, 2)
-        _Log.write(string.format("    - semaphores-N: %s", _StrSemaphoreList(data.semaphoresN)), Severity.INFO, 2)
+        _Log.write(string.format("  - %s:", id), Severity.INFO)
+        _Log.write(string.format("    - tracks: %s", _StrTrackList(data.tracks)), Severity.INFO)
+        _Log.write(string.format("    - semaphores: %s", _StrSemaphoreList(data.semaphores)), Severity.INFO)
+        _Log.write(string.format("    - semaphores-N: %s", _StrSemaphoreList(data.semaphoresN)), Severity.INFO)
     end
-    _Log.write("- Stations:", Severity.INFO, 2)
+    _Log.write("- Stations:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.stations)) do
         local data = self.stations[id]
-        _Log.write(string.format("  - %s:", id), Severity.INFO, 2)
+        _Log.write(string.format("  - %s:", id), Severity.INFO)
         _Log.write(string.format("    - tracks:"))
         for j, track in ipairs(_Utils.tableGetSortedKeys(data.tracks)) do
             _Log.write(string.format("      - %s: %s", track, self:getTileLocation(data.tracks[track])))
@@ -490,19 +490,19 @@ function SchematicIndex:print()
             _Log.write(string.format("      - %s: %s", track, data.platforms[track]))
         end
     end
-    _Log.write("- Neighbor schematics:", Severity.INFO, 2)
+    _Log.write("- Neighbor schematics:", Severity.INFO)
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.neighborSchematics)) do
-        _Log.write(string.format("  - %s: %s", id, table.concat(self.neighborSchematics[id].exits, ", ")), Severity.INFO, 2)
+        _Log.write(string.format("  - %s: %s", id, table.concat(self.neighborSchematics[id].exits, ", ")), Severity.INFO)
     end
-    _Log.write("- Entrance semaphores:", Severity.INFO, 2)
+    _Log.write("- Entrance semaphores:", Severity.INFO)
     for i, exit in ipairs(_Utils.tableGetSortedKeys(self.exitsToEntranceSemaphores)) do
         _Log.write(string.format("  - %s: %s", exit, self.exitsToEntranceSemaphores[exit]))
     end
-    _Log.write("- Routing information:", Severity.INFO, 2)
+    _Log.write("- Routing information:", Severity.INFO)
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(self.routingInfo)) do
         for j, exitOut in ipairs(_Utils.tableGetSortedKeys(self.routingInfo[exitIn])) do
             local data = self.routingInfo[exitIn][exitOut]
-            _Log.write(string.format("  - %s->%s: %s", exitIn, exitOut, data.traversable and "traversable" or "non-traversable"), Severity.INFO, 2)
+            _Log.write(string.format("  - %s->%s: %s", exitIn, exitOut, data.traversable and "traversable" or "non-traversable"), Severity.INFO)
         end
     end
 end

@@ -32,12 +32,12 @@ end
 ---Reloads this schematic.
 ---@param data table New schematic data.
 function Schematic:reload(data)
-	self:say("Reloading schematic...", Severity.INFO, 3)
+	self:say("Reloading schematic...", Severity.INFO)
 	self:deserialize(data)
     self.index = SchematicIndex(self)
 	self.index:generateIndex()
 	self.index:print()
-	self:say("Schematic reloaded!", Severity.SUCCESS, 3)
+	self:say("Schematic reloaded!", Severity.SUCCESS)
 	_Com.notify(self.shortcut .. ": Schematic reloaded!")
 end
 
@@ -95,30 +95,30 @@ end
 ---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be tried as well, e.g. when the train can change direction there.
 ---@return Itinerary[]?
 function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse)
-	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO, 1)
+	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO)
 	local track1Info = self.index:getTrack(track1)
 	local track2Info = self.index:getTrack(track2)
 	if not track1Info or not track2Info then
-		self:say("Failed: Not all tracks exist", Severity.FAIL, 1)
+		self:say("Failed: Not all tracks exist", Severity.FAIL)
 		-- If any of the tracks doesn't exist, we're out.
 		return nil
 	end
 	local target = mode == PathMode.TRAIN and track2Info.trainTarget or track2Info.shuntTarget
 	if not target then
-		self:say("Failed: Target point not found", Severity.FAIL, 1)
+		self:say("Failed: Target point not found", Severity.FAIL)
 		-- We cannot pathfind there.
 		return nil
 	end
 	-- Attempt to pathfind from any of the semaphores on the starting track.
 	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
-		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO, 1)
+		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO)
 		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied)
 		if itineraries then
 			-- Hooray! The route has been found!
 			return itineraries
 		end
 	end
-	self:say("Failed: Pathfinding failed for all semaphores", Severity.FAIL, 1)
+	self:say("Failed: Pathfinding failed for all semaphores", Severity.FAIL)
 	-- Nothing worked... :(
 	return nil
 end
@@ -186,7 +186,7 @@ function Schematic:getPathStartTilesForTrain(trackID, trackInfo, mode, head, all
 		return tiles
 	end
 	if head.track ~= trackID or not head.tile or head.tile.schematic ~= self then
-		self:say(string.format("Direction of the train on %s unknown, trying all semaphores", trackID), Severity.INFO, 3)
+		self:say(string.format("Direction of the train on %s unknown, trying all semaphores", trackID), Severity.INFO)
 		return tiles
 	end
 	local ahead = self:getSemaphoreTileAhead(trackInfo, head)
@@ -198,7 +198,7 @@ function Schematic:getPathStartTilesForTrain(trackID, trackInfo, mode, head, all
 			table.insert(result, tile)
 		end
 	end
-	self:say(string.format("Semaphore in front of the train on %s: %s, other ones %s", trackID, ahead and ahead.semaphoreID or "none", allowReverse and "allowed" or "skipped"), Severity.INFO, 3)
+	self:say(string.format("Semaphore in front of the train on %s: %s, other ones %s", trackID, ahead and ahead.semaphoreID or "none", allowReverse and "allowed" or "skipped"), Severity.INFO)
 	return result
 end
 
@@ -318,9 +318,8 @@ end
 ---Sends an information about this schematic to the log.
 ---@param text string The message to be written.
 ---@param severity LogSeverity? The message severity.
----@param weight integer? The message weight.
-function Schematic:say(text, severity, weight)
-	_Log.write(string.format("%s: %s", self.shortcut, text), severity, weight)
+function Schematic:say(text, severity)
+	_Log.write(string.format("%s: %s", self.shortcut, text), severity)
 end
 
 ---Deserializes the schematic data loaded from a file.

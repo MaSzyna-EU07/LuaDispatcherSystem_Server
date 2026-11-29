@@ -68,7 +68,7 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     self:addEntry(entries, track.id)
     if timetableID and not self:isTrainOnTrack(timetableID, track, vehicle) then
         self.heads[timetableID] = {track = track.id, from = from and from.track}
-        _Log.write(string.format("[TRAIN TRACKER] %s: front on %s, from %s", timetableID, track.id, from and from.track or "unknown"), Severity.INFO, 3)
+        _Log.write(string.format("[TRAIN TRACKER] %s: front on %s, from %s", timetableID, track.id, from and from.track or "unknown"), Severity.INFO)
     end
 end
 

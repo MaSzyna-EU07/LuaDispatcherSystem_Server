@@ -137,10 +137,10 @@ function MapPathfinder:findPath()
     while true do
         local result = self:findPathStep()
         if result == false then
-            _Log.write("Path not found!", Severity.FAIL, 1)
+            _Log.write("Path not found!", Severity.FAIL)
             return
         elseif result == true then
-            _Log.write("Path found!", Severity.SUCCESS, 1)
+            _Log.write("Path found!", Severity.SUCCESS)
             break
         end
         -- Infinite loop check
@@ -150,9 +150,9 @@ function MapPathfinder:findPath()
 
     -- If we've got here, we've found the path !!
     local path = assert(self:getPath(self.target, self.targetInboundExit), "Could not trace the found path back to the starting schematic!")
-    _Log.write("Path found:", Severity.SUCCESS, 1)
+    _Log.write("Path found:", Severity.SUCCESS)
     for i, node in ipairs(path) do
-        _Log.write(string.format("  - %s%s%s", node.exitIn and ("[" .. node.exitIn .. "] => ") or "", node.schematic.shortcut, node.exitOut and (" => [" .. node.exitOut .. "]") or ""), Severity.SUCCESS, 1)
+        _Log.write(string.format("  - %s%s%s", node.exitIn and ("[" .. node.exitIn .. "] => ") or "", node.schematic.shortcut, node.exitOut and (" => [" .. node.exitOut .. "]") or ""), Severity.SUCCESS)
     end
     return path
 end
@@ -265,12 +265,12 @@ function MapPathfinder:getPath(schematic, exit)
     while true do
         local curEntry = self:getEntry(curSchematic, curExit)
         if not curEntry then
-            _Log.write(string.format("Path tracing failed: %s(%s) has not been reached by the map pathfinder!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR, 1)
+            _Log.write(string.format("Path tracing failed: %s(%s) has not been reached by the map pathfinder!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR)
             return
         end
         -- Never loop forever, even if the entry chain is broken.
         if visited[curEntry] then
-            _Log.write(string.format("Path tracing failed: %s(%s) visited twice!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR, 1)
+            _Log.write(string.format("Path tracing failed: %s(%s) visited twice!", curSchematic.shortcut, tostring(curExit)), Severity.ERROR)
             return
         end
         visited[curEntry] = true

@@ -288,10 +288,10 @@ function com.init(scenario)
 	if not COM_SAVE_BUFFER then
 		com_file = io.open(com_path, "ab")
 		if not com_file then
-			_Log.write("Could not open the log file at " .. com_path .. ", falling back to buffered mode", Severity.ERROR, 3)
+			_Log.write("Could not open the log file at " .. com_path .. ", falling back to buffered mode", Severity.ERROR)
 		end
 	end
-	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO, 1)
+	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO)
 	com.sendBytes({0x70, 0xA0, 0xE0, 0x07})
 	com.sendBytes({0x05, 0x03, 0x00, 0xFF}) -- version ID
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
@@ -308,7 +308,7 @@ function com.sendBytes(bytes)
 		if type(n) == "number" then
 			com.send(string.char(n == math.huge and 255 or n % 256))
 		else
-			_Log.write("Ignored illegal byte in `com.sendBytes()`: " .. tostring(n), Severity.ERROR, 3)
+			_Log.write("Ignored illegal byte in `com.sendBytes()`: " .. tostring(n), Severity.ERROR)
 		end
 	end
 end
@@ -362,7 +362,7 @@ function com.doCommands(commands)
 	for i, line in ipairs(lines) do
 		local success, result = pcall(function() com.doCommand(line) end)
 		if not success then
-			_Log.write("[COMMUNICATION] Error executing command `" .. line .. "`: " .. result, Severity.ERROR, 3)
+			_Log.write("[COMMUNICATION] Error executing command `" .. line .. "`: " .. result, Severity.ERROR)
 		end
 	end
 end
@@ -375,7 +375,7 @@ function com.doCommand(command)
 	if command == "" then
 		return
 	end
-	_Log.write("[COMMUNICATION] Processing command: `" .. command .. "`", Severity.INFO, 1)
+	_Log.write("[COMMUNICATION] Processing command: `" .. command .. "`", Severity.INFO)
 	local operands = _Utils.strSplit(command, " ")
 	local name = operands[1]
 	local manifest = COM_COMMANDS[name]
@@ -506,13 +506,13 @@ function com.saveBuffer()
 	if not file then
 		-- Log only the first failure in a row, as this is retried every tick.
 		if not com_saveFailed then
-			_Log.write(string.format("[COMMUNICATION] Could not open the log file at %s (%s), will retry: %s", com_path, tostring(err), "check whether the `logs` folder exists"), Severity.ERROR, 3)
+			_Log.write(string.format("[COMMUNICATION] Could not open the log file at %s (%s), will retry: %s", com_path, tostring(err), "check whether the `logs` folder exists"), Severity.ERROR)
 			com_saveFailed = true
 		end
 		return
 	end
 	if com_saveFailed then
-		_Log.write("[COMMUNICATION] The log file can be written again.", Severity.SUCCESS, 3)
+		_Log.write("[COMMUNICATION] The log file can be written again.", Severity.SUCCESS)
 		com_saveFailed = false
 	end
 	file:write(table.concat(com_buffer))
@@ -534,7 +534,7 @@ end
 function com.getObjID(idTable, id)
 	if not id or not idTable[id] then
 		if id then
-			_Log.write("[COMMUNICATION] Tried to access a nonexistent ID: " .. tostring(id), Severity.ERROR, 1)
+			_Log.write("[COMMUNICATION] Tried to access a nonexistent ID: " .. tostring(id), Severity.ERROR)
 		end
 		return {0, 0}
 	end
@@ -671,7 +671,7 @@ function com.timeToBytes(time)
 	local n = time and math.floor(time:getInt())
 	if not n or n < 0 or n >= 0xFFFFFF then
 		if n then
-			_Log.write("[COMMUNICATION] Time out of range: " .. tostring(time), Severity.ERROR, 1)
+			_Log.write("[COMMUNICATION] Time out of range: " .. tostring(time), Severity.ERROR)
 		end
 		return {0xFF, 0xFF, 0xFF}
 	end
@@ -760,7 +760,7 @@ function com.notify(message, color)
 	com.sendBytes({0x02})
 	com.sendBytes({NotificationColorID[color or NotificationColor.GREEN]})
 	com.sendText(message)
-	_Log.write("[COMMUNICATION] Notification: " .. message, Severity.INFO, 3)
+	_Log.write("[COMMUNICATION] Notification: " .. message, Severity.INFO)
 end
 
 function com.highlightTile(schematicID, x, y, type)

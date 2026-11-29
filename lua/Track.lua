@@ -25,14 +25,14 @@ end
 
 ---Initializes callbacks which listen for the changes in the simulator.
 function Track:init()
-	_Log.write("Creating track: " .. self.id, Severity.INFO, 3)
-	_Log.write("- Creating event callbacks...", Severity.INFO, 3)
+	_Log.write("Creating track: " .. self.id, Severity.INFO)
+	_Log.write("- Creating event callbacks...", Severity.INFO)
 	-- `:busy` and `:dec` have a very small delay so that both `:busy` and `:free` can refer to whatever is/was on the track at the moment.
 	_API:eventCreate(string.lower(self.id) .. ":busy", 0.001, 0, function() self:busy() end)
 	_API:eventCreate(string.lower(self.id) .. ":free", 0, 0, function() self:free() end)
 	_API:eventCreate(string.lower(self.id) .. ":inc", 0, 0, function(event, activator) self:addVehicle(activator) end)
 	_API:eventCreate(string.lower(self.id) .. ":dec", 0.001, 0, function(event, activator) self:removeVehicle(activator) end)
-	_Log.write("Created track: " .. self.id, Severity.SUCCESS, 2)
+	_Log.write("Created track: " .. self.id, Severity.SUCCESS)
 end
 
 function Track:__tostring()
@@ -42,9 +42,8 @@ end
 ---Sends an information about this track to the log.
 ---@param text string The message.
 ---@param severity LogSeverity? Severity.
----@param weight integer? Weight.
-function Track:say(text, severity, weight)
-	_Log.write(tostring(self.id) .. ": " .. text, severity, weight)
+function Track:say(text, severity)
+	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end
 
 ---Returns whether this track is neither reserved nor occupied.
@@ -57,7 +56,7 @@ end
 ---@param semaphore Semaphore? If specified, this track will assigned to the semaphore. When this track is occupied, that semaphore will display a stop signal.
 function Track:reserve(semaphore)
 	self.reserved = true
-	self:say("reserved", Severity.INFO, 3)
+	self:say("reserved", Severity.INFO)
 	self:refreshSim()
 	self:setSemaphore(semaphore)
 end
@@ -65,7 +64,7 @@ end
 ---Cancels this track's reservation.
 function Track:unreserve()
 	self.reserved = false
-	self:say("unreserved", Severity.INFO, 3)
+	self:say("unreserved", Severity.INFO)
 	self:refreshSim()
 	self:setSemaphore()
 end
@@ -74,7 +73,7 @@ end
 function Track:busy()
 	self.reserved = false
 	self.occupied = true
-	self:say("occupied", Severity.INFO, 3)
+	self:say("occupied", Severity.INFO)
 	self:refreshSim()
 	-- Display a stop signal on the semaphore that depends on this track.
 	-- Sz ("Sygnał zastępczy") is exempt, because it times out naturally.
@@ -99,7 +98,7 @@ function Track:free()
 	self.occupied = false
 	-- TODO: Remove this once better axle counting lands in the simulator.
 	_Utils.emptyTable(self.vehicles)
-	self:say("freed", Severity.INFO, 3)
+	self:say("freed", Severity.INFO)
 	self:refreshSim()
 	-- Display a stop signal, if Ms2 is displayed.
 	if self.semaphore and self.semaphore.speed == Speed.MS2 then
@@ -118,11 +117,11 @@ function Track:setSemaphore(semaphore)
 		return
 	end
 	if self.semaphore then
-		self:say("no longer reserved by " .. self.semaphore.id, Severity.INFO, 3)
+		self:say("no longer reserved by " .. self.semaphore.id, Severity.INFO)
 		self.semaphore:unreserveTrack(self)
 	end
 	if semaphore then
-		self:say("now reserved by " .. semaphore.id, Severity.INFO, 3)
+		self:say("now reserved by " .. semaphore.id, Severity.INFO)
 		semaphore:reserveTrack(self)
 	end
 	self.semaphore = semaphore
@@ -146,7 +145,7 @@ end
 ---@param vehicle TDynamicObject* The vehicle to be removed from this track.
 function Track:removeVehicle(vehicle)
 	if not self.vehicles[vehicle] then
-		self:say("Attempt to remove vehicle " .. tostring(vehicle) .. " with already 0 axles on this track!", Severity.ERROR, 3)
+		self:say("Attempt to remove vehicle " .. tostring(vehicle) .. " with already 0 axles on this track!", Severity.ERROR)
 		return
 	end
 	self.vehicles[vehicle] = self.vehicles[vehicle] > 1 and self.vehicles[vehicle] - 1 or nil
@@ -159,13 +158,13 @@ end
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
 function Track:sendCommand(str, num1, num2)
-	self:say(string.format("Sending command: %s %s %s", str, num1, num2), Severity.INFO, 3)
+	self:say(string.format("Sending command: %s %s %s", str, num1, num2), Severity.INFO)
 	local sent = 0
 	for vehicle, _ in pairs(self.vehicles) do
 		_API:dynobjCommand(vehicle, {str = str, num1 = num1, num2 = num2})
 		sent = sent + 1
 	end
-	self:say("Sent to " .. sent .. " vehicles!", Severity.SUCCESS, 3)
+	self:say("Sent to " .. sent .. " vehicles!", Severity.SUCCESS)
 end
 
 ---Returns the timetable name of the train on this track, or `nil` if nothing is there.

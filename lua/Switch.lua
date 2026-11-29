@@ -19,11 +19,11 @@ end
 
 ---Initializes callbacks which listen for the changes in the simulator.
 function Switch:init()
-	_Log.write("Creating switch: " .. self.id, Severity.INFO, 3)
-	_Log.write("- Creating event callbacks...", Severity.INFO, 3)
+	_Log.write("Creating switch: " .. self.id, Severity.INFO)
+	_Log.write("- Creating event callbacks...", Severity.INFO)
 	_API:eventCreate(string.lower(self.id) .. ":forced+", 0, 0, function() self:forceState(true) end)
 	_API:eventCreate(string.lower(self.id) .. ":forced-", 0, 0, function() self:forceState(false) end)
-	_Log.write("Created switch: " .. self.id, Severity.SUCCESS, 2)
+	_Log.write("Created switch: " .. self.id, Severity.SUCCESS)
 end
 
 function Switch:__tostring()
@@ -33,9 +33,8 @@ end
 ---Sends an information about this switch to the log.
 ---@param text string The message.
 ---@param severity LogSeverity? Severity.
----@param weight integer? Weight.
-function Switch:say(text, severity, weight)
-	_Log.write(tostring(self.id) .. ": " .. text, severity, weight)
+function Switch:say(text, severity)
+	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end
 
 ---Sets the Switch state.
@@ -46,18 +45,18 @@ end
 ---@return boolean
 function Switch:setState(state)
 	if self.forced then
-		self:say("cannot be set to " .. (state and "+" or "-") .. ", the switch is forced", Severity.ERROR, 3)
+		self:say("cannot be set to " .. (state and "+" or "-") .. ", the switch is forced", Severity.ERROR)
 		return false
 	end
 	self.state = state
-	self:say("state=>"..tostring(state), Severity.INFO, 3)
+	self:say("state=>"..tostring(state), Severity.INFO)
 	self:refreshSim()
 	return true
 end
 
 function Switch:setForced(forced)
 	self.forced = forced
-	self:say("forced=>"..tostring(forced), Severity.INFO, 3)
+	self:say("forced=>"..tostring(forced), Severity.INFO)
 	self:refreshSim()
 end
 

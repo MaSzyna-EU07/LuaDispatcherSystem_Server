@@ -31,12 +31,12 @@ _Filename = nil
 function _TryInit(scenario, filename)
 	local success, result = pcall(_Init, scenario, filename)
 	if not success then
-		_Log.write("INIT FATAL ERROR: " .. tostring(result), Severity.ERROR, 3)
+		_Log.write("INIT FATAL ERROR: " .. tostring(result), Severity.ERROR)
 	end
 end
 
 function _Init(scenario, filename)
-	_Log.write("\n     __                   \n    / /  DISPATCHER SYSTEM\n   / /     __  __  ____   \n  / /     / / / / / __ \\  \n / /___  / / / / / /_/ /_ \n/_____/ |_____/  \\______/ \n               for MaSzyna\n\nBrought to you by jakubg1\n\nVERSION: " .. VERSION, Severity.INFO, 1)
+	_Log.write("\n     __                   \n    / /  DISPATCHER SYSTEM\n   / /     __  __  ____   \n  / /     / / / / / __ \\  \n / /___  / / / / / /_/ /_ \n/_____/ |_____/  \\______/ \n               for MaSzyna\n\nBrought to you by jakubg1\n\nVERSION: " .. VERSION, Severity.INFO)
 
 	_Com.init(scenario)
 	_Filename = filename
@@ -56,7 +56,7 @@ function _LoadSchematics(schematicID)
 	local projData = _Utils.loadJson(projFilename)
 	if projData then
 		ProjectMigration.migrate(projData)
-		_Log.write("Project file (re)loaded: " .. projFilename, Severity.SUCCESS, 3)
+		_Log.write("Project file (re)loaded: " .. projFilename, Severity.SUCCESS)
 		if schematicID then
 			-- Load a single schematic.
 			local schematicData = projData.stations[schematicID]
@@ -81,7 +81,7 @@ function _LoadSchematics(schematicID)
 			end
 		end
 	else
-		_Log.write("Failed to (re)load project file: " .. projFilename, Severity.ERROR, 3)
+		_Log.write("Failed to (re)load project file: " .. projFilename, Severity.ERROR)
 	end
 end
 
@@ -95,7 +95,7 @@ end
 function _TryLoop()
 	local success, result = pcall(_Loop)
 	if not success then
-		_Log.write("LOOP FATAL ERROR: " .. tostring(result), Severity.ERROR, 3)
+		_Log.write("LOOP FATAL ERROR: " .. tostring(result), Severity.ERROR)
 	end
 end
 

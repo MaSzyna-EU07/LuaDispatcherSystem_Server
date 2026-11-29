@@ -61,8 +61,8 @@ end
 
 ---Initializes callbacks which listen for the changes in the simulator.
 function Semaphore:init()
-	_Log.write("Creating semaphore: " .. self.id, Severity.INFO, 3)
-	_Log.write("- Creating event callbacks...", Severity.INFO, 3)
+	_Log.write("Creating semaphore: " .. self.id, Severity.INFO)
+	_Log.write("- Creating event callbacks...", Severity.INFO)
 	if self.semaphoreType == SemaphoreType.SEM then
 		self:createEvent(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
 		self:createEvent(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
@@ -78,7 +78,7 @@ function Semaphore:init()
 	end
 	self:createEvent(string.lower(self.id) .. "_uszk", function() self:dim() end)
 
-	_Log.write("Created semaphore: " .. self.id, Severity.SUCCESS, 2)
+	_Log.write("Created semaphore: " .. self.id, Severity.SUCCESS)
 end
 
 ---Creates an event handler, unless this semaphore has already created one with this name.
@@ -102,9 +102,8 @@ end
 ---Sends an information about this semaphore to the log.
 ---@param text string The message.
 ---@param severity LogSeverity? Severity.
----@param weight integer? Weight.
-function Semaphore:say(text, severity, weight)
-	_Log.write(tostring(self.id) .. ": " .. text, severity, weight)
+function Semaphore:say(text, severity)
+	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end
 
 ---Returns whether this semaphore can physically display the specified image.
@@ -140,7 +139,7 @@ end
 function Semaphore:setSpeed(speed, next)
 	-- Resolve the default next parameter.
 	next = next or _ResolveSemaphore(self.nextDefault) or Speed.STOP -- The last one can occur when loading the scenario. If the semaphore doesn't exist (yet), assume it is displaying S1, since that's what the semaphores are initialized to anyway.
-	self:say("Setting speed " .. tostring(speed) .. ", next: " .. tostring(next), Severity.INFO, 3)
+	self:say("Setting speed " .. tostring(speed) .. ", next: " .. tostring(next), Severity.INFO)
 	-- Set the semaphore state and see if we can get away with that.
 	self.speed = speed
 	self:setNext(next)
@@ -184,7 +183,7 @@ function Semaphore:refreshImage()
 		return
 	end
 	self.image = image
-	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s", speed, nextSpeed, image), Severity.INFO, 3)
+	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s", speed, nextSpeed, image), Severity.INFO)
 	self:refreshSim()
 	self:refreshPrev()
 end
@@ -205,18 +204,18 @@ function Semaphore:setNext(next)
 		return
 	end
 	if self.next and type(self.next) == "table" then
-		self:say("no longer linked to " .. self.next.id, Severity.INFO, 3)
+		self:say("no longer linked to " .. self.next.id, Severity.INFO)
 		-- Another semaphore may have been linked to it since.
 		if self.next.prev == self then
 			self.next.prev = nil
 		end
 	end
 	if next and type(next) == "table" then
-		self:say("now linked to " .. next.id, Severity.INFO, 3)
+		self:say("now linked to " .. next.id, Severity.INFO)
 		-- Only one semaphore at a time should lead to a semaphore, as all ways to it go through the track in front of it.
 		-- If another one still does, it will not be refreshed when that semaphore changes its signal.
 		if next.prev and next.prev ~= self and next.prev.next == next then
-			self:say(string.format("replaces %s as the previous semaphore of %s, which will not refresh %s anymore", next.prev.id, next.id, next.prev.id), Severity.ERROR, 3)
+			self:say(string.format("replaces %s as the previous semaphore of %s, which will not refresh %s anymore", next.prev.id, next.id, next.prev.id), Severity.ERROR)
 		end
 		next.prev = self
 	end
