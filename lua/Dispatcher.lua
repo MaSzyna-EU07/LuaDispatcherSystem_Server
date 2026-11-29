@@ -104,22 +104,27 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         return nil
     end
     local timetableID = track:getTimetable()
-    if timetableID and prevTrackID and self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
+    if timetableID and self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
         return nil
     end
     return timetableID
 end
 
----Returns `true` if the front of the given train is on the given track and it has come there from the other given track.
----Used to tell apart a train leaving through an exit from a train approaching it.
----If the direction of the train is not known, returns `false`.
+---Returns `true` if the given train, found by the scan of an exit, is leaving through that exit instead of approaching it.
+---The front of an approaching train is the part of it closest to the exit, so it must be on the found track and have come there from the outside.
+---The train is leaving if its front is on another track (the scan has found the rear of a train already further away),
+---or if it has come to the found track from the side of this schematic.
+---If the front of the train is not known, returns `false`.
 ---@param timetableID string The timetable ID of the train.
 ---@param trackID string The track the train has been found on.
----@param prevTrackID string The track next to it, on the side of this schematic.
+---@param prevTrackID string? The track next to it, on the side of this schematic.
 ---@return boolean
 function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID)
     local head = _Obj.trainTracker:getHead(timetableID)
-    return head ~= nil and head.track == trackID and head.from == prevTrackID
+    if not head then
+        return false
+    end
+    return head.track ~= trackID or (prevTrackID ~= nil and head.from == prevTrackID)
 end
 
 ---Returns the tile to start dispatching a train standing on the given tile from.

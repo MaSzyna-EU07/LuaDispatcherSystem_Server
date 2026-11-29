@@ -79,6 +79,22 @@ T.test("a train leaving through the exit is not approaching it", function()
 	leave("L1")
 end)
 
+T.test("a fast train whose front is already further away is not approaching", function()
+	_Ticks = 30
+	local v = {timetable = "FAST"}
+	enter("X", v)
+	_Ticks = 31
+	enter("L1", v)
+	_Ticks = 32
+	enter("L2", v)
+	leave("X")
+	-- The scan stops on L1, where the rear of the train still is.
+	local head = _Obj.trainTracker:getHead("FAST")
+	assert(head.track == "L2")
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == nil)
+	leave("L1"); leave("L2")
+end)
+
 T.test("a train coming towards the exit is approaching it", function()
 	_Ticks = 10
 	local v = {timetable = "IN"}
@@ -106,6 +122,26 @@ T.test("an axle moving between the parts of a track the vehicle has left does no
 	enter("L2", v)
 	local head = _Obj.trainTracker:getHead("FLICKER")
 	assert(head.track == "L1" and head.from == "L2", head.track .. " from " .. tostring(head.from))
+end)
+
+T.test("going back to the previous track right after entering the next one does not move the front", function()
+	_Ticks = 40
+	local v = {timetable = "BOUNCE"}
+	enter("L2", v)
+	_Ticks = 41
+	enter("L1", v)
+	-- The vehicle is counted off L2 too early, and then it enters it again.
+	tracks.L2.vehicles = {}
+	enter("L2", v)
+	local head = _Obj.trainTracker:getHead("BOUNCE")
+	assert(head.track == "L1" and head.from == "L2", head.track .. " from " .. tostring(head.from))
+	-- A real change of direction takes longer.
+	leave("L2")
+	_Ticks = 60
+	enter("L2", v)
+	head = _Obj.trainTracker:getHead("BOUNCE")
+	assert(head.track == "L2" and head.from == "L1", head.track .. " from " .. tostring(head.from))
+	leave("L1"); leave("L2")
 end)
 
 T.finish()

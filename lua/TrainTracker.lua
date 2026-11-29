@@ -48,6 +48,12 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     end
     local entries = self.vehicleTracks[vehicle] or {}
     self.vehicleTracks[vehicle] = entries
+    local last, beforeLast = entries[#entries], entries[#entries - 1]
+    if last and beforeLast and beforeLast.track == track.id and last.tick >= _Ticks - 1 then
+        -- Going back right after entering the next track is not a real move, as changing direction takes longer.
+        -- It happens when the axles of the vehicle on the track it has left are counted inaccurately.
+        return
+    end
     local timetableID = _API:trainGetName(vehicle)
     if _IsNoTimetableName(timetableID) then
         timetableID = nil
