@@ -1,6 +1,7 @@
 local Class = require("lua.core.class")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local StationTrackPicker = require("lua.StationTrackPicker")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 
@@ -108,21 +109,27 @@ function Dispatcher:generateStepsForTrain(tile, timetable)
     local train = {steps = {}, step = 1}
     -- The first step is always at the train.
     table.insert(train.steps, {tile = tile})
+    -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
+    local exitTile = self:getExitTileForTrain(tile, timetable)
     -- Add any stations in between that are there on this schematic.
     -- TODO: What about passing through the schematic multiple times?
+    -- TODO: There should be a pool of tiles to pick from in case our track is occupied but the track next to it is free!
     local entries = self:getStationListForTimetable(timetable)
+    local stationTiles = StationTrackPicker(self.schematic, tile, entries, exitTile):pick()
     for i, entry in ipairs(entries) do
-        -- TODO: There should be a pool of tiles to pick from in case our track is occupied but the track next to it is free!
-        local stationTile = entry.track and self.schematic.index:getTileForStationAndTrack(entry.name, entry.track) or self.schematic.index:getRandomTrackTileForStation(entry.name)
-        if stationTile and stationTile ~= train.steps[#train.steps].tile then
-            table.insert(train.steps, {tile = stationTile})
+        local stationTile = stationTiles[i]
+        if not stationTile then
+            _Log.write(string.format("No reachable track for station %s on schematic %s, station skipped", entry.name, self.schematic.shortcut), Severity.ERROR)
         else
-            _Log.write(string.format("Skipped missing or duplicate tile for station %s track %s on schematic %s", entry.name, entry.track, self.schematic.shortcut), Severity.ERROR)
-            _Log.write(string.format("This tile: %s, last tile: %s", tostring(stationTile and stationTile:getLocation()), tostring(train.steps[#train.steps].tile and train.steps[#train.steps].tile:getLocation())))
+            if entry.track and stationTile.stationTrack ~= entry.track then
+                _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
+            end
+            -- The train may already be standing on that track.
+            if stationTile ~= train.steps[#train.steps].tile then
+                table.insert(train.steps, {tile = stationTile})
+            end
         end
     end
-    -- Find out the correct exit tile.
-    local exitTile = self:getExitTileForTrain(tile, timetable)
     if exitTile then
         table.insert(train.steps, {tile = exitTile})
     end

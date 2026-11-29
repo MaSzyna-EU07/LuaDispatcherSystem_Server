@@ -5,6 +5,7 @@ local Dispatcher = require("lua.Dispatcher")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 
 ---Represents a station schematic, comprised of tiles.
 ---@class Schematic : Class
@@ -106,20 +107,62 @@ function Schematic:pathfind(track1, track2, mode, ignoreOccupied)
 		return nil
 	end
 	-- Attempt to pathfind from any of the semaphores on the starting track.
-	for i, semaphore in ipairs(track1Info.semaphores) do
-		self:say(string.format("Attempting with %s...", semaphore.id), Severity.INFO, 1)
-		local tile = self.index:getSemaphore(semaphore.id)
-		if tile then
-			local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied)
-			if itineraries then
-				-- Hooray! The route has been found!
-				return itineraries
-			end
+	for i, tile in ipairs(self:getPathStartTiles(track1Info, mode)) do
+		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO, 1)
+		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied)
+		if itineraries then
+			-- Hooray! The route has been found!
+			return itineraries
 		end
 	end
 	self:say("Failed: Pathfinding failed for all semaphores", Severity.FAIL, 1)
 	-- Nothing worked... :(
 	return nil
+end
+
+---Returns `true` if a path can be found between two given tracks on this schematic with the given path mode.
+---Unlike `:pathfind()`, no itineraries are generated, so this check can be used freely for planning.
+---@param track1 string? The ID of the first track to pathfind from.
+---@param track2 string? The ID of the destination track to pathfind to.
+---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
+---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
+---@return boolean
+function Schematic:canReach(track1, track2, mode, ignoreOccupied)
+	local track1Info = track1 and self.index:getTrack(track1)
+	local track2Info = track2 and self.index:getTrack(track2)
+	if not track1Info or not track2Info then
+		return false
+	end
+	local target = mode == PathMode.TRAIN and track2Info.trainTarget or track2Info.shuntTarget
+	if not target then
+		return false
+	end
+	for i, tile in ipairs(self:getPathStartTiles(track1Info, mode)) do
+		local pathfinder = Pathfinder(tile, target)
+		pathfinder:setMode(mode)
+		pathfinder:setIgnoreOccupied(ignoreOccupied == true)
+		if pathfinder:findPath() then
+			return true
+		end
+	end
+	return false
+end
+
+---Returns the semaphore tiles on the given track which a path in the given mode can start from.
+---Shunting semaphores cannot start a train path.
+---@private
+---@param trackInfo TrackIndexData The track to get the semaphores from.
+---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
+---@return Tile[]
+function Schematic:getPathStartTiles(trackInfo, mode)
+	local tiles = {}
+	for i, semaphore in ipairs(trackInfo.semaphores) do
+		local tile = self.index:getSemaphore(semaphore.id)
+		if tile and tile:isSemaphore() and (mode == PathMode.SHUNT or tile.semaphoreType ~= SemaphoreType.TM) then
+			table.insert(tiles, tile)
+		end
+	end
+	return tiles
 end
 
 ---Attempts to pathfind between two given tiles on this schematic with the given path mode.
@@ -185,7 +228,7 @@ function Schematic:doesPathExist(tiles, mode)
 	for i = 1, #tiles - 1 do
 		local tile1 = tiles[i]
 		local tile2 = tiles[i + 1]
-		if not self:pathfind(tile1.trackID, tile2.trackID, mode) then
+		if not self:canReach(tile1.trackID, tile2.trackID, mode, true) then
 			self:say(string.format("No path found between %s and %s! The answer is: no!", tile1:getLocation(), tile2:getLocation()))
 			return false
 		end
