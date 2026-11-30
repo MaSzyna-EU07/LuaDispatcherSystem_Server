@@ -16,7 +16,7 @@ local SchematicIndex = Class:derive("SchematicIndex")
 ---@param schematic Schematic The station schematic this Index is of.
 function SchematicIndex:new(schematic)
     self.schematic = schematic
-    ---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphores: Semaphore[], stationID: string?}
+    ---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphores: Semaphore[], stationID: string?, tiles: Tile[]}
     ---@type table<string, TrackIndexData>
     self.tracks = {}
     ---@type table<string, Tile>
@@ -66,7 +66,8 @@ function SchematicIndex:generateIndex()
             local tile = self.schematic:assertGetTile(x, y)
             if tile.trackID then
                 ---@type TrackIndexData
-                local trackData = self.tracks[tile.trackID] or {semaphores = {}}
+                local trackData = self.tracks[tile.trackID] or {semaphores = {}, tiles = {}}
+                table.insert(trackData.tiles, tile)
                 trackData.trainTarget = tile.trainTarget and tile or trackData.trainTarget
                 trackData.shuntTarget = tile.shuntTarget and tile or trackData.shuntTarget
                 trackData.stationID = tile.stationName or trackData.stationID
@@ -108,7 +109,7 @@ function SchematicIndex:generateIndex()
                 local prevTrackID = tile:getSemaphorePrevTrackID()
                 if prevTrackID then
                     ---@type TrackIndexData
-                    local trackData = self.tracks[prevTrackID] or {semaphores = {}}
+                    local trackData = self.tracks[prevTrackID] or {semaphores = {}, tiles = {}}
                     table.insert(trackData.semaphores, semaphore)
                     self.tracks[prevTrackID] = trackData
                 end
@@ -371,6 +372,23 @@ end
 ---@return TrackIndexData?
 function SchematicIndex:getTrack(name)
     return self.tracks[name]
+end
+
+---Returns how far apart two tracks are drawn on this schematic: the shortest distance between their tiles, in tiles.
+---Returns `math.huge` if any of them has no tiles on this schematic.
+---@param track1 string The first track ID.
+---@param track2 string The second track ID.
+---@return number
+function SchematicIndex:getTrackDistance(track1, track2)
+    local tiles1 = self.tracks[track1] and self.tracks[track1].tiles or {}
+    local tiles2 = self.tracks[track2] and self.tracks[track2].tiles or {}
+    local distance = math.huge
+    for i, tile1 in ipairs(tiles1) do
+        for j, tile2 in ipairs(tiles2) do
+            distance = math.min(distance, math.sqrt((tile1.x - tile2.x) ^ 2 + (tile1.y - tile2.y) ^ 2))
+        end
+    end
+    return distance
 end
 
 ---Returns the tile on which the provided switch is on. If the switch doesn't exist in the index, returns `nil`.

@@ -60,7 +60,6 @@ function DispatcherTrain:plan(tile)
     local exitTile = self:getExitTile(tile)
     -- Add any stations in between that are there on this schematic.
     -- TODO: What about passing through the schematic multiple times?
-    -- TODO: There should be a pool of tiles to pick from in case our track is occupied but the track next to it is free!
     local entries = self:getStationEntries()
     local picker = StationTrackPicker(self.schematic, tile, entries, exitTile)
     picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
@@ -280,30 +279,26 @@ function DispatcherTrain:dispatchStep()
     end
     -- In a plan of more than one step, each step has a track, see `:plan()`.
     local step = self.steps[self.step]
-    local tile1 = step.tile
-    local tile2 = self.steps[self.step + 1].tile
     local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
     if step.resumeSemaphore and not resumeTile then
         _Log.write(string.format("Semaphore %s to continue the route of train %s from is gone, starting the step over", step.resumeSemaphore, id), Severity.ERROR)
         step.resumeSemaphore = nil
     end
-    local itineraries
-    if resumeTile then
-        -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
-        -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
-        -- The departure has been allowed already, so the step is not checked for being ready again.
-        local trackInfo = self.schematic.index:getTrack(tile2.trackID)
-        local target = trackInfo and trackInfo.trainTarget
-        itineraries = target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN)
-    else
+    if not resumeTile then
+        -- If part of the route has been set already, the departure has been allowed, so the step is not checked for being ready again.
         local ready, reason = self:isStepReady()
         if not ready then
             _Log.write(string.format("Train %s not dispatched further: %s", id, reason), Severity.INFO)
             return false
         end
-        -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
-        -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
-        itineraries = self.schematic:pathfind(tile1.trackID, tile2.trackID, PathMode.TRAIN, nil, self:getHead(), self:canReverseOn(tile1.trackID))
+    end
+    local itineraries
+    local nextStep = self.steps[self.step + 1]
+    if nextStep.entry and self:isTrackTaken(nextStep.tile) then
+        -- The train is not held by another one standing on its track, if another track of that station is free.
+        itineraries = self:findRouteToAlternativeTrack(resumeTile, self.step + 1)
+    else
+        itineraries = self:findRoute(resumeTile, nextStep.tile)
     end
     if not itineraries then
         _Log.write("Could not find the path!")
@@ -321,6 +316,90 @@ function DispatcherTrain:dispatchStep()
         _Log.write(string.format("Route of train %s set up to semaphore %s, the rest will be set from there", id, step.resumeSemaphore), Severity.INFO)
     end
     return success
+end
+
+---Returns the route from the current step to the given tile, or `nil` if it cannot be set now.
+---@private
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param tile Tile The tile to find the route to.
+---@return Itinerary[]?
+function DispatcherTrain:findRoute(resumeTile, tile)
+    if resumeTile then
+        -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
+        -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
+        local trackInfo = self.schematic.index:getTrack(tile.trackID)
+        local target = trackInfo and trackInfo.trainTarget
+        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN)
+    end
+    -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
+    -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
+    -- `:plan()` leaves no step without a track in a plan of more than one step.
+    local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
+    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, nil, self:getHead(), self:canReverseOn(trackID))
+end
+
+---Returns whether the track of the given tile is taken by something else than this train: occupied, or reserved for another route.
+---@private
+---@param tile Tile The tile of the track.
+---@return boolean
+function DispatcherTrain:isTrackTaken(tile)
+    local track = tile:getTrack()
+    if not track then
+        return false
+    end
+    return track.reserved or (track.occupied and track:getTimetable() ~= self.timetable.id)
+end
+
+---Looks for another track of the station of the given step, to which the route can be set now, and changes the step to that track.
+---Returns the route to it, or `nil` if there is no such track.
+---The track must lead to the next step. If the track of the step has a platform, the other track must have one too.
+---The tracks drawn nearest to the track of the step are tried first, and the ones as near as each other in random order.
+---@private
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param stepIndex integer The index of the step to be changed.
+---@return Itinerary[]?
+function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
+    local step = self.steps[stepIndex]
+    local planned = step.tile
+    local station = self.schematic.index.stations[step.entry.name]
+    if not station then
+        return nil
+    end
+    local needsPlatform = station.platforms[planned.stationTrack] ~= nil
+    local following = self.steps[stepIndex + 1]
+    local candidates = {}
+    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+        local tile = station.tracks[trackName]
+        if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) then
+            table.insert(candidates, tile)
+        end
+    end
+    _Utils.tableShuffle(candidates)
+    local order = {}
+    for i, tile in ipairs(candidates) do
+        order[tile] = {distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}
+    end
+    table.sort(candidates, function(a, b)
+        if order[a].distance ~= order[b].distance then
+            return order[a].distance < order[b].distance
+        end
+        return order[a].shuffled < order[b].shuffled
+    end)
+    for i, tile in ipairs(candidates) do
+        -- The track must lead to the next step, so that the rest of the plan still works.
+        if not self:isTrackTaken(tile) and (not following or self.schematic:doesPathExist({tile, following.tile}, PathMode.TRAIN)) then
+            local itineraries = self:findRoute(resumeTile, tile)
+            if itineraries then
+                local text = string.format("Train %s: track %s of station %s is taken, the train goes to track %s instead", self.timetable.id, tostring(planned.stationTrack), step.entry.name, tostring(tile.stationTrack))
+                _Log.write(text, Severity.INFO)
+                _Com.notify(text, NotificationColor.ORANGE)
+                step.tile = tile
+                return itineraries
+            end
+        end
+    end
+    _Log.write(string.format("Train %s waits for track %s of station %s: no other track%s is free", self.timetable.id, tostring(planned.stationTrack), step.entry.name, needsPlatform and " with a platform" or ""), Severity.INFO)
+    return nil
 end
 
 ---Returns whether any vehicle of this train is on any track of the schematic.
