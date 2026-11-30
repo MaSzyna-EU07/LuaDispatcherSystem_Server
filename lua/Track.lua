@@ -78,7 +78,7 @@ function Track:busy()
 	-- Display a stop signal on the semaphore that depends on this track.
 	-- Sz ("Sygnał zastępczy") is exempt, because it times out naturally.
 	-- Ms2 is exempt, since it uses a different mechanism of going back to the stop signal.
-	if self.semaphore and self.semaphore.speed ~= Speed.SZ and self.semaphore.speed ~= Speed.MS2 then
+	if self.semaphore and self.semaphore:getDisplayedSpeed() ~= Speed.SZ and self.semaphore:getDisplayedSpeed() ~= Speed.MS2 then
 		self.semaphore:stop()
 		self:setSemaphore()
 	end
@@ -107,7 +107,7 @@ function Track:free()
 	self:say("freed", Severity.INFO)
 	self:refreshSim()
 	-- Display a stop signal, if Ms2 is displayed.
-	if self.semaphore and self.semaphore.speed == Speed.MS2 then
+	if self.semaphore and self.semaphore:getDisplayedSpeed() == Speed.MS2 then
 		self.semaphore:stop()
 		self:setSemaphore()
 	end

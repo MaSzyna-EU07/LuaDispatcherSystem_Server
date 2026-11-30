@@ -22,6 +22,9 @@ function Semaphore:new(id, data)
 	---@type Semaphore|integer
 	self.next = Speed.STOP
 	self.speed = self:getStopSpeed() -- Target speed on this semaphore. May not represent what is actually displayed.
+	---The speed actually displayed: the target speed, unless the semaphore cannot display it, or the short speed lowers it. See `:refreshImage()`.
+	---@type integer
+	self.displayedSpeed = self:getStopSpeed()
 	self.image = self:getSupportedImage(self:getStopSpeed())
 	---The displayed speed and next speed last sent to the client.
 	---@type integer?
@@ -137,8 +140,9 @@ function Semaphore:getSupportedImage(speed, nextSpeed)
 	end
 end
 
----Ustawia prędkość na semaforze oraz odświeża niezbędne do odświeżenia semafory.
----Jeżeli sygnał nie może być wyświetlony (brakuje eventu), wyświetlony zostanie sygnał zastępczy.
+---Sets the target speed on this semaphore and refreshes the semaphores which depend on it.
+---If the semaphore cannot display the signal (an event is missing), it displays a substitute, see `:findImage()`.
+---The target speed is kept, so that the signal is displayed once it can be, e.g. after the next semaphore has changed.
 ---@param speed integer Speed on this semaphore.
 ---@param next Semaphore|integer? Speed on the next semaphore, or the semaphore to be specified as the next semaphore. Defaults to `1` unless `nextDefault` field is specified.
 function Semaphore:setSpeed(speed, next)
@@ -155,28 +159,10 @@ end
 ---If the image has changed, forwards it to the simulator and refreshes the previous semaphore to make sure everything is in sync.
 ---@private
 function Semaphore:refreshImage()
-	local speed = self:getDisplayedSpeed()
+	local speed = self:getRequestedSpeed()
 	local nextSpeed = self:getDisplayedNextSpeed()
-	-- TODO: Separate flag for Sz. If the image cannot be displayed, set an Sz flag and that's it.
-	local image = self:getSupportedImage(speed, nextSpeed)
-	while not image do
-		-- Each iteration start is basically "we did not find the requested image, what now" case.
-		speed = _StepDownSpeed(speed)
-		if speed > 0 then
-			-- Try again with a lower speed.
-			self.speed = speed
-			image = self:getSupportedImage(speed, nextSpeed)
-		else
-			-- Fall back to Sz.
-			self.speed = Speed.SZ
-			image = self:getSupportedImage(self.speed)
-			if not image then
-				-- No Sz: fall back to S1/Ms1.
-				self.speed = self:getStopSpeed()
-				image = self:getSupportedImage(self.speed) or "uszk"
-			end
-		end
-	end
+	local image
+	image, self.displayedSpeed = self:findImage(speed, nextSpeed)
 	-- Avoid changing an image to the same image. Especially important for shape signals, which would play a sound while the signal doesn't change.
 	if self.image == image then
 		-- The displayed speeds can change without changing the image (e.g. a dimmed shape signal showing a stop signal).
@@ -188,9 +174,45 @@ function Semaphore:refreshImage()
 		return
 	end
 	self.image = image
-	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s", speed, nextSpeed, image), Severity.INFO)
+	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s (displayed speed: %s)", speed, nextSpeed, image, self.displayedSpeed), Severity.INFO)
 	self:refreshSim()
 	self:refreshPrev()
+end
+
+---Returns the image to display for the given speeds, and the speed it displays.
+---If the semaphore cannot display the speed, a lower one is displayed instead. If it cannot display any proceed speed, it displays Sz.
+---A stop signal or a dimmed semaphore is never replaced by Sz, as Sz allows the train to go: if it cannot be displayed, the stop signal is,
+---and if even that one cannot, the semaphore is dimmed (`uszk`) and treated as displaying a stop signal.
+---@private
+---@param speed integer The speed on this semaphore.
+---@param nextSpeed integer? The speed on the next semaphore.
+---@return string, integer
+function Semaphore:findImage(speed, nextSpeed)
+	local image = self:getSupportedImage(speed, nextSpeed)
+	if image then
+		return image, speed
+	end
+	if self:isStopSpeed(speed) then
+		local stopSpeed = self:getStopSpeed()
+		return self:getSupportedImage(stopSpeed) or "uszk", stopSpeed
+	end
+	-- A lower speed is always allowed instead.
+	local lower = _StepDownSpeed(speed)
+	while lower > 0 do
+		image = self:getSupportedImage(lower, nextSpeed)
+		if image then
+			return image, lower
+		end
+		lower = _StepDownSpeed(lower)
+	end
+	if speed ~= Speed.SZ then
+		image = self:getSupportedImage(Speed.SZ)
+		if image then
+			return image, Speed.SZ
+		end
+	end
+	local stopSpeed = self:getStopSpeed()
+	return self:getSupportedImage(stopSpeed) or "uszk", stopSpeed
 end
 
 ---Refreshes the previous semaphore, if it still leads to this one, as its signal may depend on this one.
@@ -256,23 +278,37 @@ function Semaphore:getStopSpeed()
 	return self.semaphoreType == SemaphoreType.TM and Speed.MS1 or Speed.STOP
 end
 
+---Returns whether the given speed means that the train must not go: a stop signal, or a dimmed semaphore.
+---@private
+---@param speed integer The speed.
+---@return boolean
+function Semaphore:isStopSpeed(speed)
+	return speed == Speed.STOP or speed == Speed.S1A or speed == Speed.MS1 or speed == Speed.DIM
+end
+
 ---Returns whether this semaphore is currently displaying a stop signal.
 ---@return boolean
 function Semaphore:isStop()
-	return self.speed == Speed.STOP or self.speed == Speed.S1A or self.speed == Speed.MS1
+	return self.displayedSpeed == Speed.STOP or self.displayedSpeed == Speed.S1A or self.displayedSpeed == Speed.MS1
 end
 
 ---Returns whether this semaphore is currently not displaying anything.
 ---@return boolean
 function Semaphore:isDim()
-	return self.speed == Speed.DIM
+	return self.displayedSpeed == Speed.DIM
 end
 
----Returns the displayed speed on the next semaphore instead of the actual one.
----An example on how this could happen is when the short speed is set.
+---Returns the speed to be displayed on this semaphore: the target speed, lowered by the short speed if needed.
+---@private
+---@return integer
+function Semaphore:getRequestedSpeed()
+	return math.min(self.speed, self.shortSpeed and _GetFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
+end
+
+---Returns the speed actually displayed on this semaphore, e.g. `Speed.SZ` if the semaphore cannot display the target speed.
 ---@return integer
 function Semaphore:getDisplayedSpeed()
-	return math.min(self.speed, self.shortSpeed and _GetFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
+	return self.displayedSpeed
 end
 
 ---Zwraca prędkość na następnym semaforze bądź na sztywno ustawioną.
