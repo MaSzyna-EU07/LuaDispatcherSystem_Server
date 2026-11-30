@@ -60,28 +60,45 @@ function _LoadSchematics(schematicID)
 		if schematicID then
 			-- Load a single schematic.
 			local schematicData = projData.stations[schematicID]
+			if not schematicData then
+				_Log.write(string.format("Schematic %s not found in the project file", schematicID), Severity.ERROR)
+				return
+			end
 			_LoadSchematic(schematicData)
-			-- Regenerate its blockades.
-			-- TODO: Any blockades which include this schematic should be regenerated.
-			_Obj:getSchematic(schematicID):generateSemaphoreNextDefaults()
-			_Obj:getSchematic(schematicID):generateBlockades()
 		else
 			-- Load all schematics.
 			for shortcut, schematicData in pairs(projData.stations) do
 				_LoadSchematic(schematicData)
 			end
-			-- (Re)assign automatically generated next semaphores.
-			for i, name in ipairs(_Obj:getSchematicList()) do
-				_Obj:getSchematic(name):generateSemaphoreNextDefaults()
-			end
-			-- (Re)create blockades.
-			-- This is done in a separate pass because we could initialize a blockade without all default semaphores set yet (see multi-schematic blockades).
-			for i, name in ipairs(_Obj:getSchematicList()) do
-				_Obj:getSchematic(name):generateBlockades()
-			end
 		end
+		-- Blockades and the scans for the next semaphores can go through several schematics,
+		-- so they are generated again on all of them, also when only one schematic has been reloaded.
+		_GenerateSchematicLinks()
 	else
 		_Log.write("Failed to (re)load project file: " .. projFilename, Severity.ERROR)
+	end
+end
+
+---Generates the automatic next semaphores and the blockades of all schematics.
+---Blockades which are no longer generated (e.g. their generator tile has been removed) are removed.
+function _GenerateSchematicLinks()
+	-- (Re)assign automatically generated next semaphores.
+	for i, name in ipairs(_Obj:getSchematicList()) do
+		_Obj:getSchematic(name):generateSemaphoreNextDefaults()
+	end
+	-- (Re)create blockades.
+	-- This is done in a separate pass because we could initialize a blockade without all default semaphores set yet (see multi-schematic blockades).
+	local oldBlockades = {}
+	for i, id in ipairs(_Obj:getBlockadeList()) do
+		oldBlockades[id] = _Obj:getBlockade(id)
+	end
+	for i, name in ipairs(_Obj:getSchematicList()) do
+		_Obj:getSchematic(name):generateBlockades()
+	end
+	for id, blockade in pairs(oldBlockades) do
+		if _Obj:getBlockade(id) == blockade then
+			_Obj:removeBlockade(id)
+		end
 	end
 end
 

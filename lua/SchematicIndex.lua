@@ -210,6 +210,7 @@ end
 
 ---Goes through all indexed uncontrollable semaphores, and if they have no next default semaphore/speed in their data,
 ---attempts to fill this in with the semaphore physically behind.
+---The scan can go through other schematics, so the semaphores filled in before are scanned again, e.g. after another schematic has been reloaded.
 ---
 ---This works only if the given semaphore is guaranteed to have the same next semaphore, no matter the route.
 ---If there's a diverging route between the two semaphores, the next semaphore is ambiguous and the next default semaphore field will stay empty.
@@ -220,7 +221,7 @@ function SchematicIndex:generateSemaphoreNextDefaults()
     _Log.write("Generating next semaphore defaults...")
     for semaphoreID, tile in pairs(self.semaphores) do
         local semaphore = _Obj:assertGetSemaphore(semaphoreID)
-        if not tile:isSemaphoreControllable() and semaphore.nextDefault == math.huge then
+        if not tile:isSemaphoreControllable() and semaphore.nextFromData == nil then
             _Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO)
             -- Scan for the next semaphore. The switches are passed in their "+" (normal) position: on lines, these are the switches
             -- of sidings within the block sections, locked in the position leading along the line.

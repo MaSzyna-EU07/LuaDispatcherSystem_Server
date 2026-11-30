@@ -141,6 +141,22 @@ T.test("reloading a blockade replaces it instead of adding a second one", functi
 	assert(new.blockadeType == "sbl" and new:get_type() == "Blockade" and new.direction == BlockadeDirection.FORWARD)
 end)
 
+T.test("a bidirectional blockade keeps its direction when it is generated again", function()
+	local objects = Objects()
+	local track = Track("BT3")
+	local data = makeBlockade("B3", track)
+	data.bidirectional = true
+	objects:addBlockade("B3", data):setDirection(BlockadeDirection.BACKWARD)
+	local new = objects:addBlockade("B3", makeBlockade("B3", track))
+	assert(new.direction == BlockadeDirection.FORWARD, "a blockade which is no longer bidirectional starts forward")
+	data = makeBlockade("B3", track)
+	data.bidirectional = true
+	objects:addBlockade("B3", data):setDirection(BlockadeDirection.BACKWARD)
+	data = makeBlockade("B3", track)
+	data.bidirectional = true
+	assert(objects:addBlockade("B3", data).direction == BlockadeDirection.BACKWARD)
+end)
+
 -------------------------------------------------- File helpers
 T.test("saveFile/loadFile do not change the default io handles", function()
 	local before_in, before_out = io.input(), io.output()

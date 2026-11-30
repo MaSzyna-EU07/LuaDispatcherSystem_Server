@@ -48,6 +48,7 @@ end
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
 ---If a blockade with this name already exists (e.g. when reloading the schematic), it is destroyed first,
 ---so that it stops controlling the semaphores together with the new one.
+---A bidirectional blockade keeps the direction of the old one, as the simulator still has it set.
 ---Returns the created object.
 ---@param id string The blockade ID (shortcut).
 ---@param data table The blockade data.
@@ -57,8 +58,22 @@ function Objects:addBlockade(id, data)
     if oldBlockade then
         oldBlockade:destroy()
     end
-    self.blockades[id] = Blockade(id, data)
-    return self.blockades[id]
+    local blockade = Blockade(id, data)
+    if oldBlockade and blockade.bidirectional then
+        blockade.direction = oldBlockade.direction
+    end
+    self.blockades[id] = blockade
+    return blockade
+end
+
+---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.
+---@param id string The blockade ID (shortcut).
+function Objects:removeBlockade(id)
+    local blockade = self.blockades[id]
+    if blockade then
+        blockade:destroy()
+        self.blockades[id] = nil
+    end
 end
 
 ---Adds a station to the station list. The index is the station name, e.g. "Sulejówek Miłosna".

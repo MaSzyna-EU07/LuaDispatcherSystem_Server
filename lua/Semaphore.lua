@@ -45,6 +45,9 @@ function Semaphore:setData(data)
 	-- An empty table means no short speeds. Keep it `nil` then, so that the displayed speed does not have to walk the whole chain of next semaphores.
 	---@type table<integer, integer>?
 	self.shortSpeed = data.shortSpeed and not _Utils.tableIsEmpty(data.shortSpeed) and data.shortSpeed or nil
+	---The next semaphore or speed set in the editor, if any. Without it, `nextDefault` is filled in from the layout of the schematics.
+	---@type string|integer?
+	self.nextFromData = data.next
 	---@type string|integer
 	self.nextDefault = data.next or math.huge
 	---IDs of the repeaters showing this semaphore's signal, set in the editor for sceneries which do not link them on their own.
