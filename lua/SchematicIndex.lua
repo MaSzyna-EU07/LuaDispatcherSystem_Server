@@ -129,7 +129,10 @@ function SchematicIndex:generateIndex()
             if tile.stationName then
                 ---@type StationIndexData
                 local stationData = self.stations[tile.stationName] or {tracks = {}, platforms = {}}
-                if tile.stationTrack then
+                if tile.stationTrack and not tile.trackID then
+                    -- No route can be set to a tile without a track, so the track is left out and another one is picked for the trains.
+                    _Log.write(string.format("Track %s of station %s at %s has no track ID, trains will not be dispatched through it", tile.stationTrack, tile.stationName, tile:getLocation()), Severity.ERROR)
+                elseif tile.stationTrack then
                     stationData.tracks[tile.stationTrack] = tile
                     if tile.stationPlatform then
                         stationData.platforms[tile.stationTrack] = tile.stationPlatform
@@ -146,6 +149,14 @@ function SchematicIndex:generateIndex()
     self:generateBoundaries()
     if not self.hasControllableSemaphores then
         _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO)
+    else
+        -- Trains are dispatched from and to the tracks of the exits.
+        for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
+            local tile = self.exits[exitID]
+            if not tile.trackID then
+                _Log.write(string.format("Exit %s at %s has no track ID, trains will not be dispatched through it", exitID, tile:getLocation()), Severity.ERROR)
+            end
+        end
     end
 
     -- Also, generate routing information.

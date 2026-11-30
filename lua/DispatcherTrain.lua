@@ -89,6 +89,17 @@ function DispatcherTrain:plan(tile)
     if exitTile then
         table.insert(self.steps, {tile = exitTile})
     end
+    -- Routes are set between tracks, so the train is dispatched only up to the step before the first one without a track.
+    -- The first step, where the train is, always stays: a plan of one step has nothing to be dispatched.
+    for i, step in ipairs(self.steps) do
+        if not step.tile.trackID then
+            _Log.write(string.format("Tile %s has no track ID, the train %s will not be dispatched %s", step.tile:getLocation(), timetable.id, i == 1 and "from there" or "there"), Severity.ERROR)
+            for j = #self.steps, math.max(i, 2), -1 do
+                table.remove(self.steps, j)
+            end
+            break
+        end
+    end
     _Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
     self:examineSteps()
 end
@@ -267,18 +278,10 @@ function DispatcherTrain:dispatchStep()
         _Log.write(string.format("Train %s has reached its last step", id), Severity.INFO)
         return false
     end
-    -- TODO: Probably we should secure ourselves in case some tracks don't have an ID assigned?
+    -- In a plan of more than one step, each step has a track, see `:plan()`.
     local step = self.steps[self.step]
     local tile1 = step.tile
-    if not tile1.trackID then
-        _Log.write(string.format("Tile %s has no track ID", tile1:getLocation()))
-        return false
-    end
     local tile2 = self.steps[self.step + 1].tile
-    if not tile2.trackID then
-        _Log.write(string.format("Tile %s has no track ID", tile2:getLocation()))
-        return false
-    end
     local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
     if step.resumeSemaphore and not resumeTile then
         _Log.write(string.format("Semaphore %s to continue the route of train %s from is gone, starting the step over", step.resumeSemaphore, id), Severity.ERROR)

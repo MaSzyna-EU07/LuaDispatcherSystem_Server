@@ -1,4 +1,4 @@
--- Reloading schematics: blockades and automatic next semaphores which go through several schematics.
+-- Reloading schematics: blockades and automatic next semaphores which go through several schematics, and tiles without tracks.
 local T = dofile("tests/helper.lua")
 -- `main.lua` sets up the real logger when loaded; keep the test output quiet.
 local realPrint = print
@@ -104,6 +104,22 @@ T.test("reloading a schematic which is not in the project file is reported", fun
 	errors = {}
 	_LoadSchematics("XX")
 	assert(#errors == 1 and errors[1]:find("XX"), table.concat(errors, "\n"))
+end)
+
+T.test("a station track or an exit without a track ID is reported, and the station track is left out", function()
+	load()
+	local data = stationOne(true)
+	data.tiles["1,1"].trackID = nil
+	data.tiles["3,1"].trackID = nil
+	-- The schematic needs a semaphore to set routes from, so that its exits matter.
+	data.tiles["2,1"] = {id = "semaphore3", trackID = "A1", semaphoreID = "S1_A", semaphoreAllowTrain = true}
+	project.stations.ST1 = data
+	errors = {}
+	_LoadSchematics("ST1")
+	local index = _Obj:getSchematic("ST1").index
+	assert(index.stations.One and index.stations.One.tracks["1"] == nil, "the track without an ID is not registered")
+	local text = table.concat(errors, "\n")
+	assert(text:find("Track 1 of station One") and text:find("Exit E"), text)
 end)
 
 T.finish()
