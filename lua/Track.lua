@@ -16,6 +16,11 @@ function Track:new(id)
 	self.reserved = false
 	---@type Semaphore?
 	self.semaphore = nil
+	---The previous and the next track of the route of `self.semaphore`. The first track of the route has no previous one.
+	---@type Track?
+	self.routePrev = nil
+	---@type Track?
+	self.routeNext = nil
 	---@type table<TDynamicObject*, integer>
 	self.vehicles = {}
 	self.monitoring = Monitoring()
@@ -54,11 +59,12 @@ end
 
 ---Reserves this track.
 ---@param semaphore Semaphore? If specified, this track will assigned to the semaphore. When this track is occupied, that semaphore will display a stop signal.
-function Track:reserve(semaphore)
+---@param prevTrack Track? The previous track of the route of that semaphore, if this is not the first one.
+function Track:reserve(semaphore, prevTrack)
 	self.reserved = true
 	self:say("reserved", Severity.INFO)
 	self:refreshSim()
-	self:setSemaphore(semaphore)
+	self:setSemaphore(semaphore, prevTrack)
 end
 
 ---Cancels this track's reservation.
@@ -79,7 +85,7 @@ function Track:busy()
 	-- Sz ("Sygnał zastępczy") is exempt, because it times out naturally.
 	-- Ms2 is exempt, since it uses a different mechanism of going back to the stop signal.
 	if self.semaphore and self.semaphore:getDisplayedSpeed() ~= Speed.SZ and self.semaphore:getDisplayedSpeed() ~= Speed.MS2 then
-		self.semaphore:stop()
+		self:shutSemaphore()
 		self:setSemaphore()
 	end
 	-- Check if there's any train on now busy track and ping its timetable.
@@ -106,9 +112,9 @@ function Track:free()
 	_Utils.emptyTable(self.vehicles)
 	self:say("freed", Severity.INFO)
 	self:refreshSim()
-	-- Display a stop signal, if Ms2 is displayed.
+	-- Display a stop signal, if Ms2 is displayed, unless this track belongs to an earlier route of the semaphore (see `:busy()`).
 	if self.semaphore and self.semaphore:getDisplayedSpeed() == Speed.MS2 then
-		self.semaphore:stop()
+		self:shutSemaphore()
 		self:setSemaphore()
 	end
 	self:setSemaphore()
@@ -118,7 +124,14 @@ end
 ---Assigns or unassigns this Track from a semaphore. Affects the semaphore state.
 ---@private
 ---@param semaphore Semaphore? Which Semaphore this Track should belong to right now.
-function Track:setSemaphore(semaphore)
+---@param prevTrack Track? The previous track of the route of that semaphore, if this is not the first one.
+function Track:setSemaphore(semaphore, prevTrack)
+	-- Before the early return: a track reserved again by the same semaphore belongs to its new route.
+	self.routePrev = semaphore and prevTrack or nil
+	self.routeNext = nil
+	if self.routePrev then
+		self.routePrev.routeNext = self
+	end
 	if self.semaphore == semaphore then
 		return
 	end
@@ -132,6 +145,32 @@ function Track:setSemaphore(semaphore)
 	end
 	self.semaphore = semaphore
 	_Com.setTrackReservation(self.id, semaphore and semaphore.id)
+end
+
+---Returns whether the route of this track's semaphore reaches it without a break: each track before it on that route
+---still belongs to the semaphore and leads to this one. A train which has passed the semaphore breaks the route,
+---as the tracks it has occupied no longer belong to the semaphore.
+---@private
+---@return boolean
+function Track:isReservedFromSemaphore()
+	local track = self
+	while track.routePrev do
+		local prev = track.routePrev
+		if not prev or prev.semaphore ~= self.semaphore or prev.routeNext ~= track then
+			return false
+		end
+		track = prev
+	end
+	return true
+end
+
+---If this Track is reserved from a semaphore and there is no break between this track and the semaphore, sets that semaphore to its stop signal.
+---If a train has broken the reservation between the semaphore and this track, this track belongs to a route which the train
+---has already entered, and the semaphore may display another route by now, so it is left as it is.
+function Track:shutSemaphore()
+	if self.semaphore and self:isReservedFromSemaphore() then
+		self.semaphore:stop()
+	end
 end
 
 ---Adds the specified vehicle to this track. Duplicates are ignored.
