@@ -70,7 +70,7 @@ _Obj = {
 	getRunAround = function() return nil end,
 }
 -- The line tracks are not on the schematic of the stations.
-_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = require("lua.MapIndex").getStationForTrack}
+_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}
 _CurrentTime = Time.hm(10, 32)
 tt:onTrackBusy("line1") -- leaves the first station
 check("departure from the first stop", take(), exp(0x32, 0x00, 0x01, 0x01, 0xFF, 0xFF, 0xFF, 0x00, 0x94, 0x20, 0x33, 0x00, 0x01, 0x02))

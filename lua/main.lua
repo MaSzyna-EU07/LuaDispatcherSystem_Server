@@ -71,6 +71,8 @@ function _LoadSchematics(schematicID)
 				_LoadSchematic(schematicData)
 			end
 		end
+		-- The map index refers to the tiles of the schematics, so it is generated again after any of them has been reloaded.
+		_MapIndex:generate()
 		-- Blockades and the scans for the next semaphores can go through several schematics,
 		-- so they are generated again on all of them, also when only one schematic has been reloaded.
 		_GenerateSchematicLinks()

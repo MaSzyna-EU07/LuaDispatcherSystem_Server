@@ -65,6 +65,7 @@ local function free(trackID) track(trackID):free() end
 local function createStation(runAround, stopTime)
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
+	_MapIndex:generate()
 	local timetable = _Obj:addTimetable("R1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
 		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},

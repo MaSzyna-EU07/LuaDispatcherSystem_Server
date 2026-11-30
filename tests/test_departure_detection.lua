@@ -33,7 +33,17 @@ _Obj = {
 	getTimetable = function(_, id) return timetables[id] end,
 	getRunAround = function() return nil end,
 }
-_MapIndex = {getSchematicForStation = function(_, name) return schematics[stationSchematics[name]] end, getStationForTrack = require("lua.MapIndex").getStationForTrack}
+-- A track belongs to the station of the first schematic in the list where it belongs to one.
+_MapIndex = {
+	getSchematicForStation = function(_, name) return schematics[stationSchematics[name]] end,
+	getStationForTrack = function(_, trackID)
+		for _, id in ipairs(_Obj:getSchematicList()) do
+			if schematicTracks[id][trackID] then
+				return schematicTracks[id][trackID]
+			end
+		end
+	end,
+}
 
 local function reset()
 	for _, trackList in pairs(schematicTracks) do

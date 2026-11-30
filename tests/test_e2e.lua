@@ -30,7 +30,7 @@ local serverObj = {
 local clientObj = Objects()
 _Obj = serverObj
 -- The line tracks are not on the schematic of the stations.
-_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = require("lua.MapIndex").getStationForTrack}
+_MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}
 local status = nil
 _UI = {bottomPane = {setStatus = function(_, text) status = text end}}
 
