@@ -2,6 +2,11 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 
+---The extra cost of a way on which the train changes its direction, counted like the schematics passed. Same as for going in the opposite direction (W24).
+local DIRECTION_CHANGE_COST = 2
+---The cost of a direction change of a train which is not bidirectional, e.g. when the locomotive has to run around its train.
+local DIRECTION_CHANGE_COST_ONE_WAY = 10
+
 ---@class MapPathfinder : Class
 ---@overload fun(start: Schematic, target: Schematic): MapPathfinder
 local MapPathfinder = Class:derive("MapPathfinder")
@@ -172,7 +177,11 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         local nextSchematic = nextTile and nextTile.schematic
         local nextExit = nextTile and nextTile.warpID -- Inbound exit on the next schematic
         -- TODO: Fetch the list of tiles to be traversed on that schematic. It can be more than just the exits.
-        if nextTile and nextSchematic and nextExit and self:canPassSchematic(schematic, exitIn, exit) then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
+        local passable, reverses = false, false
+        if nextTile and nextSchematic and nextExit then
+            passable, reverses = self:canPassSchematic(schematic, exitIn, exit)
+        end
+        if passable then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
             -- For each neighbor schematic that exists, make a new entry to fill stuff into.
             local nextEntry = {
                 cost = {base = entry.cost.base, total = nil},
@@ -185,7 +194,11 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
             if tile.targetW24 then
                 nextEntry.cost.base = nextEntry.cost.base + 2
             end
-            -- TODO: Add more cost if there's going to be a direction change or a turnaround needed!
+            -- Penalize for changing the direction. Only the train starting here can do it: on the other schematics,
+            -- the routing information covers going forward only.
+            if reverses then
+                nextEntry.cost.base = nextEntry.cost.base + (self.bidirectional and DIRECTION_CHANGE_COST or DIRECTION_CHANGE_COST_ONE_WAY)
+            end
             -- Calculate the total cost.
             nextEntry.cost.total = nextEntry.cost.base
             -- Save this possibility unless a better one already exists.
@@ -215,33 +228,44 @@ function MapPathfinder:getNextUnexploredSchematic()
     return lowestSchematic, lowestExit
 end
 
----Returns whether this MapPathfinder can pass through the specified schematic.
+---Returns whether this MapPathfinder can pass through the specified schematic,
+---and whether the train has to change its direction there to do so.
 ---@private
 ---@param schematic Schematic The schematic to pathfind through.
 ---@param exitIn string? The inbound exit of the schematic.
 ---@param exitOut string The outbound exit of the schematic.
----@return boolean
+---@return boolean, boolean
 function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
     if not exitIn then
         -- The train is starting here. If we know where it stands, it must be able to get to that exit.
         if schematic == self.start and self.startTile then
             local tileOut = schematic.index:getExit(exitOut)
-            return tileOut ~= nil and schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, self.startAllowReverse)
+            if not tileOut then
+                return false, false
+            end
+            if schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, false) then
+                return true, false
+            end
+            -- If the direction of the train is known, the semaphores behind it are tried only now, and using them is a direction change.
+            if self.startAllowReverse and schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, true) then
+                return true, self.startHead ~= nil
+            end
+            return false, false
         end
-        return true
+        return true, false
     end
     local tileIn = schematic.index:getExit(exitIn)
     local tileOut = schematic.index:getExit(exitOut)
     if not tileIn or not tileOut then
         -- Both tiles should exist. If they don't, abort.
-        return false
+        return false, false
     end
     local info = schematic.index:assertGetRoutingInfo(exitIn, exitOut)
     if not info.traversable then
         -- There is no physical track between the two exits.
-        return false
+        return false, false
     end
-    return true
+    return true, false
 end
 
 ---Returns the already calculated path from the following tile.

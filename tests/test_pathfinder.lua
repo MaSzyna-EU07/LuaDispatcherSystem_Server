@@ -165,6 +165,50 @@ T.test("MapPathfinder: a train which turns back cannot leave through the exit it
 	assert(path[1].exitOut == "W")
 end)
 
+---A train standing on the start schematic: its exit W leads straight to the target, but only going backwards from where the train stands.
+---Its exit E leads forward to the target through `middleCount` schematics.
+local function reverseSetup(middleCount)
+	local target = {shortcut = "T", index = {getExits = function() return {} end}}
+	local function exitTile(id, destination)
+		return {warpID = id, getWarpDestination = function() return destination end}
+	end
+	local destination = {schematic = target, warpID = "T_W"}
+	for i = middleCount, 1, -1 do
+		local middle = {shortcut = "M" .. i}
+		local exits = {out = exitTile("out", destination)}
+		middle.index = {
+			getExits = function() return exits end,
+			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
+			assertGetRoutingInfo = function() return {traversable = true} end,
+		}
+		destination = {schematic = middle, warpID = "in"}
+	end
+	local start = {shortcut = "S"}
+	local exits = {W = exitTile("W", {schematic = target, warpID = "T_E"}), E = exitTile("E", destination)}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
+	start.doesPathExist = function(_, tiles, mode, head, allowReverse)
+		return tiles[2].warpID == "E" or (allowReverse == true and tiles[2].warpID == "W")
+	end
+	return start, target
+end
+
+T.test("MapPathfinder: a direction change at the start costs like 2 more schematics, or 10 for a train which is not bidirectional", function()
+	local head = {track = "st1"}
+	local function exitFor(middleCount, startHead, bidirectional)
+		local start, target = reverseSetup(middleCount)
+		local mp = MapPathfinder(start, target)
+		mp:setStartTile(standingTile, startHead, true)
+		if bidirectional == false then
+			mp:setBidirectional(false)
+		end
+		return assert(mp:findPath())[1].exitOut
+	end
+	assert(exitFor(1, head) == "E", "forward through one more schematic")
+	assert(exitFor(3, head) == "W", "changing the direction is shorter than three more schematics")
+	assert(exitFor(1, nil) == "W", "without a known direction, going backwards is no direction change")
+	assert(exitFor(3, head, false) == "E" and exitFor(9, head, false) == "E" and exitFor(11, head, false) == "W", "not bidirectional")
+end)
+
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
 	_Obj = {trainTracker = {getHead = function() return nil end}}
