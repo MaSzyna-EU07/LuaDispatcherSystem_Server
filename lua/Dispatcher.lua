@@ -85,11 +85,25 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     if not track then
         return nil
     end
-    local timetableID = track:getTimetable()
-    if timetableID and self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
-        return nil
+    local timetableIDs = track:getTimetables()
+    if #timetableIDs == 0 then
+        -- Only vehicles without a timetable (`"none"`), or no vehicles at all.
+        return track:getTimetable()
     end
-    return timetableID
+    -- More than one train can be counted on the track: two trains on one block section,
+    -- or a train which has left the track while some of its axles are still counted there.
+    -- A train known to be coming through the track goes first, then a train whose front is not known.
+    -- The trains leaving through the exit are not approaching it.
+    local unknown = nil
+    for i, timetableID in ipairs(timetableIDs) do
+        local head = _Obj.trainTracker:getHead(timetableID)
+        if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
+            return timetableID
+        elseif not head then
+            unknown = unknown or timetableID
+        end
+    end
+    return unknown
 end
 
 ---Returns `true` if the given train, found by the scan of an exit, is leaving through that exit instead of approaching it.

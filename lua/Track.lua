@@ -214,15 +214,27 @@ end
 
 ---Returns the timetable name of the train on this track, or `nil` if nothing is there.
 ---If the train does not have any timetable, returns `"none"`.
+---If there are vehicles of more than one train, returns the first name in alphabetical order, see `:getTimetables()`.
 ---@return string?
 function Track:getTimetable()
+	local names = self:getTimetables()
+	return names[1] or (not _Utils.tableIsEmpty(self.vehicles) and "none" or nil)
+end
+
+---Returns the timetable names of all trains with vehicles on this track, in alphabetical order. Vehicles without a timetable are left out.
+---There can be more than one train, e.g. when a train enters the track before another one has left it.
+---The vehicles are counted by their axles, and the count can be off until the track is freed,
+---so a train which has left the track may still be on the list.
+---@return string[]
+function Track:getTimetables()
+	local names = {}
 	for vehicle, _ in pairs(self.vehicles) do
 		local name = _API:trainGetName(vehicle)
 		if not _IsNoTimetableName(name) then
-			return name
+			names[name] = true
 		end
 	end
-	return not _Utils.tableIsEmpty(self.vehicles) and "none" or nil
+	return _Utils.tableGetSortedKeys(names)
 end
 
 ---Generates and sends a new timetable to the train on this track.

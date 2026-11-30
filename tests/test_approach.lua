@@ -7,6 +7,8 @@ local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local TrainTracker = require("lua.TrainTracker")
+local Track = require("lua.Track")
+_Utils = require("lua.core.utils")
 
 -- Station schematic ST: station track S (x = 1, 2), exit track X (x = 3, 4) with the exit E on x = 4.
 -- Line schematic LN: the exit W on x = 1 (track L1), L1 on x = 1..3, L2 on x = 4..6.
@@ -34,9 +36,7 @@ LN.index.exits = {W = exitW}
 local schematics = {ST = ST, LN = LN}
 local tracks = {}
 for _, id in ipairs({"S", "X", "L1", "L2"}) do
-	tracks[id] = {id = id, occupied = false, reserved = false, vehicles = {}, getTimetable = function(self)
-		for vehicle in pairs(self.vehicles) do return vehicle.timetable end
-	end}
+	tracks[id] = {id = id, occupied = false, reserved = false, vehicles = {}, getTimetable = Track.getTimetable, getTimetables = Track.getTimetables}
 end
 _Obj = {
 	getSchematicList = function() return {"LN", "ST"} end,
@@ -109,6 +109,40 @@ end)
 T.test("a train of unknown direction is taken as approaching, as before", function()
 	tracks.L1.vehicles, tracks.L1.occupied = {[{timetable = "UNKNOWN"}] = 1}, true
 	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "UNKNOWN")
+	leave("L1")
+end)
+
+T.test("a train still counted on a track it has left does not hide the train approaching on it", function()
+	-- A_GONE has come in through L2 and L1, and one of its vehicles is still counted on L1.
+	local gone, coming = {timetable = "A_GONE"}, {timetable = "B_COMING"}
+	_Ticks = 70
+	enter("L2", gone)
+	_Ticks = 71
+	enter("L1", gone)
+	_Ticks = 72
+	enter("X", gone)
+	leave("L2")
+	_Ticks = 73
+	enter("L2", coming)
+	_Ticks = 74
+	enter("L1", coming)
+	assert(_Obj.trainTracker:getHead("A_GONE").track == "X")
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "B_COMING")
+	leave("L1"); leave("L2"); leave("X")
+end)
+
+T.test("a train known to be approaching goes before a train whose front is not known", function()
+	local coming = {timetable = "B_COMING2"}
+	_Ticks = 80
+	enter("L2", coming)
+	_Ticks = 81
+	enter("L1", coming)
+	tracks.L1.vehicles[{timetable = "A_UNKNOWN"}] = 1
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "B_COMING2")
+	leave("L1"); leave("L2")
+	-- Without the approaching train, the one of unknown direction is taken, as before.
+	tracks.L1.vehicles, tracks.L1.occupied = {[{timetable = "A_UNKNOWN"}] = 1}, true
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "A_UNKNOWN")
 	leave("L1")
 end)
 
