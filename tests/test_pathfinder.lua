@@ -123,7 +123,7 @@ end)
 ---Two schematics: the start one has exits W and E, both leading to the target one.
 ---`reachable` tells which exits the train standing on the start schematic can get to.
 local function mapSetup(reachable)
-	local target = {shortcut = "T", index = {getExits = function() return {} end, getTileForStationAndTrack = function() return nil end}}
+	local target = {shortcut = "T", index = {getExits = function() return {} end, stations = {}}}
 	local start = {shortcut = "S"}
 	local function exitTile(id, warpID)
 		return {warpID = id, getWarpDestination = function() return {schematic = target, warpID = warpID} end}
@@ -174,6 +174,31 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 		local timetable = {getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
+end)
+
+T.test("DispatcherTrain: the way leads to another track of the final station, or to its schematic, if its track cannot be reached", function()
+	local DispatcherTrain = require("lua.DispatcherTrain")
+	_Obj = {trainTracker = {getHead = function() return nil end}}
+	-- The final station has tracks 1 and 2. `reachable` tells which tracks can be reached from which exit of the target schematic.
+	local function setup(reachable)
+		local start, target, exits = mapSetup({W = true, E = true})
+		local function trackTile(name) return {stationTrack = name, getLocation = function() return "T:" .. name end} end
+		local tracks = {["1"] = trackTile("1"), ["2"] = trackTile("2")}
+		target.index.stations = {Final = {tracks = tracks, platforms = {}}}
+		target.index.getExit = function(_, id) return {warpID = id} end
+		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
+		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
+		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
+		return DispatcherTrain(start, timetable), exits
+	end
+	-- Track 1 cannot be reached at all, track 2 only through exit W, which leads to T_E.
+	for _ = 1, 10 do
+		local train, exits = setup({["T_E:2"] = true})
+		assert(train:getExitTile(standingTile) == exits.W)
+	end
+	-- No track can be reached: the train still leaves towards the final station.
+	local train = setup({})
+	assert(train:getExitTile(standingTile) ~= nil)
 end)
 
 T.test("real tiles: a loop passing the same crossing twice", function()

@@ -133,24 +133,26 @@ function DispatcherTrain:getExitTile(tile)
         _Log.write(string.format("Could not find schematic for station %s, aborting", destination))
         return
     end
-    local pathfinder = MapPathfinder(self.schematic, targetSchematic)
-    -- Make sure to consider only exits that this schematic can physically find the path to.
-    -- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
-    pathfinder:setInboundExit(tile.warpID)
-    pathfinder:setStartTile(tile, self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
-    -- Fetch the target tile on the target schematic.
-    -- TODO: Select the penultimate one in case the last one doesn't work?
-    -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?
+    -- The track of the final station steers which way the train leaves this schematic. If it cannot be reached,
+    -- another track of that station is tried, and then only the schematic of that station.
     local finalEntry = timetable.stations[#timetable.stations]
-    local finalSchematic = _MapIndex:getSchematicForStation(finalEntry.name)
-    local finalTile = finalSchematic and finalSchematic.index:getTileForStationAndTrack(finalEntry.name, finalEntry.track)
-    if finalTile then
-        _Log.write(string.format("Final tile for the Map Pathfinder is: %s", finalTile:getLocation()))
-        pathfinder:setTargetTile(finalTile)
+    local candidates, preferred = self:getFinalTileCandidates(targetSchematic)
+    local path
+    for i, finalTile in ipairs(candidates) do
+        path = self:findMapPath(tile, targetSchematic, finalTile)
+        if path then
+            if preferred and finalTile ~= preferred then
+                _Log.write(string.format("Track %s of the final station %s of train %s cannot be reached, the way leads to track %s", finalEntry.track, finalEntry.name, timetable.id, tostring(finalTile.stationTrack)), Severity.ERROR)
+            end
+            break
+        end
     end
-    -- TODO: Train properties
-    local path = pathfinder:findPath()
-    pathfinder:examine()
+    if not path then
+        path = self:findMapPath(tile, targetSchematic, nil)
+        if path and #candidates > 0 then
+            _Log.write(string.format("No track of the final station %s of train %s can be reached, the way leads only to its schematic %s", finalEntry.name, timetable.id, targetSchematic.shortcut), Severity.ERROR)
+        end
+    end
     if not path then
         _Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, targetSchematic.shortcut))
         return
@@ -162,6 +164,53 @@ function DispatcherTrain:getExitTile(tile)
         return
     end
     return exitTile
+end
+
+---Returns the tracks of the final station of this train to steer the way to it, the one from the timetable first, then the other ones in order.
+---Also returns the track from the timetable, or `nil` if it is not specified or not there. If it is not there, an error is logged.
+---@private
+---@param targetSchematic Schematic The schematic of the final station.
+---@return Tile[], Tile?
+function DispatcherTrain:getFinalTileCandidates(targetSchematic)
+    local finalEntry = self.timetable.stations[#self.timetable.stations]
+    local station = targetSchematic.index.stations[finalEntry.name]
+    if not station then
+        return {}, nil
+    end
+    local preferred = finalEntry.track and station.tracks[finalEntry.track]
+    if finalEntry.track and not preferred then
+        _Log.write(string.format("Track %s of the final station %s of train %s not found, trying the other tracks", finalEntry.track, finalEntry.name, self.timetable.id), Severity.ERROR)
+    end
+    local candidates = {preferred}
+    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+        local stationTile = station.tracks[trackName]
+        if stationTile ~= preferred then
+            table.insert(candidates, stationTile)
+        end
+    end
+    return candidates, preferred
+end
+
+---Finds the way from this schematic to the given one, through the schematics as a whole.
+---Returns the path, or `nil` if there is none.
+---@private
+---@param tile Tile The tile the train is coming from (or currently at).
+---@param targetSchematic Schematic The schematic to get to.
+---@param targetTile Tile? A tile on that schematic which must be reachable from where the train enters it.
+---@return MapPath?
+function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile)
+    _Log.write(string.format("Target tile for the Map Pathfinder is: %s", targetTile and targetTile:getLocation() or "none"))
+    local pathfinder = MapPathfinder(self.schematic, targetSchematic)
+    -- Make sure to consider only exits that this schematic can physically find the path to.
+    -- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
+    pathfinder:setInboundExit(tile.warpID)
+    pathfinder:setStartTile(tile, self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
+    -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?
+    pathfinder:setTargetTile(targetTile)
+    -- TODO: Train properties
+    local path = pathfinder:findPath()
+    pathfinder:examine()
+    return path
 end
 
 ---Returns where the front of this train is, or `nil` if it is not known.
