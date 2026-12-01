@@ -1,6 +1,5 @@
 -- Signals a semaphore cannot display: a lower speed or Sz is displayed instead, and the target speed is kept.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Speed = require("lua.core.Enums.Speed")
 

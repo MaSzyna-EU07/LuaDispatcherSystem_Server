@@ -1,7 +1,6 @@
 -- Communication files: saving the log buffer when the file cannot be opened, and not losing commands appended while executing.
 -- Uses the `logs` folder of the repository (ignored by git). Existing command files there are restored afterwards.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 T.mkdir("logs")
 -- Keep the developer's own command files, the tests below overwrite them.
 local backups = {}

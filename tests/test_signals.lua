@@ -1,6 +1,5 @@
 -- Signals: the default next semaphore of automatic semaphores, the link to the previous semaphore, and the default switch position.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Tile = require("lua.core.Tile")

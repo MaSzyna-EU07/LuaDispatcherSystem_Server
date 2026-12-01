@@ -1,6 +1,5 @@
 -- Schematic Index: data about the tracks drawn on a schematic.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 _Com = T.noop()

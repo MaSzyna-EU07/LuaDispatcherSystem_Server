@@ -1,8 +1,13 @@
--- The shared protocol (CORE `Protocol.lua`): each value read back the same as it was written, and the old versions still read.
+-- The shared protocol (CORE `Protocol.lua`): each value of the log file and of the commands read back the same as it was written,
+-- and the old versions of the log file still read.
 local T = dofile("tests/helper.lua")
 local Time = require("lua.core.Time")
 local Speed = require("lua.core.Enums.Speed")
+local PathMode = require("lua.core.Enums.PathMode")
+local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
+local Tile = require("lua.core.Tile")
 
 local V51, V52, V53 = {5, 1, 0, 0xFF}, {5, 2, 0, 0xFF}, {5, 3, 0, 0xFF}
 
@@ -78,6 +83,51 @@ T.test("the opcodes are all different", function()
 	for name, op in pairs(Protocol.Op) do
 		assert(not seen[op], name .. " and " .. tostring(seen[op]))
 		seen[op] = name
+	end
+end)
+
+T.test("notification colors", function()
+	for name, color in pairs(NotificationColor) do
+		assert(Protocol.decodeNotificationColor(Protocol.encodeNotificationColor(color)) == color, name)
+	end
+	assert(Protocol.encodeNotificationColor(NotificationColor.GREEN) == 1 and Protocol.decodeNotificationColor(9) == nil)
+end)
+
+T.test("command tokens", function()
+	local C = Protocol.Command
+	for _, speed in ipairs({0, 40, math.huge}) do
+		assert(C.decodeSpeed(C.encodeSpeed(speed)) == speed and C.decodeNext(C.encodeNext(speed)) == speed, tostring(speed))
+	end
+	assert(C.encodeSpeed(math.huge) == "1" and C.decodeSpeed("x") == nil)
+	for _, id in ipairs({"MMz_A", "442"}) do
+		assert(C.decodeNext(C.encodeNext(id)) == id, id)
+	end
+	assert(C.encodeNext("442") == ":442" and C.decodeNext("442") == 442 and C.decodeNext("MMz_A") == "MMz_A", "the prefix is needed only for numeric IDs")
+	for _, state in ipairs({true, false}) do
+		assert(C.decodeSwitchState(C.encodeSwitchState(state)) == state)
+	end
+	for _, mode in pairs(PathMode) do
+		assert(C.decodePathMode(C.encodePathMode(mode)) == mode)
+	end
+	for _, direction in pairs(BlockadeDirection) do
+		assert(C.decodeBlockadeDirection(C.encodeBlockadeDirection(direction)) == direction)
+	end
+	assert(C.encodeBlockadeDirection(nil) == "x" and C.decodeSwitchState("?") == nil and C.decodePathMode("?") == nil and C.decodeBlockadeDirection("?") == nil)
+end)
+
+T.test("the commands of a tile are built with the tokens", function()
+	local sent = {}
+	_Com = {sendCommand = function(command) table.insert(sent, command) end}
+	local tile = Tile({}, 1, 1)
+	tile.semaphoreID, tile.switchID, tile.blockadeID = "A", "Z", "B"
+	tile:sendSemaphoreState(math.huge, "442")
+	tile:sendSemaphoreState(40, math.huge, "w24")
+	tile:sendSemaphoreStop()
+	tile:sendSwitchState(true, "ab")
+	tile:sendBlockadeDirection(BlockadeDirection.BACKWARD)
+	local expected = {"s A 1 :442", "s A 40 1 w24", "s A 0", "j Zab +", "b B n"}
+	for i, command in ipairs(expected) do
+		assert(sent[i] == command, tostring(sent[i]) .. " ~= " .. command)
 	end
 end)
 

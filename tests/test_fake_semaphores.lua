@@ -1,6 +1,5 @@
 -- Mirrors of semaphores ("semaphoreFake", e.g. station entrance semaphores shown on lines) and schematics with nothing to dispatch.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 _Com = T.noop()

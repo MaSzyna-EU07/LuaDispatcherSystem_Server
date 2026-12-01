@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---Runs the locomotive of a train around its train, so that it can leave the other way ("oblot").
 ---

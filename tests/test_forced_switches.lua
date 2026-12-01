@@ -1,6 +1,5 @@
 -- Forced switches ("rozprucie"): they keep their position, and no route or signal may lead over them until they are unforced.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Tile = require("lua.core.Tile")

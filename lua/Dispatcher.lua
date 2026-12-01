@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local DispatcherTrain = require("lua.DispatcherTrain")
 local Severity = require("lua.core.Utils.LogSeverity")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---Dispatches the trains through a schematic: decides which trains are handled here and when.
 ---How a single train is dispatched is up to `DispatcherTrain`.

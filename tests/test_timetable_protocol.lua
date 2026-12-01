@@ -1,6 +1,5 @@
 -- Timetable protocol: the exact bytes of the timetable messages (opcodes 0xF7, 0x30-0x34).
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 _Com = require("lua.main_communication")

@@ -1,5 +1,4 @@
 VERSION = "5.0 Edition (2025 Reboot Alpha)"
-require("lua.main_enums")
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
@@ -14,8 +13,6 @@ local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
 local Severity = require("lua.core.Utils.LogSeverity")
-
-local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 
 _Ticks = 0
 _CurrentTime = Time.hm(11, 30)

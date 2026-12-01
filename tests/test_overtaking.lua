@@ -1,6 +1,5 @@
 -- Overtaking: a slow train waits on a side track of a station to let a faster train behind it pass.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")

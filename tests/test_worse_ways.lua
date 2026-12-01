@@ -1,6 +1,5 @@
 -- Worse ways: a train takes another station track or a slower route only when it is near and the best way will not be cleared soon.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")

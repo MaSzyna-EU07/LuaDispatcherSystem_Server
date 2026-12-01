@@ -1,6 +1,5 @@
 -- Simulation objects: tracks, semaphores, blockades, reloading without duplicates, file helpers.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")

@@ -7,6 +7,7 @@ local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---Represents a station schematic, comprised of tiles.
 ---@class Schematic : Class

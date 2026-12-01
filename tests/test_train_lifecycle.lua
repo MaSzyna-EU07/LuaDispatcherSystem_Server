@@ -1,6 +1,5 @@
 -- The life of a train in a dispatcher: registered when approaching or standing, removed when it has left, did not come, or got a new timetable.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Dispatcher = require("lua.Dispatcher")

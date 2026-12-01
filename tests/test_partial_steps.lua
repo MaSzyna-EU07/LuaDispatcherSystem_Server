@@ -1,7 +1,6 @@
 -- A partially dispatched step: the rest of the route is set later, starting from the semaphore where the dispatched part ends.
 local T = dofile("tests/helper.lua")
 _TileDB = require("lua.core.TileDatabase")()
-require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Tile = require("lua.core.Tile")

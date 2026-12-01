@@ -1,6 +1,5 @@
 -- Repeaters set on a semaphore tile in the editor: they reach the semaphore, which shows its signal on them too.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 _Com = T.noop()

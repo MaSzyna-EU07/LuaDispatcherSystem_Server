@@ -1,6 +1,5 @@
 -- Command table: parsing, validation and execution of every command.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local com = require("lua.main_communication")

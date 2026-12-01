@@ -1,6 +1,5 @@
 -- Departures: a locomotive moving away from its train does not mark one, the departure time is when the front has left the station track.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 

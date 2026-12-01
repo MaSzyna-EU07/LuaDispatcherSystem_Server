@@ -5,6 +5,7 @@ local Overtaking = require("lua.Overtaking")
 local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.

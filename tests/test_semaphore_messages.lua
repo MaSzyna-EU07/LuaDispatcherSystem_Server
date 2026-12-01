@@ -1,6 +1,5 @@
 -- Semaphore messages to the client: speed changes which do not change the image.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Speed = require("lua.core.Enums.Speed")
 

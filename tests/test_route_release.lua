@@ -1,6 +1,5 @@
 -- Releasing routes: a train entering the tracks of a route stops its semaphore only while the reservation from the semaphore is continuous.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")

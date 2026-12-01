@@ -2,16 +2,11 @@ local json = require("lua.core.json")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
-local Speed = require("lua.core.Enums.Speed")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
 
 local com = {}
 
-local COM_BLOCKADES = {
-	p = BlockadeDirection.FORWARD,
-	n = BlockadeDirection.BACKWARD,
-	x = BlockadeDirection.OFF
-} -- Used only for client->server communication
 
 ---@alias CommandParameterType "string"|"number"|"integer"|"speed"|"next"|"switchState"|"pathMode"|"blockadeDirection"|"enum"|"json"|"track"|"switch"|"semaphore"|"schematic"|"blockade"
 
@@ -438,35 +433,20 @@ function com.parseParameter(manifest, raw)
 		local n = tonumber(raw)
 		return n and math.floor(n)
 	elseif manifest.type == "speed" then
-		local speed = tonumber(raw)
-		-- 1 is an alias for `math.huge` (Vmax)
-		return speed == 1 and math.huge or speed
+		return Protocol.Command.decodeSpeed(raw)
 	elseif manifest.type == "next" then
-		-- Convert the next speed/semaphore to a number.
-		---@type Speed|Semaphore|string?
-		local next = tonumber(raw) or raw
+		-- The next speed, or the next semaphore.
+		local next = Protocol.Command.decodeNext(raw)
 		if type(next) == "string" then
-			-- Remove the leading `:` character. This allows using fully numeric semaphore IDs, like 442 (enter `:442` as the argument).
-			next = _Obj:assertGetSemaphore(_Utils.strStartsWith(next, ":") and next:sub(2) or next)
-		elseif next == 1 then
-			-- 1 is an alias for `math.huge` (Vmax)
-			next = math.huge
+			return _Obj:assertGetSemaphore(next)
 		end
 		return next
 	elseif manifest.type == "switchState" then
-		if raw == "+" then
-			return true
-		elseif raw == "-" then
-			return false
-		end
+		return Protocol.Command.decodeSwitchState(raw)
 	elseif manifest.type == "pathMode" then
-		if raw == "t" then
-			return PathMode.TRAIN
-		elseif raw == "s" then
-			return PathMode.SHUNT
-		end
+		return Protocol.Command.decodePathMode(raw)
 	elseif manifest.type == "blockadeDirection" then
-		return COM_BLOCKADES[raw]
+		return Protocol.Command.decodeBlockadeDirection(raw)
 	elseif manifest.type == "enum" then
 		return manifest.values[raw]
 	elseif manifest.type == "json" then
@@ -735,7 +715,7 @@ end
 
 function com.notify(message, color)
 	com.sendBytes({Protocol.Op.NOTIFY})
-	com.sendBytes({NotificationColorID[color or NotificationColor.GREEN]})
+	com.sendBytes({Protocol.encodeNotificationColor(color or NotificationColor.GREEN)})
 	com.sendText(message)
 	_Log.write("[COMMUNICATION] Notification: " .. message, Severity.INFO)
 end

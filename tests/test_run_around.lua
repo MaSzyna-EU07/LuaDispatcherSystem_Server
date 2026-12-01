@@ -1,6 +1,5 @@
 -- Running a locomotive around its train: planning the three shunting moves, and doing them step by step.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")

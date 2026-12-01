@@ -8,6 +8,7 @@ local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---@class Objects : Class
 ---@overload fun(): Objects

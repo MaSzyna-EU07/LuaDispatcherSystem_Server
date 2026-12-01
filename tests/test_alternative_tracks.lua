@@ -1,6 +1,5 @@
 -- Another track of the station: a train is sent there when the planned track is taken.
 local T = dofile("tests/helper.lua")
-require("lua.main_enums")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local DispatcherTrain = require("lua.DispatcherTrain")
