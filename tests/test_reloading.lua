@@ -6,11 +6,13 @@ print = function() end
 require("lua.main")
 print = realPrint
 local Severity = require("lua.core.Utils.LogSeverity")
--- The errors written to the log.
-local errors = {}
+-- The errors and the failures written to the log.
+local errors, failures = {}, {}
 _Log = {write = function(text, severity)
 	if severity == Severity.ERROR then
 		table.insert(errors, text)
+	elseif severity == Severity.FAIL then
+		table.insert(failures, text)
 	end
 end}
 _Com = T.noop()
@@ -120,6 +122,29 @@ T.test("a station track or an exit without a track ID is reported, and the stati
 	assert(index.stations.One and index.stations.One.tracks["1"] == nil, "the track without an ID is not registered")
 	local text = table.concat(errors, "\n")
 	assert(text:find("Track 1 of station One") and text:find("Exit E"), text)
+end)
+
+T.test("a blockade whose semaphores do not match its block sections is reported and not created", function()
+	load()
+	-- The second block section is split into two tracks, so the blockade has three tracks, but only one block semaphore.
+	project.stations.LN.tiles["4,1"].trackID = "L3"
+	failures = {}
+	_LoadSchematics("LN")
+	assert(_Obj:getBlockade("B") == nil)
+	local text = table.concat(failures, "\n")
+	assert(text:find("Blockade `B` invalid: Number of semaphores %(1%) does not match number of tracks %(3%) minus 1!"), text)
+end)
+
+T.test("a blockade whose semaphores of the other direction do not match its block sections is reported and not created", function()
+	load()
+	-- Two block sections after the first one, but a semaphore of the other direction only in one of them.
+	project.stations.LN = line(2)
+	project.stations.LN.tiles["4,1"] = {id = "semaphore7", trackID = "L2", semaphoreID = "N1"}
+	failures = {}
+	_LoadSchematics("LN")
+	assert(_Obj:getBlockade("B") == nil)
+	local text = table.concat(failures, "\n")
+	assert(text:find("Blockade `B` invalid: Number of semaphores%-N %(1%) does neither equal 0 nor match number of tracks %(3%) minus 1!"), text)
 end)
 
 T.finish()

@@ -3,7 +3,6 @@ local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
 local Severity = require("lua.core.Utils.LogSeverity")
-local PathMode = require("lua.core.Enums.PathMode")
 local Speed = require("lua.core.Enums.Speed")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 
@@ -67,110 +66,162 @@ function SchematicIndex:registerSwitch(id, tile)
     end
 end
 
----Indexes the schematic and registers any found objects, if the simulator still accepts that.
-function SchematicIndex:generateIndex()
+---Calls the given function for each tile of the schematic, column by column.
+---@private
+---@param f fun(tile: Tile)
+function SchematicIndex:forEachTile(f)
     for x = 1, self.schematic.w do
         for y = 1, self.schematic.h do
-            local tile = self.schematic:assertGetTile(x, y)
-            if tile.trackID then
-                ---@type TrackIndexData
-                local trackData = self.tracks[tile.trackID] or {semaphores = {}, tiles = {}}
-                table.insert(trackData.tiles, tile)
-                trackData.trainTarget = tile.trainTarget and tile or trackData.trainTarget
-                trackData.shuntTarget = tile.shuntTarget and tile or trackData.shuntTarget
-                trackData.stationID = tile.stationName or trackData.stationID
-                if not _Obj:getTrack(tile.trackID) then
-                    _Obj:addTrack(tile.trackID)
-                end
-                self.tracks[tile.trackID] = trackData
-            end
-            if tile.switchID then
-                if tile:isDoubleSwitch() then
-                    self:registerSwitch(tile.switchID .. "ab", tile)
-                    self:registerSwitch(tile.switchID .. "cd", tile)
-                else
-                    self:registerSwitch(tile.switchID, tile)
-                end
-            end
-            -- A mirror of a semaphore (e.g. a station entrance semaphore shown on a line) is not registered:
-            -- no route can be set from it, and the semaphore itself belongs to the schematic with its real tile.
-            if tile.semaphoreID and tile:isSemaphore() and not tile.semaphoreFake then
-                self.hasControllableSemaphores = self.hasControllableSemaphores or tile:isSemaphoreControllable()
-                -- Register the semaphore.
-                self.semaphores[tile.semaphoreID] = tile
-                local data = {
-                    shape = tile.semaphoreShape,
-                    type = tile.semaphoreType,
-                    next = tile.semaphoreNext,
-                    fourPhase = tile.semaphoreFourPhase,
-                    shortSpeed = tile.semaphoreShortSpeed,
-                    repeaters = tile.semaphoreRepeaters,
-                }
-                local semaphore = _Obj:getSemaphore(tile.semaphoreID)
-                if semaphore then
-                    semaphore:setData(data)
-                else
-                    _Obj:addSemaphore(tile.semaphoreID, data)
-                    semaphore = _Obj:getSemaphore(tile.semaphoreID)
-                end
-                -- Check if the tile behind exists and assign the semaphore to its track.
-                local prevTrackID = tile:getSemaphorePrevTrackID()
-                if prevTrackID then
-                    ---@type TrackIndexData
-                    local trackData = self.tracks[prevTrackID] or {semaphores = {}, tiles = {}}
-                    table.insert(trackData.semaphores, semaphore)
-                    self.tracks[prevTrackID] = trackData
-                end
-            end
-            if tile:isExitPoint() then
-                if tile.warpID then
-                    -- Register the exit point.
-                    self.exits[tile.warpID] = tile
-                    if tile.warp then
-                        -- Register the neighbor schematic.
-                        ---@type NeighborSchematicIndexData
-                        local neighborSchematicData = self.neighborSchematics[tile.warp] or {exits = {}}
-                        table.insert(neighborSchematicData.exits, tile.warpID)
-                        self.neighborSchematics[tile.warp] = neighborSchematicData
-                    end
-                end
-            end
-            if tile.stationName then
-                ---@type StationIndexData
-                local stationData = self.stations[tile.stationName] or {tracks = {}, platforms = {}}
-                if tile.stationTrack and not tile.trackID then
-                    -- No route can be set to a tile without a track, so the track is left out and another one is picked for the trains.
-                    _Log.write(string.format("Track %s of station %s at %s has no track ID, trains will not be dispatched through it", tile.stationTrack, tile.stationName, tile:getLocation()), Severity.ERROR)
-                elseif tile.stationTrack then
-                    stationData.tracks[tile.stationTrack] = tile
-                    if tile.stationPlatform then
-                        stationData.platforms[tile.stationTrack] = tile.stationPlatform
-                    end
-                end
-                if not _Obj:getStation(tile.stationName) then
-                    _Obj:addStation(tile.stationName)
-                end
-                self.stations[tile.stationName] = stationData
-            end
+            f(self.schematic:assertGetTile(x, y))
         end
     end
+end
 
+---Returns the data of the given track in this index, adding it if it is not there yet.
+---@private
+---@param trackID string The track ID.
+---@return TrackIndexData
+function SchematicIndex:getTrackData(trackID)
+    local trackData = self.tracks[trackID] or {semaphores = {}, tiles = {}}
+    self.tracks[trackID] = trackData
+    return trackData
+end
+
+---Indexes the schematic and registers any found objects, if the simulator still accepts that.
+function SchematicIndex:generateIndex()
+    self:forEachTile(function(tile)
+        self:indexTrack(tile)
+        self:indexSwitch(tile)
+        self:indexSemaphore(tile)
+        self:indexExit(tile)
+        self:indexStation(tile)
+    end)
     self:generateBoundaries()
-    if not self.hasControllableSemaphores then
-        _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO)
-    else
-        -- Trains are dispatched from and to the tracks of the exits.
-        for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
-            local tile = self.exits[exitID]
-            if not tile.trackID then
-                _Log.write(string.format("Exit %s at %s has no track ID, trains will not be dispatched through it", exitID, tile:getLocation()), Severity.ERROR)
-            end
-        end
-    end
-
+    self:checkExits()
     -- Also, generate routing information.
     self:scanEntranceSemaphores()
     self:generateRoutingInfo()
+end
+
+---Adds the given tile to the data of its track, if it has one, and registers the track.
+---@private
+---@param tile Tile The tile.
+function SchematicIndex:indexTrack(tile)
+    if not tile.trackID then
+        return
+    end
+    local trackData = self:getTrackData(tile.trackID)
+    table.insert(trackData.tiles, tile)
+    trackData.trainTarget = tile.trainTarget and tile or trackData.trainTarget
+    trackData.shuntTarget = tile.shuntTarget and tile or trackData.shuntTarget
+    trackData.stationID = tile.stationName or trackData.stationID
+    if not _Obj:getTrack(tile.trackID) then
+        _Obj:addTrack(tile.trackID)
+    end
+end
+
+---Registers the switch of the given tile, if it has one. A double switch consists of the `ab` and `cd` switches.
+---@private
+---@param tile Tile The tile.
+function SchematicIndex:indexSwitch(tile)
+    if not tile.switchID then
+        return
+    end
+    if tile:isDoubleSwitch() then
+        self:registerSwitch(tile.switchID .. "ab", tile)
+        self:registerSwitch(tile.switchID .. "cd", tile)
+    else
+        self:registerSwitch(tile.switchID, tile)
+    end
+end
+
+---Registers the semaphore of the given tile, if it has one, and adds it to the track behind it.
+---A mirror of a semaphore (e.g. a station entrance semaphore shown on a line) is not registered:
+---no route can be set from it, and the semaphore itself belongs to the schematic with its real tile.
+---@private
+---@param tile Tile The tile.
+function SchematicIndex:indexSemaphore(tile)
+    if not (tile.semaphoreID and tile:isSemaphore() and not tile.semaphoreFake) then
+        return
+    end
+    self.hasControllableSemaphores = self.hasControllableSemaphores or tile:isSemaphoreControllable()
+    self.semaphores[tile.semaphoreID] = tile
+    local data = {
+        shape = tile.semaphoreShape,
+        type = tile.semaphoreType,
+        next = tile.semaphoreNext,
+        fourPhase = tile.semaphoreFourPhase,
+        shortSpeed = tile.semaphoreShortSpeed,
+        repeaters = tile.semaphoreRepeaters,
+    }
+    local semaphore = _Obj:getSemaphore(tile.semaphoreID)
+    if semaphore then
+        semaphore:setData(data)
+    else
+        _Obj:addSemaphore(tile.semaphoreID, data)
+        semaphore = _Obj:getSemaphore(tile.semaphoreID)
+    end
+    -- Check if the tile behind exists and assign the semaphore to its track.
+    local prevTrackID = tile:getSemaphorePrevTrackID()
+    if prevTrackID then
+        table.insert(self:getTrackData(prevTrackID).semaphores, semaphore)
+    end
+end
+
+---Registers the exit of the given tile, if it is one, and the schematic it leads to.
+---@private
+---@param tile Tile The tile.
+function SchematicIndex:indexExit(tile)
+    if not (tile:isExitPoint() and tile.warpID) then
+        return
+    end
+    self.exits[tile.warpID] = tile
+    if tile.warp then
+        ---@type NeighborSchematicIndexData
+        local neighborSchematicData = self.neighborSchematics[tile.warp] or {exits = {}}
+        table.insert(neighborSchematicData.exits, tile.warpID)
+        self.neighborSchematics[tile.warp] = neighborSchematicData
+    end
+end
+
+---Registers the station of the given tile, if it has one, and the station track and platform the tile is.
+---@private
+---@param tile Tile The tile.
+function SchematicIndex:indexStation(tile)
+    if not tile.stationName then
+        return
+    end
+    ---@type StationIndexData
+    local stationData = self.stations[tile.stationName] or {tracks = {}, platforms = {}}
+    if tile.stationTrack and not tile.trackID then
+        -- No route can be set to a tile without a track, so the track is left out and another one is picked for the trains.
+        _Log.write(string.format("Track %s of station %s at %s has no track ID, trains will not be dispatched through it", tile.stationTrack, tile.stationName, tile:getLocation()), Severity.ERROR)
+    elseif tile.stationTrack then
+        stationData.tracks[tile.stationTrack] = tile
+        if tile.stationPlatform then
+            stationData.platforms[tile.stationTrack] = tile.stationPlatform
+        end
+    end
+    if not _Obj:getStation(tile.stationName) then
+        _Obj:addStation(tile.stationName)
+    end
+    self.stations[tile.stationName] = stationData
+end
+
+---Reports a schematic without semaphores to set routes from, whose dispatcher is inactive,
+---and otherwise the exits without a track, as trains are dispatched from and to the tracks of the exits.
+---@private
+function SchematicIndex:checkExits()
+    if not self.hasControllableSemaphores then
+        _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO)
+        return
+    end
+    for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
+        local tile = self.exits[exitID]
+        if not tile.trackID then
+            _Log.write(string.format("Exit %s at %s has no track ID, trains will not be dispatched through it", exitID, tile:getLocation()), Severity.ERROR)
+        end
+    end
 end
 
 ---Scans for an entrance semaphore for all exits in this index.
@@ -212,29 +263,25 @@ function SchematicIndex:generateRoutingInfo()
         for j, exitOut in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
             local routingInfoData = {traversable = false}
             _Log.write(string.format("Getting route info from %s to %s", exitIn, exitOut))
-            local tileIn = assert(self.exits[exitIn], "Could not find tile for exit " .. tostring(exitIn))
-            local tileOut = assert(self.exits[exitOut], "Could not find tile for exit " .. tostring(exitOut))
+            local tileIn = self.exits[exitIn]
+            local tileOut = self.exits[exitOut]
             _Log.write(string.format("Tiles: %s -> %s, %s -> %s", exitIn, tileIn:getLocation(), exitOut, tileOut:getLocation()))
-            -- Move the first tile to the entry semaphore.
+            -- The path starts at the entrance semaphore, after the semaphores before it.
+            -- If there is no entrance semaphore, check if there is a direct path between two exits.
+            local start, before = nil, 0
             local entrySemaphore = self.exitsToEntranceSemaphores[exitIn]
             if entrySemaphore then
-                local tileInSem = self:assertGetSemaphore(entrySemaphore)
-                local pathfinder = Pathfinder(tileInSem, tileOut)
-                -- This is important when reloading the schematic with occupied tracks.
-                pathfinder:setIgnoreOccupied(true)
-                local path = pathfinder:findPath()
-                routingInfoData.traversable = path ~= nil
-                routingInfoData.semaphores = path and self.semaphoresBeforeEntrance[exitIn] + self:countPathSemaphores(path)
-                routingInfoData.tracks = path and self:getPathTracks(path)
+                start, before = self:assertGetSemaphore(entrySemaphore), self.semaphoresBeforeEntrance[exitIn]
             elseif tileIn ~= tileOut and tileIn:getWarpExitDirection() then
-                -- Backup path. If there is no entry semaphore, check if there is a direct path between two exits.
-                local pathfinder = Pathfinder(tileIn, tileOut)
+                start = tileIn
+            end
+            if start then
+                local pathfinder = Pathfinder(start, tileOut)
                 -- This is important when reloading the schematic with occupied tracks.
                 pathfinder:setIgnoreOccupied(true)
-                pathfinder:setMode(PathMode.TRAIN)
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
-                routingInfoData.semaphores = path and self:countPathSemaphores(path)
+                routingInfoData.semaphores = path and before + self:countPathSemaphores(path)
                 routingInfoData.tracks = path and self:getPathTracks(path)
             end
             self.routingInfo[exitIn][exitOut] = routingInfoData
@@ -363,67 +410,82 @@ end
 ---Generates blockades which start on this schematic.
 function SchematicIndex:generateBlockades()
     _Log.write("Generating blockades...")
-    for x = 1, self.schematic.w do
-        for y = 1, self.schematic.h do
-            local tile = self.schematic:assertGetTile(x, y)
-            if tile.blockadeID and tile:isBlockadeGenerator() then
-                _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
-                ---@type BlockadeIndexData
-                local blockadeData = {tracks = {}, semaphores = {}, semaphoresN = {}}
-                -- Start going through tiles until we find a controlled semaphore.
-                local follower = TrackFollower(tile, assert(tile:getBlockadeDirection()))
-                local n = 0
-                while not (follower.tile:isSemaphore() and follower.tile:isSemaphoreControllable()) do
-                    local scanTile = follower.tile
-                    _Log.write(string.format("Traversing: %s", scanTile:getLocation()), Severity.INFO)
-                    -- Scan the traversed tile.
-                    if scanTile.trackID then
-                        table.insert(blockadeData.tracks, _Obj:assertGetTrack(scanTile.trackID))
-                    end
-                    if scanTile.semaphoreID then
-                        if scanTile:getSemaphoreDirection() == follower.direction then
-                            table.insert(blockadeData.semaphores, _Obj:assertGetSemaphore(scanTile.semaphoreID))
-                        else
-                            table.insert(blockadeData.semaphoresN, _Obj:assertGetSemaphore(scanTile.semaphoreID))
-                        end
-                    end
-                    local continue = follower:step()
-                    if not continue then
-                        break
-                    end
-                    n = n + 1
-                    assert(n < 10000, "Infinite loop")
-                end
-                -- Scan finished.
-                _Utils.tableRemoveDuplicatesInplace(blockadeData.tracks)
-                _Utils.tableRemoveDuplicatesInplace(blockadeData.semaphores)
-                _Utils.tableRemoveDuplicatesInplace(blockadeData.semaphoresN)
-                -- Before we confirm the blockade, verify a few assumptions.
-                local valid = true
-                if #blockadeData.tracks == 0 then
-                    _Log.write(string.format("Blockade `%s` invalid: No tracks found!", tile.blockadeID), Severity.FAIL)
-                    valid = false
-                elseif #blockadeData.semaphores ~= #blockadeData.tracks - 1 then
-                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores (%s) does not match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphores, #blockadeData.tracks), Severity.FAIL)
-                    valid = false
-                elseif #blockadeData.semaphoresN > 0 and #blockadeData.semaphoresN ~= #blockadeData.tracks - 1 then
-                    _Log.write(string.format("Blockade `%s` invalid: Number of semaphores-N (%s) does neither equal 0 nor match number of tracks (%s) minus 1!", tile.blockadeID, #blockadeData.semaphoresN, #blockadeData.tracks), Severity.FAIL)
-                    valid = false
-                end
-                if valid then
-                    self.blockades[tile.blockadeID] = blockadeData
-                    -- Assemble final blockade data and create the actual blockade.
-                    ---@type BlockadeData
-                    local finalBlockadeData = {type = "sbl", bidirectional = #blockadeData.semaphoresN > 0, blocks = {}}
-                    for i, track in ipairs(blockadeData.tracks) do
-                        table.insert(finalBlockadeData.blocks, {track = track, semaphore = blockadeData.semaphores[i - 1], semaphoreN = blockadeData.semaphoresN[i]})
-                    end
-                    _Obj:addBlockade(tile.blockadeID, finalBlockadeData)
-                    _Obj:getBlockade(tile.blockadeID):init()
-                end
+    self:forEachTile(function(tile)
+        if tile.blockadeID and tile:isBlockadeGenerator() then
+            _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
+            local blockadeData = self:scanBlockade(tile)
+            local problem = SchematicIndex.getBlockadeProblem(blockadeData)
+            if problem then
+                _Log.write(string.format("Blockade `%s` invalid: %s", tile.blockadeID, problem), Severity.FAIL)
+            else
+                self:createBlockade(tile.blockadeID, blockadeData)
             end
         end
+    end)
+end
+
+---Goes along the track from the given blockade generator up to the first controlled semaphore,
+---and returns the tracks and the semaphores of both directions on the way.
+---@private
+---@param tile Tile The blockade generator.
+---@return BlockadeIndexData
+function SchematicIndex:scanBlockade(tile)
+    ---@type BlockadeIndexData
+    local blockadeData = {tracks = {}, semaphores = {}, semaphoresN = {}}
+    local follower = TrackFollower(tile, assert(tile:getBlockadeDirection()))
+    local n = 0
+    while not (follower.tile:isSemaphore() and follower.tile:isSemaphoreControllable()) do
+        local scanTile = follower.tile
+        _Log.write(string.format("Traversing: %s", scanTile:getLocation()), Severity.INFO)
+        if scanTile.trackID then
+            table.insert(blockadeData.tracks, _Obj:assertGetTrack(scanTile.trackID))
+        end
+        if scanTile.semaphoreID then
+            if scanTile:getSemaphoreDirection() == follower.direction then
+                table.insert(blockadeData.semaphores, _Obj:assertGetSemaphore(scanTile.semaphoreID))
+            else
+                table.insert(blockadeData.semaphoresN, _Obj:assertGetSemaphore(scanTile.semaphoreID))
+            end
+        end
+        if not follower:step() then
+            break
+        end
+        n = n + 1
+        assert(n < 10000, "Infinite loop")
     end
+    _Utils.tableRemoveDuplicatesInplace(blockadeData.tracks)
+    _Utils.tableRemoveDuplicatesInplace(blockadeData.semaphores)
+    _Utils.tableRemoveDuplicatesInplace(blockadeData.semaphoresN)
+    return blockadeData
+end
+
+---Returns why a blockade with the given tracks and semaphores cannot be created, or `nil` if it can.
+---Each block section is a track, and there is a block semaphore between each two of them, in one or both directions.
+---@param blockadeData BlockadeIndexData The tracks and the semaphores found by `:scanBlockade()`.
+---@return string?
+function SchematicIndex.getBlockadeProblem(blockadeData)
+    if #blockadeData.tracks == 0 then
+        return "No tracks found!"
+    elseif #blockadeData.semaphores ~= #blockadeData.tracks - 1 then
+        return string.format("Number of semaphores (%s) does not match number of tracks (%s) minus 1!", #blockadeData.semaphores, #blockadeData.tracks)
+    elseif #blockadeData.semaphoresN > 0 and #blockadeData.semaphoresN ~= #blockadeData.tracks - 1 then
+        return string.format("Number of semaphores-N (%s) does neither equal 0 nor match number of tracks (%s) minus 1!", #blockadeData.semaphoresN, #blockadeData.tracks)
+    end
+end
+
+---Creates the blockade with the given ID from the given tracks and semaphores, and adds it to this index.
+---@private
+---@param id string The blockade ID.
+---@param blockadeData BlockadeIndexData The tracks and the semaphores found by `:scanBlockade()`.
+function SchematicIndex:createBlockade(id, blockadeData)
+    self.blockades[id] = blockadeData
+    ---@type BlockadeData
+    local finalBlockadeData = {type = "sbl", bidirectional = #blockadeData.semaphoresN > 0, blocks = {}}
+    for i, track in ipairs(blockadeData.tracks) do
+        table.insert(finalBlockadeData.blocks, {track = track, semaphore = blockadeData.semaphores[i - 1], semaphoreN = blockadeData.semaphoresN[i]})
+    end
+    _Obj:addBlockade(id, finalBlockadeData)
+    _Obj:getBlockade(id):init()
 end
 
 ---Finds the places where two different tracks meet: neighboring tiles connected by a track, with different track IDs.
@@ -432,21 +494,19 @@ end
 ---If two tracks meet in more than one place, only the first one found is kept.
 ---@private
 function SchematicIndex:generateBoundaries()
-    for x = 1, self.schematic.w do
-        for y = 1, self.schematic.h do
-            local tile = self.schematic:assertGetTile(x, y)
-            if tile.trackID then
-                for dir = 1, 8 do
-                    local neighbor = tile:hasTrackInDirection(dir) and tile:getNeighbor(dir)
-                    if neighbor and neighbor.trackID and neighbor.trackID ~= tile.trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) then
-                        local boundaries = self.boundaries[tile.trackID] or {}
-                        boundaries[neighbor.trackID] = boundaries[neighbor.trackID] or {tile = neighbor, dir = dir}
-                        self.boundaries[tile.trackID] = boundaries
-                    end
-                end
+    self:forEachTile(function(tile)
+        if not tile.trackID then
+            return
+        end
+        for dir = 1, 8 do
+            local neighbor = tile:hasTrackInDirection(dir) and tile:getNeighbor(dir)
+            if neighbor and neighbor.trackID and neighbor.trackID ~= tile.trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) then
+                local boundaries = self.boundaries[tile.trackID] or {}
+                boundaries[neighbor.trackID] = boundaries[neighbor.trackID] or {tile = neighbor, dir = dir}
+                self.boundaries[tile.trackID] = boundaries
             end
         end
-    end
+    end)
 end
 
 ---Returns the place where a train moving from the first track enters the second one, or `nil` if these tracks do not meet.
