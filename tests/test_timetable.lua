@@ -43,6 +43,42 @@ T.test("new header resets stops and progress; unknown stop progress is ignored",
 	assert(not t:hasStations() and t.currentStation == 1)
 end)
 
+T.test("priority comes from the category, or the first letter of the number if the category is not known", function()
+	local function priority(id, category)
+		local t = Timetable(id)
+		t:setHeader(category)
+		return t:getPriority()
+	end
+	assert(priority("X1", "EIC") == 3 and priority("X1", "tlk") == 3 and priority("X1", "OS") == 2)
+	assert(priority("EIE1151", nil) == 3 and priority("ROJ1", "XYZ") == 2 and priority("TMS1", nil) == 1)
+end)
+
+T.test("maximum speed is the last one up to the current station, else the next one, else a default", function()
+	local t = Timetable("TMS1")
+	for i, speed in ipairs({70, false, 90, false}) do t:setStop(i, {name = "S" .. i, speed = speed or nil}) end
+	t:setCurrentStation(2)
+	assert(t:getMaxSpeed() == 70)
+	t:setCurrentStation(4)
+	assert(t:getMaxSpeed() == 90)
+	t.stations[1].speed = nil
+	t:setCurrentStation(2)
+	assert(t:getMaxSpeed() == 90, "the next one")
+	assert(Timetable("TMS2"):getMaxSpeed() == Timetable.DEFAULT_SPEEDS[1] and Timetable("EIC1"):getMaxSpeed() == Timetable.DEFAULT_SPEEDS[3])
+	assert(t:getRunningTime(45) == 1800, "45 km at 90 km/h")
+end)
+
+T.test("stopping time counts the stations not left yet, and only the time left at the current one", function()
+	local t = Timetable("X1")
+	t:setStop(1, {name = "A", arrival = Time.hm(10, 0), departure = Time.hm(10, 2), departureAct = Time.hm(10, 2)})
+	t:setStop(2, {name = "B", arrival = Time.hm(10, 10), departure = Time.hm(10, 15), arrivalAct = Time.hm(10, 10)})
+	t:setStop(3, {name = "C", arrival = Time.hm(10, 20), departure = Time.hm(10, 23)})
+	t:setStop(4, {name = "D", arrival = Time.hm(10, 30)})
+	local all = {A = true, B = true, C = true, D = true}
+	assert(t:getStoppingTime(all, Time.hm(10, 12)) == 3 * 60 + 3 * 60, "2 minutes left at B, 3 at C")
+	assert(t:getStoppingTime({C = true}, Time.hm(10, 12)) == 3 * 60)
+	assert(t:getStoppingTime(all, Time.hm(10, 16)) == 3 * 60, "late at B")
+end)
+
 T.test("ServerTimetable builds the stops and inherits the core methods", function()
 	_CurrentTime = nil
 	local st = ServerTimetable("ROJ1", {category = "ROJ", stations = {{name = "Siedlce", stopTime = 1}, {name = "Kotuń", travelTime = 5}}}, "10:30")

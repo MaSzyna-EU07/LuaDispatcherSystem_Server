@@ -1,6 +1,7 @@
 local Class = require("lua.core.class")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local StationTrackPicker = require("lua.StationTrackPicker")
+local Overtaking = require("lua.Overtaking")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 
@@ -12,7 +13,16 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 
 ---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
 ---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
----@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?}
+---`hold` is set when the train waits on this step to let a faster train pass, see `Overtaking`.
+---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, hold: TrainHold?}
+
+---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
+---@class TrainHold
+---@field exitOut string The exit the waiting train leaves the station through. The trains let through must leave the station through it too.
+---@field by string? The timetable ID of the train being let through now, or `nil` if the next one is yet to be decided.
+---@field expected number? When the train being let through is expected to leave the station, as `Time:getInt()`. It is waited for until `Overtaking.WAIT_LIMIT` seconds after that.
+---@field done table<string, true> The trains already let through or waited for long enough, keyed by their timetable IDs. They are not waited for again.
+---@field finished boolean? Set when no more trains are to be let through: the train may go on.
 
 ---How many seconds before the departure time the route leading out of a station track is set.
 ---The dispatcher ticks every 5-30 seconds and the simulation time is known with a minute precision, so it should not be shorter.
@@ -99,8 +109,131 @@ function DispatcherTrain:plan(tile)
             break
         end
     end
+    self:planOvertaking()
     _Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
     self:examineSteps()
+end
+
+---Decides whether this train waits on this station to let a faster train behind it pass, and if so, makes it wait in its plan.
+---The train waits on its last stop on this station, or on a side track if it does not stop here. See `Overtaking`.
+---The decision is made once: a train which goes on is not stopped later, even if a faster train comes after all.
+---@private
+function DispatcherTrain:planOvertaking()
+    local exitStep = self.steps[#self.steps]
+    local exitOut = exitStep.tile.warpID
+    if #self.steps < 2 or not exitOut or not Overtaking.hasSideTrack(self.schematic) then
+        return
+    end
+    local exitIn = self.approachExit
+    local way = exitIn and Overtaking.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
+    local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
+    local distance = way and way.distance or (info and info.semaphores) or 1
+    local decision = Overtaking.decide(self.timetable, self.schematic, exitIn, exitOut, distance)
+    if not decision.by then
+        return
+    end
+    local hold = {exitOut = exitOut, by = decision.by.id, expected = decision.expected, done = {}}
+    local stepIndex = #self.steps - 1
+    local step = self.steps[stepIndex]
+    if stepIndex == 1 and exitIn then
+        -- The train does not stop here: it waits on a side track.
+        local sideTile = self:getSideTrackTile(step.tile, exitStep.tile)
+        if not sideTile then
+            _Log.write(string.format("Train %s could let %s pass at %s, but no side track is free", self.timetable.id, decision.by.id, self.schematic.shortcut), Severity.INFO)
+            return
+        end
+        step = {tile = sideTile}
+        table.insert(self.steps, #self.steps, step)
+    end
+    step.hold = hold
+    local text = string.format("Train %s waits on track %s of %s to let %s pass", self.timetable.id, tostring(step.tile.stationTrack or step.tile.trackID), self.schematic.name, decision.by.id)
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text)
+end
+
+---Returns a free track of a station on this schematic, other than the tracks of the way between the given tiles,
+---to which a route can be set from the first tile and from which one can be set to the second one.
+---The tracks which are not on the best direct way between any two exits are preferred (see `SchematicIndex:getThroughTracks()`),
+---so that a train waiting there does not stand on the through track of the trains going the other way.
+---Then, the tracks drawn nearest to the way between the given tiles are preferred. Returns `nil` if there is no such track.
+---@private
+---@param fromTile Tile The tile the train comes from.
+---@param toTile Tile The tile the train goes to afterwards.
+---@return Tile?
+function DispatcherTrain:getSideTrackTile(fromTile, toTile)
+    local index = self.schematic.index
+    local itineraries = self.schematic:pathfind(fromTile.trackID, toTile.trackID, PathMode.TRAIN, true) or {}
+    ---@type table<string, true>
+    local mainTracks = {}
+    for i, itinerary in ipairs(itineraries) do
+        for trackID, _ in pairs(itinerary.tracks) do
+            mainTracks[trackID] = true
+        end
+    end
+    local throughTracks = index:getThroughTracks()
+    local candidates, distances = {}, {}
+    for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
+        for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
+            local tile = index.stations[station].tracks[trackName]
+            if not mainTracks[tile.trackID] and not self:isTrackTaken(tile)
+                and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN) and self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN) then
+                local distance = math.huge
+                for trackID, _ in pairs(mainTracks) do
+                    distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
+                end
+                table.insert(candidates, tile)
+                distances[tile] = distance
+            end
+        end
+    end
+    table.sort(candidates, function(a, b)
+        local throughA, throughB = throughTracks[a.trackID] == true, throughTracks[b.trackID] == true
+        if throughA ~= throughB then
+            return throughB
+        end
+        if distances[a] ~= distances[b] then
+            return distances[a] < distances[b]
+        end
+        return a.stationTrack < b.stationTrack
+    end)
+    return candidates[1]
+end
+
+---Returns whether this train still waits on its current step to let a faster train pass. Returns the reason as the second value if so.
+---The train waits until that train has left the station, or for `Overtaking.WAIT_LIMIT` seconds after it was expected to.
+---Afterwards, it is decided once whether it waits for the next train, see `Overtaking.decide()`.
+---@private
+---@param hold TrainHold The hold of the current step.
+---@return boolean, string?
+function DispatcherTrain:isHeld(hold)
+    while not hold.finished do
+        if hold.by then
+            local other = _Obj:getTimetable(hold.by)
+            local head = other and _Obj.trainTracker:getHead(hold.by)
+            if other and _CurrentTime:getInt() > hold.expected + Overtaking.WAIT_LIMIT then
+                local text = string.format("Train %s does not wait for %s any longer: it is late", self.timetable.id, hold.by)
+                _Log.write(text, Severity.INFO)
+                _Com.notify(text, NotificationColor.ORANGE)
+            elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
+                or Overtaking.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
+                -- Still coming, or on this station. A train whose front is not known for a moment is waited for too.
+                return true, string.format("waiting for %s to pass", hold.by)
+            end
+            hold.done[hold.by] = true
+            hold.by = nil
+        end
+        -- The train stands on the station, a semaphore away from leaving it.
+        local decision = Overtaking.decide(self.timetable, self.schematic, nil, hold.exitOut, 1, hold.done)
+        if decision.by then
+            hold.by, hold.expected = decision.by.id, decision.expected
+            local text = string.format("Train %s waits at %s to let %s pass too", self.timetable.id, self.schematic.name, hold.by)
+            _Log.write(text, Severity.INFO)
+            _Com.notify(text)
+        else
+            hold.finished = true
+        end
+    end
+    return false
 end
 
 ---Returns a list of timetable entries to be dispatched towards on this schematic, in the order of their servicing.
@@ -267,6 +400,12 @@ end
 ---@return boolean, string?
 function DispatcherTrain:isStepReady()
     local step = self.steps[self.step]
+    if step.hold then
+        local held, reason = self:isHeld(step.hold)
+        if held then
+            return false, reason
+        end
+    end
     local entry = step.entry
     if not entry or not entry.departure then
         return true

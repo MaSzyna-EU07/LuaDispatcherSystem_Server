@@ -43,7 +43,8 @@ function SchematicIndex:new(schematic)
     ---`semaphores` is the number of semaphores met on the way between the two exits, if it is traversable.
     ---Only the semaphores facing the direction of travel count, without mirrors and shunting signals.
     ---It measures the length of the way: on average, a semaphore stands every 1.3 km.
-    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?}
+    ---`tracks` lists the IDs of the tracks of that way, which is the best direct one between the two exits.
+    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, tracks: table<string, true>?}
     ---@type table<string, table<string, RoutingInfo>>
     self.routingInfo = {}
     ---The places where one track meets another, used to tell the direction of trains moving between them.
@@ -224,6 +225,7 @@ function SchematicIndex:generateRoutingInfo()
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
                 routingInfoData.semaphores = path and self.semaphoresBeforeEntrance[exitIn] + self:countPathSemaphores(path)
+                routingInfoData.tracks = path and self:getPathTracks(path)
             elseif tileIn ~= tileOut and tileIn:getWarpExitDirection() then
                 -- Backup path. If there is no entry semaphore, check if there is a direct path between two exits.
                 local pathfinder = Pathfinder(tileIn, tileOut)
@@ -233,6 +235,7 @@ function SchematicIndex:generateRoutingInfo()
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
                 routingInfoData.semaphores = path and self:countPathSemaphores(path)
+                routingInfoData.tracks = path and self:getPathTracks(path)
             end
             self.routingInfo[exitIn][exitOut] = routingInfoData
         end
@@ -260,6 +263,37 @@ function SchematicIndex:countPathSemaphores(path)
         end
     end
     return count
+end
+
+---Returns the IDs of the tracks on the given path.
+---@private
+---@param path Path The path found by a Pathfinder.
+---@return table<string, true>
+function SchematicIndex:getPathTracks(path)
+    local tracks = {}
+    for i, node in ipairs(path) do
+        if node.tile.trackID then
+            tracks[node.tile.trackID] = true
+        end
+    end
+    return tracks
+end
+
+---Returns the IDs of the tracks on the best direct ways between any two different exits of this schematic, see `RoutingInfo.tracks`.
+---These are the tracks the trains going through the schematic use, e.g. the through tracks of a station in both directions.
+---@return table<string, true>
+function SchematicIndex:getThroughTracks()
+    local tracks = {}
+    for exitIn, infos in pairs(self.routingInfo) do
+        for exitOut, info in pairs(infos) do
+            if exitIn ~= exitOut and info.tracks then
+                for trackID, _ in pairs(info.tracks) do
+                    tracks[trackID] = true
+                end
+            end
+        end
+    end
+    return tracks
 end
 
 ---Counts the semaphores a train meets from the given tile to the exit of this schematic the track leads to, with the switches as they are now.

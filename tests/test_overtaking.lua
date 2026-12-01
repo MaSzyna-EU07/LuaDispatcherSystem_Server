@@ -1,0 +1,209 @@
+-- Overtaking: a slow train waits on a side track of a station to let a faster train behind it pass.
+local T = dofile("tests/helper.lua")
+require("lua.main_enums")
+require("lua.main_utils")
+_Utils = require("lua.core.utils")
+_Time = require("lua.core.Utils.TimeUtils")
+_TileDB = require("lua.core.TileDatabase")()
+local Time = require("lua.core.Time")
+_CurrentTime = Time.hm(10, 0)
+
+local notifications = {}
+_API = setmetatable({
+	eventExists = function() return true end,
+	trainGetName = function(_, vehicle) return vehicle.timetable or "none" end,
+}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(text) table.insert(notifications, text) end}, {__index = function() return function() end end})
+function _CreateLoopEvent() end
+function _CreateCallback() end
+local Objects = require("lua.Objects")
+local MapIndex = require("lua.MapIndex")
+local Overtaking = require("lua.Overtaking")
+
+-- The trains go east: line LW, station ST, line LE (5 block sections), and the final station FIN.
+-- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
+-- ST:   y=1: [W2] SB  SB  SB  W5  T2   T2   T2  S_E2> \
+--       y=2: [W]  SA  S_W>  W1  W3  T1   T1   T1   T1  S_E1>  W2  W4  TX  [E]
+--       y=3:                     \  T4   T4   T4  S_E4>  TW2  /
+-- T1 = track 1 (main), T2 = track 2 (the through track of the trains between W2 and E), T4 = track 4 (side).
+-- LE:  [W]  M_1>  M1  M_2>  M2 ... M_5>  M5  [E]
+-- FIN: [W]  F_W>  F1  F1
+local lineWest = {name = "Line West", shortcut = "LW", w = 8, h = 1, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "L1", warpID = "W"},
+	["2,1"] = {id = "track-", trackID = "L1"},
+	["3,1"] = {id = "track-", trackID = "L1"},
+	["4,1"] = {id = "semaphore3", trackID = "L2", semaphoreID = "L_1"},
+	["5,1"] = {id = "track-", trackID = "L2"},
+	["6,1"] = {id = "semaphore3", trackID = "L3", semaphoreID = "L_2"},
+	["7,1"] = {id = "track-", trackID = "L3"},
+	["8,1"] = {id = "arrow3", trackID = "L3", warpID = "E", warp = "ST", warpTargetID = "W"},
+}}
+local station = {name = "Station", shortcut = "ST", w = 14, h = 3, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "SB", warpID = "W2"},
+	["2,1"] = {id = "track-", trackID = "SB"},
+	["3,1"] = {id = "track-", trackID = "SB"},
+	["4,1"] = {id = "track-", trackID = "SB"},
+	["5,1"] = {id = "switchL3", trackID = "TW1", switchID = "W5", maxSpeedMinus = 40},
+	["6,1"] = {id = "track-", trackID = "T2"},
+	["7,1"] = {id = "track-", trackID = "T2", trainTarget = true, stationName = "Station", stationTrack = "2"},
+	["8,1"] = {id = "track-", trackID = "T2"},
+	["9,1"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_E2", semaphoreAllowTrain = true},
+	["10,1"] = {id = "curve7", trackID = "TW2"},
+	["1,2"] = {id = "arrow7", trackID = "SA", warpID = "W", warp = "LW", warpTargetID = "E"},
+	["2,2"] = {id = "track-", trackID = "SA"},
+	["3,2"] = {id = "semaphore3", trackID = "TW1", semaphoreID = "S_W", semaphoreAllowTrain = true},
+	["4,2"] = {id = "switchL7", trackID = "TW1", switchID = "W1", maxSpeedMinus = 40},
+	["5,2"] = {id = "switchR7", trackID = "TW1", switchID = "W3", maxSpeedMinus = 40},
+	["6,2"] = {id = "track-", trackID = "T1"},
+	["7,2"] = {id = "track-", trackID = "T1", trainTarget = true, stationName = "Station", stationTrack = "1"},
+	["8,2"] = {id = "track-", trackID = "T1"},
+	["9,2"] = {id = "track-", trackID = "T1"},
+	["10,2"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_E1", semaphoreAllowTrain = true},
+	["11,2"] = {id = "switchR3", trackID = "TW2", switchID = "W2", maxSpeedMinus = 40},
+	["12,2"] = {id = "switchL3", trackID = "TW2", switchID = "W4", maxSpeedMinus = 40},
+	["13,2"] = {id = "track-", trackID = "TX", trainTarget = true},
+	["14,2"] = {id = "arrow3", trackID = "TX", warpID = "E", warp = "LE", warpTargetID = "W"},
+	["6,3"] = {id = "curve3", trackID = "T4"},
+	["7,3"] = {id = "track-", trackID = "T4"},
+	["8,3"] = {id = "track-", trackID = "T4", trainTarget = true, stationName = "Station", stationTrack = "4"},
+	["9,3"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_E4", semaphoreAllowTrain = true},
+	["10,3"] = {id = "track-", trackID = "TW2"},
+	["11,3"] = {id = "curve2", trackID = "TW2"},
+}}
+local lineEast = {name = "Line East", shortcut = "LE", w = 12, h = 1, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "M0", warpID = "W", warp = "ST", warpTargetID = "E"},
+	["12,1"] = {id = "arrow3", trackID = "M5", warpID = "E", warp = "FIN", warpTargetID = "W"},
+}}
+for i = 1, 5 do
+	lineEast.tiles[(i * 2) .. ",1"] = {id = "semaphore3", trackID = "M" .. i, semaphoreID = "M_" .. i}
+	lineEast.tiles[(i * 2 + 1) .. ",1"] = {id = "track-", trackID = "M" .. i}
+end
+local final = {name = "Final", shortcut = "FIN", w = 4, h = 1, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "F0", warpID = "W", warp = "LE", warpTargetID = "E"},
+	["2,1"] = {id = "semaphore3", trackID = "F1", semaphoreID = "F_W", semaphoreAllowTrain = true},
+	["3,1"] = {id = "track-", trackID = "F1", trainTarget = true, stationName = "Fin", stationTrack = "1"},
+	["4,1"] = {id = "track-", trackID = "F1"},
+}}
+
+---Loads the schematics and creates the slow train A (70 km/h) and the fast train B with the given speed, both going to Fin.
+local function setup(fastSpeed, fastCategory)
+	_CurrentTime = Time.hm(10, 0)
+	_Obj = Objects()
+	_MapIndex = MapIndex()
+	for _, data in ipairs({lineWest, station, lineEast, final}) do
+		_Obj:addSchematic(data.shortcut):reload(data)
+	end
+	_MapIndex:generate()
+	_Obj:addTimetable("TMS1", {stations = {{name = "Origin", speed = 70}, {name = "Fin", travelTime = 30}}}, "10:00")
+	_Obj:addTimetable("EIC1", {category = fastCategory or "EIC", stations = {{name = "Origin", speed = fastSpeed}, {name = "Fin", travelTime = 20}}}, "10:00")
+	Overtaking.random = function() return 0.5 end
+	notifications = {}
+end
+---Puts the front of a train on a track, having come from another one.
+local function place(timetableID, track, from)
+	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
+end
+---Registers the slow train A at the station, approaching through its exit W, and returns it.
+local function registerSlow()
+	local st = _Obj:getSchematic("ST")
+	st.dispatcher:registerTrain(st.index:getExit("W"), _Obj:getTimetable("TMS1"))
+	return st.dispatcher.trains.TMS1
+end
+
+T.test("the ways are measured in semaphores", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local st = _Obj:getSchematic("ST")
+	assert(st.index:getRoutingInfo("W", "E").semaphores == 2, "S_W and S_E1")
+	local slow = Overtaking.getWayThrough(_Obj:getTimetable("TMS1"), st, "W", "E")
+	local fast = Overtaking.getWayThrough(_Obj:getTimetable("EIC1"), st, "W", "E")
+	assert(slow.distance == 2 and fast.distance == 3, slow.distance .. ", " .. fast.distance)
+	assert(Overtaking.getCommonWay(slow.after, fast.after) == 5, "the five block sections of LE, up to Fin which has one track")
+end)
+
+T.test("a slow train waits on a side track for a fast train behind it, and goes on once it has left the station", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4", "the side track is track 4: " .. #train.steps)
+	assert(train.steps[2].hold.by == "EIC1")
+	assert(#notifications == 1 and notifications[1]:find("EIC1"), tostring(notifications[1]))
+	train:dispatch()
+	assert(train.step == 2, "the route to the side track is set, the route out of it is not")
+	assert(_Obj:getTrack("T4").reserved and not _Obj:getTrack("TX").reserved)
+	-- The fast train is on the station.
+	place("EIC1", "T1", "TW1")
+	train:dispatch()
+	assert(train.step == 2, "still on the station")
+	-- The fast train has left the station: the slow one goes on.
+	place("EIC1", "M2", "M1")
+	_Obj:getTrack("T4"):busy()
+	train:dispatch()
+	assert(train.step == 3, "the route out is set")
+end)
+
+T.test("a train waits on a track which the trains going through the station do not use, unless it is the only one free", function()
+	setup(160)
+	local through = _Obj:getSchematic("ST").index:getThroughTracks()
+	assert(through.T1 and through.T2 and not through.T4, "track 2 is on the way between W2 and E")
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	_Obj:getTrack("T4").occupied = true
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "2", "track 4 is occupied")
+end)
+
+T.test("trains which have not moved since they got their timetables are found by their vehicles, and their way gives the direction", function()
+	setup(160)
+	-- No front is known: the vehicles were on the tracks before the trains got their timetables.
+	_Obj:getTrack("L3").vehicles[{timetable = "TMS1"}] = 1
+	_Obj:getTrack("L2").vehicles[{timetable = "EIC1"}] = 1
+	assert(_Obj.trainTracker:getHead("EIC1") == nil)
+	local way = Overtaking.getWayThrough(_Obj:getTimetable("EIC1"), _Obj:getSchematic("ST"), "W", "E")
+	assert(way and way.distance == 3, "going east, as its way leads through the station: " .. tostring(way and way.distance))
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")
+end)
+
+T.test("a fast train late by more than the limit is not waited for any longer", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local train = registerSlow()
+	local hold = train.steps[2].hold
+	-- A minute after the limit, counted from when the fast train was expected to leave the station.
+	_CurrentTime = Time.hm(0, 0) + (hold.expected + Overtaking.WAIT_LIMIT + 60)
+	train.step = 2
+	assert(train:isStepReady() == true)
+	assert(hold.finished and hold.done.EIC1)
+end)
+
+T.test("a train behind which cannot catch up, or is not more important, is not let through", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local train = registerSlow()
+	assert(#train.steps == 2 and not train.steps[1].hold, "the fast train is too slow")
+	-- A train of the same priority is not let through.
+	setup(160)
+	_Obj:getTimetable("TMS1").category = "EIC"
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	assert(#registerSlow().steps == 2, "same priority")
+end)
+
+T.test("an uncertain case is decided at random, more likely to wait the bigger the advantage", function()
+	-- With 100 km/h, the advantage is about 94 s: the train waits with the probability of about 0.76.
+	for _, case in ipairs({{0.5, true}, {0.9, false}}) do
+		setup(100)
+		Overtaking.random = function() return case[1] end
+		place("TMS1", "L3", "L2")
+		place("EIC1", "L2", "L1")
+		local train = registerSlow()
+		assert((#train.steps == 3) == case[2], "random " .. case[1])
+	end
+end)
+
+T.finish()
