@@ -157,6 +157,67 @@ function RunAround:pathGoesThrough(path, trackID)
     return false
 end
 
+---Returns a new shunting move of the locomotive, from the given semaphore to the given track.
+---@param start Tile The semaphore tile the route starts on.
+---@param target string The track the locomotive goes to.
+---@return RunAroundMove
+local function newMove(start, target)
+    return {start = start.semaphoreID, target = target, tracks = {}, passed = {}, routeSet = false, done = false}
+end
+
+---Returns the shunting path of the locomotive from the given semaphore to the given track, with the track occupancy taken into account,
+---and where the locomotive arrives on that track. Returns `nil` if there is no such path.
+---@private
+---@param start Tile The semaphore tile to start from.
+---@param trackID string The track to go to.
+---@return Path?, TrainHead?
+function RunAround:findMove(start, trackID)
+    local target = self.schematic:getPathTarget(trackID, PathMode.SHUNT)
+    local path = target and self:findPath(start, target)
+    local arrival = path and self:getArrival(path, trackID)
+    if arrival then
+        return path, arrival
+    end
+end
+
+---Returns the semaphore behind the locomotive arriving on the given track as given, from which it can go back to the train
+---and come to the end of the train it has not been on, i.e. from the side the train has arrived from. Returns `nil` if there is none.
+---@private
+---@param trackID string The track the locomotive is on.
+---@param arrival TrainHead Where the locomotive has arrived on that track.
+---@param from string The track the train has arrived from.
+---@return Tile?
+function RunAround:findReturn(trackID, arrival, from)
+    -- Checked by `:plan()`.
+    local target = assert(self.schematic:getPathTarget(self.trackID, PathMode.SHUNT), "The track of the train must have a shunting target")
+    for i, start in ipairs(self:getSemaphoresBehind(trackID, arrival)) do
+        local path = self:findPath(start, target)
+        if path and self:pathGoesThrough(path, from) then
+            return start
+        end
+    end
+end
+
+---Returns the second and the third move of the locomotive arriving on the track X as given: the semaphore behind it on X,
+---the track Y it goes to from there, and the semaphore behind it on Y, from which it goes back to the train (see `:findReturn()`).
+---Returns `nil` if there are no such moves.
+---@private
+---@param x string The track X.
+---@param arrivalX TrainHead Where the locomotive has arrived on X.
+---@param from string The track the train has arrived from.
+---@return Tile?, string?, Tile?
+function RunAround:findWayBack(x, arrivalX, from)
+    for i, y in ipairs(self:getShuntingTracks({[self.trackID] = true, [x] = true})) do
+        for j, start2 in ipairs(self:getSemaphoresBehind(x, arrivalX)) do
+            local path2, arrivalY = self:findMove(start2, y)
+            local start3 = arrivalY and self:findReturn(y, arrivalY, from)
+            if start3 then
+                return start2, y, start3
+            end
+        end
+    end
+end
+
 ---Plans the three moves of the locomotive. Returns `false` and the reason if the run-around is not possible right now.
 ---All three moves must be possible on the tracks free right now, and the last one must come to the train from the side it has arrived from.
 ---@return boolean, string?
@@ -174,33 +235,19 @@ function RunAround:plan()
         return false, "there is no semaphore in front of the locomotive"
     end
     for i, x in ipairs(self:getShuntingTracks({[self.trackID] = true})) do
-        local path1 = self:findPath(start1, self.schematic.index:getTrack(x).shuntTarget)
-        local arrivalX = path1 and self:getArrival(path1, x)
+        local path1, arrivalX = self:findMove(start1, x)
+        local start2, y, start3 = nil, nil, nil
         if arrivalX then
-            for j, y in ipairs(self:getShuntingTracks({[self.trackID] = true, [x] = true})) do
-                for k, start2 in ipairs(self:getSemaphoresBehind(x, arrivalX)) do
-                    local path2 = self:findPath(start2, self.schematic.index:getTrack(y).shuntTarget)
-                    local arrivalY = path2 and self:getArrival(path2, y)
-                    if arrivalY then
-                        for l, start3 in ipairs(self:getSemaphoresBehind(y, arrivalY)) do
-                            local path3 = self:findPath(start3, trackInfo.shuntTarget)
-                            -- The locomotive must come back to the end of the train it has not been on, i.e. from the side the train has arrived from.
-                            if path3 and self:pathGoesThrough(path3, head.from) then
-                                self.moves = {
-                                    {start = start1.semaphoreID, target = x, tracks = {}, passed = {}, routeSet = false, done = false},
-                                    {start = start2.semaphoreID, target = y, tracks = {}, passed = {}, routeSet = false, done = false},
-                                    {start = start3.semaphoreID, target = self.trackID, tracks = {}, passed = {}, routeSet = false, done = false},
-                                }
-                                -- The arrival on X has been found on this path.
-                                assert(path1, "The path of the first move must exist")
-                                self.farEnd = self:getFirstTrackOff(path1)
-                                self:say(string.format("planned through %s and %s", x, y))
-                                return true
-                            end
-                        end
-                    end
-                end
-            end
+            start2, y, start3 = self:findWayBack(x, arrivalX, head.from)
+        end
+        if start2 then
+            assert(path1, "The path of the first move must exist")
+            assert(y, "The track of the second move must exist")
+            assert(start3, "The semaphore of the third move must exist")
+            self.moves = {newMove(start1, x), newMove(start2, y), newMove(start3, self.trackID)}
+            self.farEnd = self:getFirstTrackOff(path1)
+            self:say(string.format("planned through %s and %s", x, y))
+            return true
         end
     end
     return false, "no free way around the train"
