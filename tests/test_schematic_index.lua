@@ -31,4 +31,48 @@ T.test("the distance between two tracks is the shortest one between their tiles"
 	assert(index:getTrackDistance("S1", "nope") == math.huge)
 end)
 
+-- A station between the exits W and E, with the semaphores which count and do not count when measuring a way:
+--   x:  1    2      3    4       5      6      7     8      9
+--      [W]  B1>   A    S_A>    Tm>    M>     <N    S_B>   [E]
+-- B1 is a block semaphore before the entrance semaphore S_A, Tm a shunting signal, M a mirror, N a semaphore of the other direction.
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
+local station = {name = "Counting", shortcut = "CNT", w = 9, h = 1, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "A", warpID = "W"},
+	["2,1"] = {id = "semaphore3", trackID = "A", semaphoreID = "B1"},
+	["3,1"] = {id = "track-", trackID = "A"},
+	["4,1"] = {id = "semaphore3", trackID = "B", semaphoreID = "S_A", semaphoreAllowTrain = true},
+	["5,1"] = {id = "semaphore3", trackID = "B", semaphoreID = "Tm", semaphoreType = SemaphoreType.TM},
+	["6,1"] = {id = "semaphore3", trackID = "B", semaphoreID = "M", semaphoreFake = true},
+	["7,1"] = {id = "semaphore7", trackID = "B", semaphoreID = "N", semaphoreAllowTrain = true},
+	["8,1"] = {id = "semaphore3", trackID = "C", semaphoreID = "S_B", semaphoreAllowTrain = true},
+	["9,1"] = {id = "arrow3", trackID = "C", warpID = "E"},
+}}
+
+T.test("the length of a way between two exits is the number of semaphores facing the direction of travel", function()
+	_Obj = Objects()
+	local schematic = _Obj:addSchematic("CNT")
+	schematic:reload(station)
+	local index = schematic.index
+	assert(index:getExit("W") and index:getExit("E"), "exits")
+	local eastwards = index:getRoutingInfo("W", "E")
+	assert(eastwards.traversable and eastwards.semaphores == 3, "B1, S_A and S_B: " .. tostring(eastwards.semaphores))
+	local westwards = index:getRoutingInfo("E", "W")
+	assert(westwards.traversable and westwards.semaphores == 1, "only N: " .. tostring(westwards.semaphores))
+end)
+
+T.test("the semaphores from a train to the exit it heads to", function()
+	_Obj = Objects()
+	local schematic = _Obj:addSchematic("CNT")
+	schematic:reload(station)
+	local index = schematic.index
+	local count, exit = index:countSemaphoresToExit(schematic:getTile(3, 1), 3)
+	assert(count == 2 and exit == "E", "S_A and S_B: " .. tostring(count) .. " " .. tostring(exit))
+	count, exit = index:countSemaphoresToExit(schematic:getTile(4, 1), 3)
+	assert(count == 1 and exit == "E", "the train has passed S_A: " .. tostring(count))
+	count, exit = index:countSemaphoresToExit(schematic:getTile(5, 1), 7)
+	assert(count == 0 and exit == "W", "no semaphore faces the train going west from Tm: " .. tostring(count) .. " " .. tostring(exit))
+	count, exit = index:countSemaphoresToExit(schematic:getTile(9, 1), 3)
+	assert(count == 0 and exit == "E", "already at the exit")
+end)
+
 T.finish()

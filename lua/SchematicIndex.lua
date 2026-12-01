@@ -5,6 +5,7 @@ local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwit
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local Speed = require("lua.core.Enums.Speed")
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 
 ---Represents an index of a station schematic. Indexes a schematic, registers objects
 ---and stores a map of object names to tiles for pathfinding convenience.
@@ -36,7 +37,13 @@ function SchematicIndex:new(schematic)
     self.neighborSchematics = {}
     ---@type table<string, string>
     self.exitsToEntranceSemaphores = {} -- Maps exits to the first CONTROLLED semaphore on the way that is not behind a switch.
-    ---@alias RoutingInfo {traversable: boolean}
+    ---The number of counted semaphores between each exit and its entrance semaphore, see `RoutingInfo.semaphores`.
+    ---@type table<string, integer>
+    self.semaphoresBeforeEntrance = {}
+    ---`semaphores` is the number of semaphores met on the way between the two exits, if it is traversable.
+    ---Only the semaphores facing the direction of travel count, without mirrors and shunting signals.
+    ---It measures the length of the way: on average, a semaphore stands every 1.3 km.
+    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?}
     ---@type table<string, table<string, RoutingInfo>>
     self.routingInfo = {}
     ---The places where one track meets another, used to tell the direction of trains moving between them.
@@ -176,12 +183,21 @@ function SchematicIndex:scanEntranceSemaphores()
             local follower = TrackFollower(tileIn, exitDir)
             follower:setSwitchPolicy(TrackFollowerSwitchPolicy.STOP)
             follower:setSwitchForceStop(true)
-            -- Mirrors of semaphores are not entrance semaphores, as no route can be set from them.
-            follower:stepUntil(function(tile) return tile:isSemaphore() and tile:getSemaphoreDirection() == follower.direction and tile:isSemaphoreControllable() and not tile.semaphoreFake end)
+            -- The semaphores passed on the way to the entrance semaphore count to the length of the ways from this exit.
+            local before = 0
+            follower:stepUntil(function(tile)
+                -- Mirrors of semaphores are not entrance semaphores, as no route can be set from them.
+                local entrance = tile:isSemaphore() and tile:getSemaphoreDirection() == follower.direction and tile:isSemaphoreControllable() and not tile.semaphoreFake
+                if not entrance and SchematicIndex.isCountedSemaphore(tile, follower.direction) then
+                    before = before + 1
+                end
+                return entrance
+            end)
             if follower.tile.schematic == self.schematic then
                 -- Entrance semaphores on other schematics are not interesting us.
                 _Log.write(string.format("Found entrance semaphore %s at %s", follower.tile.semaphoreID, follower.tile:getLocation()))
                 self.exitsToEntranceSemaphores[exitIn] = follower.tile.semaphoreID
+                self.semaphoresBeforeEntrance[exitIn] = before
             end
         end
     end
@@ -207,15 +223,69 @@ function SchematicIndex:generateRoutingInfo()
                 pathfinder:setIgnoreOccupied(true)
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
+                routingInfoData.semaphores = path and self.semaphoresBeforeEntrance[exitIn] + self:countPathSemaphores(path)
             elseif tileIn ~= tileOut and tileIn:getWarpExitDirection() then
                 -- Backup path. If there is no entry semaphore, check if there is a direct path between two exits.
                 local pathfinder = Pathfinder(tileIn, tileOut)
                 -- This is important when reloading the schematic with occupied tracks.
                 pathfinder:setIgnoreOccupied(true)
                 pathfinder:setMode(PathMode.TRAIN)
-                routingInfoData.traversable = pathfinder:findPath() ~= nil
+                local path = pathfinder:findPath()
+                routingInfoData.traversable = path ~= nil
+                routingInfoData.semaphores = path and self:countPathSemaphores(path)
             end
             self.routingInfo[exitIn][exitOut] = routingInfoData
+        end
+    end
+end
+
+---Returns whether the given tile has a semaphore which counts when measuring a way: one facing the direction of travel,
+---which is neither a mirror nor a shunting signal. See `RoutingInfo.semaphores`.
+---@param tile Tile The tile.
+---@param dir integer? The direction of travel on that tile.
+---@return boolean
+function SchematicIndex.isCountedSemaphore(tile, dir)
+    return dir ~= nil and tile:isSemaphore() and not tile.semaphoreFake and tile.semaphoreType ~= SemaphoreType.TM and tile:getSemaphoreDirection() == dir
+end
+
+---Returns the number of semaphores met on the given path, see `RoutingInfo.semaphores`.
+---@private
+---@param path Path The path found by a Pathfinder.
+---@return integer
+function SchematicIndex:countPathSemaphores(path)
+    local count = 0
+    for i, node in ipairs(path) do
+        if SchematicIndex.isCountedSemaphore(node.tile, node.dir2) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+---Counts the semaphores a train meets from the given tile to the exit of this schematic the track leads to, with the switches as they are now.
+---Only the semaphores which count when measuring a way are counted, see `RoutingInfo.semaphores`.
+---The semaphore on the given tile is not counted, as a train whose front has entered that tile has passed it (see `TrainHead`).
+---Returns the number of semaphores and the ID of the exit, or `nil` if the track does not lead to an exit of this schematic (e.g. to a buffer).
+---@param tile Tile The tile to start from, on this schematic.
+---@param dir integer The direction of travel on that tile.
+---@return integer?, string?
+function SchematicIndex:countSemaphoresToExit(tile, dir)
+    local follower = TrackFollower(tile, dir)
+    local count = 0
+    for i = 1, 10000 do
+        local current = follower:getTile()
+        if current.schematic ~= self.schematic then
+            return nil
+        end
+        if current:isExitPoint() and current.warpID and current:getWarpExitDirection() ~= follower.direction then
+            -- Heading out of the schematic through this exit.
+            return count, current.warpID
+        end
+        if not follower:step() then
+            return nil
+        end
+        if SchematicIndex.isCountedSemaphore(follower:getTile(), follower.direction) then
+            count = count + 1
         end
     end
 end
@@ -533,7 +603,7 @@ function SchematicIndex:print()
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(self.routingInfo)) do
         for j, exitOut in ipairs(_Utils.tableGetSortedKeys(self.routingInfo[exitIn])) do
             local data = self.routingInfo[exitIn][exitOut]
-            _Log.write(string.format("  - %s->%s: %s", exitIn, exitOut, data.traversable and "traversable" or "non-traversable"), Severity.INFO)
+            _Log.write(string.format("  - %s->%s: %s", exitIn, exitOut, data.traversable and string.format("traversable, %s semaphores", data.semaphores) or "non-traversable"), Severity.INFO)
         end
     end
 end
