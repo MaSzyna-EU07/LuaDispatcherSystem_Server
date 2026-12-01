@@ -425,7 +425,7 @@ function DispatcherTrain:isStepReady()
         return true
     end
     local track = step.tile:getTrack()
-    if not track or track:getTimetable() ~= self.timetable.id then
+    if not track or not self:isOnTrack(track) then
         return false, string.format("waiting for the train to arrive at %s", entry.name)
     end
     if _CurrentTime:getInt() < entry.departure:getInt() - DEPARTURE_LEAD then
@@ -665,7 +665,15 @@ function DispatcherTrain:isTrackTaken(tile)
     if not track then
         return false
     end
-    return track.reserved or (track.occupied and track:getTimetable() ~= self.timetable.id)
+    if track.reserved then
+        return true
+    end
+    if not track.occupied then
+        return false
+    end
+    -- Wagons of no known train take it too.
+    local names = _MapIndex:getTrainsOnTrack(track)
+    return not (#names == 1 and names[1] == self.timetable.id)
 end
 
 ---Looks for another track of the station of the given step, to which the route can be set now, and changes the step to that track.
@@ -720,17 +728,26 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     return nil
 end
 
----Returns whether any vehicle of this train is on any track of the schematic.
+---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `:isOnTrack()`).
 ---@return boolean
 function DispatcherTrain:isOnSchematic()
     for trackID, _ in pairs(self.schematic.index.tracks) do
         local track = _Obj:getTrack(trackID)
-        if track then
-            for vehicle, _ in pairs(track.vehicles) do
-                if _API:trainGetName(vehicle) == self.timetable.id then
-                    return true
-                end
-            end
+        if track and self:isOnTrack(track) then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns whether any vehicle of this train is on the given track. A wagon does not tell its train,
+---so the train is found by the occupied tracks connected to it, see `MapIndex:getTrainsOnTrack()`.
+---@param track Track The track.
+---@return boolean
+function DispatcherTrain:isOnTrack(track)
+    for i, name in ipairs(_MapIndex:getTrainsOnTrack(track)) do
+        if name == self.timetable.id then
+            return true
         end
     end
     return false

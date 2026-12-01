@@ -233,8 +233,15 @@ local COM_COMMANDS = {
 		},
 		---@param track Track The track the train is on.
 		execute = function(track)
-			local result = track:getTimetable()
-			com.notify(result and "Timetable: " .. result or "No timetable found! :(", result and NotificationColor.GREEN or NotificationColor.RED)
+			-- Also the train whose wagons, which do not tell their train, are on the track.
+			local names = _MapIndex:getTrainsOnTrack(track)
+			if #names == 0 then
+				com.notify("No timetable found! :(", NotificationColor.RED)
+			elseif #names == 1 then
+				com.notify("Timetable: " .. names[1], NotificationColor.GREEN)
+			else
+				com.notify("Timetables: " .. table.concat(names, ", "), NotificationColor.GREEN)
+			end
 		end
 	},
 	ttd = {

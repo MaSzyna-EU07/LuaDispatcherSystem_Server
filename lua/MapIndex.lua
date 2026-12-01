@@ -105,8 +105,8 @@ function MapIndex:getStationForTrack(trackID)
     return self.trackStations[trackID]
 end
 
----Returns the timetable IDs of the trains on the given occupied track, in alphabetical order.
----Only a vehicle with a driver tells which train it belongs to (see `API:trainGetName()`). If there is none on the track,
+---Returns the timetable IDs of the trains on the given track, in alphabetical order.
+---Only a vehicle with a driver tells which train it belongs to (see `API:trainGetName()`). If there is none on an occupied track,
 ---e.g. when only the rear of a train is still there, the trains are looked for on the occupied tracks connected to it,
 ---as the vehicles of a train take an unbroken line of tracks. That line may go through the exits of the schematics.
 ---A train whose front is on the next of these tracks counts only if it has come there from the side of the given track,
@@ -116,7 +116,7 @@ end
 ---@return string[]
 function MapIndex:getTrainsOnTrack(track)
     local names = track:getTimetables()
-    if #names > 0 then
+    if #names > 0 or not track.occupied then
         return names
     end
     local found = {}
