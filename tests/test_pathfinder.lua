@@ -270,7 +270,7 @@ end)
 
 T.test("of the entries with the same cost, the one set first is explored first, not the one `pairs()` gives", function()
 	-- Many tiles, which `pairs()` goes through in an order of their addresses, which changes from run to run.
-	local pathfinder = setmetatable({tiles = {}, entryCount = 0}, {__index = Pathfinder})
+	local pathfinder = setmetatable({tiles = {}, entryCount = 0, open = require("lua.core.Heap")(Pathfinder.isEntryBefore)}, {__index = Pathfinder})
 	local tiles = {}
 	for i = 1, 50 do
 		tiles[i] = {}
