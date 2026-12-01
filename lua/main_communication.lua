@@ -3,18 +3,10 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local Speed = require("lua.core.Enums.Speed")
+local Protocol = require("lua.core.Protocol")
 
 local com = {}
 
-local COM_IMAGES = {
-	uszk=0x00, ciemny=0x00,
-	s1=0x01, s2=0x02, s3=0x03, s4=0x04, s5=0x05, s6=0x06, s7=0x07, s8=0x08, s9=0x09, s10=0x0A, s11=0x0B, s12=0x0C, s13=0x0D,
-	os1=0x05, os2=0x02, os3=0x03, os4=0x04,
-	s1a=0x21, s10a=0x2A, s11a=0x2B, s12a=0x2C, s13a=0x2D,
-	sr1=0x41, sr2=0x42, sr3=0x43,
-	ms1=0x80, ms2=0x81,
-	sz=0xFF, sz1=0xFF
-}
 local COM_BLOCKADES = {
 	p = BlockadeDirection.FORWARD,
 	n = BlockadeDirection.BACKWARD,
@@ -302,8 +294,8 @@ function com.init(scenario)
 		end
 	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO)
-	com.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-	com.sendBytes({0x05, 0x03, 0x00, 0xFF}) -- version ID
+	com.sendBytes(Protocol.HEADER)
+	com.sendBytes(Protocol.VERSION)
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
 	os.remove(COM_INPUT_WORK_FILE)
@@ -530,13 +522,6 @@ function com.saveBuffer()
 	com_buffer = {}
 end
 
----Converts an object ID into a list of two bytes.
----@param id integer The numeric object ID used in the binary communication protocol.
----@return [integer, integer]
-function com.idToBytes(id)
-	return {math.floor(id / 256), id % 256}
-end
-
 ---Converts a string object ID of the provided type into a list of two bytes.
 ---@param idTable ComIDTable The ID table for the desired object type.
 ---@param id string? The string object ID of that type. If not present, a null identifier `{0x00, 0x00}` will be returned.
@@ -548,7 +533,7 @@ function com.getObjID(idTable, id)
 		end
 		return {0, 0}
 	end
-	return com.idToBytes(idTable[id].id)
+	return Protocol.intToBytes(idTable[id].id, 2)
 end
 
 ---Registers a new object into the integer object table, used for the binary communication file.
@@ -565,28 +550,28 @@ function com.initObject(typeByte, idTable, counter, name)
 end
 
 function com.initSchematic(name)
-	com.initObject(0xF0, com_ids.schematics, "schematic", name)
+	com.initObject(Protocol.Op.INIT_SCHEMATIC, com_ids.schematics, "schematic", name)
 end
 
 function com.initTrack(name)
-	com.initObject(0xF2, com_ids.tracks, "track", name)
+	com.initObject(Protocol.Op.INIT_TRACK, com_ids.tracks, "track", name)
 end
 
 function com.initSwitch(name)
-	com.initObject(0xF3, com_ids.switches, "switch", name)
+	com.initObject(Protocol.Op.INIT_SWITCH, com_ids.switches, "switch", name)
 end
 
 function com.initSemaphore(name, type)
-	com.initObject(0xF4, com_ids.semaphores, "semaphore", name)
+	com.initObject(Protocol.Op.INIT_SEMAPHORE, com_ids.semaphores, "semaphore", name)
 	com.sendBytes({type})
 end
 
 function com.initBlockade(name)
-	com.initObject(0xF5, com_ids.blockades, "blockade", name)
+	com.initObject(Protocol.Op.INIT_BLOCKADE, com_ids.blockades, "blockade", name)
 end
 
 function com.initVehicle(name)
-	com.initObject(0xF6, com_ids.vehicles, "vehicle", name)
+	com.initObject(Protocol.Op.INIT_VEHICLE, com_ids.vehicles, "vehicle", name)
 end
 
 ---Registers a timetable by its name (train number), unless it has already been registered.
@@ -594,43 +579,24 @@ end
 ---@param name string The timetable name, e.g. `"ROJ55101"`.
 function com.initTimetable(name)
 	if not com_ids.timetables[name] then
-		com.initObject(0xF7, com_ids.timetables, "timetable", name)
+		com.initObject(Protocol.Op.INIT_TIMETABLE, com_ids.timetables, "timetable", name)
 	end
 end
 
 function com.setTrack(id, occupied, reserved)
-	com.sendBytes({0x12})
+	com.sendBytes({Protocol.Op.SET_TRACK})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
-	com.sendBytes({(occupied and 1 or 0) + (reserved and 2 or 0)})
+	com.sendBytes({Protocol.encodeTrackState(occupied, reserved)})
 end
 
----Sends the switch state. Since protocol 5.2, the state bit is set for the "+" position, as in the simulator.
----In older versions it was set for the "-" position.
+---Sends the switch state. See `Protocol.encodeSwitchState()`.
 ---@param id string The switch ID.
 ---@param state boolean `true` for "+", `false` for "-".
 ---@param forced boolean Whether the switch is forced ("rozprucie").
 function com.setSwitch(id, state, forced)
-	com.sendBytes({0x13})
+	com.sendBytes({Protocol.Op.SET_SWITCH})
 	com.sendBytes(com.getObjID(com_ids.switches, id))
-	com.sendBytes({(state and 1 or 0) + (forced and 16 or 0)})
-end
-
----Returns the byte for a speed sent to the client. Since protocol 5.3, both the speed and the next speed are encoded the same way:
---- - `0x00` - stop, `0x05`-`0x08` - Ms1, Ms2, Sz, S1a, `10`-`250` - the speed in km/h,
---- - `0xFD` - dimmed (`Speed.DIM`), `0xFE` - Vmax (`math.huge`), `0xFF` - none.
----In older versions, Vmax was `0x01` as the speed and `0xFF` as the next speed, and `0xFF` was also the dimmed state.
----@param speed integer? The speed.
----@return integer
-function com.speedToByte(speed)
-	if speed == nil then
-		return 0xFF
-	elseif speed == math.huge then
-		return 0xFE
-	elseif speed == Speed.DIM then
-		return 0xFD
-	end
-	assert(speed >= 0 and speed <= 250, "Speed out of range: " .. tostring(speed))
-	return speed
+	com.sendBytes({Protocol.encodeSwitchState(state, forced)})
 end
 
 ---Sends the state of a semaphore: its displayed speed and next speed, and its image.
@@ -639,20 +605,20 @@ end
 ---@param nextSpeed integer? The displayed speed on the next semaphore.
 ---@param image string The image.
 function com.setSemaphore(id, speed, nextSpeed, image)
-	com.sendBytes({0x14})
+	com.sendBytes({Protocol.Op.SET_SEMAPHORE})
 	com.sendBytes(com.getObjID(com_ids.semaphores, id))
-	com.sendBytes({com.speedToByte(speed), com.speedToByte(nextSpeed)})
-	com.sendBytes({COM_IMAGES[image]})
+	com.sendBytes({Protocol.encodeSpeed(speed), Protocol.encodeSpeed(nextSpeed)})
+	com.sendBytes({Protocol.IMAGES[image]})
 end
 
 function com.setBlockade(id, direction)
-	com.sendBytes({0x15})
+	com.sendBytes({Protocol.Op.SET_BLOCKADE})
 	com.sendBytes(com.getObjID(com_ids.blockades, id))
 	com.sendBytes({direction})
 end
 
 function com.setTrackReservation(id, semaphoreID)
-	com.sendBytes({0x21})
+	com.sendBytes({Protocol.Op.SET_TRACK_RESERVATION})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
 	com.sendBytes(com.getObjID(com_ids.semaphores, semaphoreID))
 end
@@ -662,30 +628,26 @@ function com.incTrackVehicle(id, vehicleID)
 	if not com_ids.vehicles[vehicleID] then
 		com.initVehicle(vehicleID)
 	end
-	com.sendBytes({0x24})
+	com.sendBytes({Protocol.Op.INC_TRACK_VEHICLE})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
 	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
 end
 
 function com.decTrackVehicle(id, vehicleID)
-	com.sendBytes({0x25})
+	com.sendBytes({Protocol.Op.DEC_TRACK_VEHICLE})
 	com.sendBytes(com.getObjID(com_ids.tracks, id))
 	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
 end
 
----Converts a time into a list of three bytes: the number of seconds since 00:00 of day 0. Fractions of a second are dropped.
----`nil`, as well as times which do not fit (before day 0 or after about 194 days), become `{0xFF, 0xFF, 0xFF}`.
+---Converts a time into a list of three bytes, see `Protocol.encodeTime()`. A time which does not fit is logged and sent as no time.
 ---@param time Time? The time to be converted.
 ---@return [integer, integer, integer]
 function com.timeToBytes(time)
-	local n = time and math.floor(time:getInt())
-	if not n or n < 0 or n >= 0xFFFFFF then
-		if n then
-			_Log.write("[COMMUNICATION] Time out of range: " .. tostring(time), Severity.ERROR)
-		end
-		return {0xFF, 0xFF, 0xFF}
+	local n, outOfRange = Protocol.encodeTime(time)
+	if outOfRange then
+		_Log.write("[COMMUNICATION] Time out of range: " .. tostring(time), Severity.ERROR)
 	end
-	return {math.floor(n / 65536), math.floor(n / 256) % 256, n % 256}
+	return Protocol.intToBytes(n, 3)
 end
 
 ---(Re)creates a timetable on the client side, with `stopCount` empty stops. Any previous stops of this timetable are removed.
@@ -697,11 +659,11 @@ end
 ---@param stopCount integer The number of stops in this timetable.
 function com.setTimetable(id, category, name, line, stopCount)
 	com.initTimetable(id)
-	com.sendBytes({0x30})
+	com.sendBytes({Protocol.Op.SET_TIMETABLE})
 	com.sendBytes(com.getObjID(com_ids.timetables, id))
-	com.sendText(category or "")
-	com.sendText(name or "")
-	com.sendText(line or "")
+	com.sendText(Protocol.encodeOptionalText(category))
+	com.sendText(Protocol.encodeOptionalText(name))
+	com.sendText(Protocol.encodeOptionalText(line))
 	com.sendBytes({stopCount})
 end
 
@@ -710,16 +672,16 @@ end
 ---@param index integer The stop index, starting from 1.
 ---@param entry TimetableEntry The stop data.
 function com.setTimetableStop(id, index, entry)
-	com.sendBytes({0x31})
+	com.sendBytes({Protocol.Op.SET_TIMETABLE_STOP})
 	com.sendBytes(com.getObjID(com_ids.timetables, id))
 	com.sendBytes({index})
 	com.sendText(entry.name)
-	com.sendText(entry.track or "")
+	com.sendText(Protocol.encodeOptionalText(entry.track))
 	com.sendBytes(com.timeToBytes(entry.arrival))
 	com.sendBytes(com.timeToBytes(entry.departure))
-	com.sendBytes({entry.speed and math.min(entry.speed, 255) or 0})
-	com.sendText(entry.km and tostring(entry.km) or "")
-	com.sendBytes({entry.tracks or 0})
+	com.sendBytes({Protocol.encodeOptionalByte(entry.speed)})
+	com.sendText(Protocol.encodeOptionalText(entry.km and tostring(entry.km)))
+	com.sendBytes({Protocol.encodeOptionalByte(entry.tracks)})
 end
 
 ---Sends the actual arrival and departure times of a single timetable stop.
@@ -728,7 +690,7 @@ end
 ---@param arrivalAct Time? The actual arrival time, if the train has arrived.
 ---@param departureAct Time? The actual departure time, if the train has departed.
 function com.setTimetableStopProgress(id, index, arrivalAct, departureAct)
-	com.sendBytes({0x32})
+	com.sendBytes({Protocol.Op.SET_TIMETABLE_STOP_PROGRESS})
 	com.sendBytes(com.getObjID(com_ids.timetables, id))
 	com.sendBytes({index})
 	com.sendBytes(com.timeToBytes(arrivalAct))
@@ -739,7 +701,7 @@ end
 ---@param id string The timetable name (train number).
 ---@param index integer The stop index, starting from 1.
 function com.setTimetableCurrentStop(id, index)
-	com.sendBytes({0x33})
+	com.sendBytes({Protocol.Op.SET_TIMETABLE_CURRENT_STOP})
 	com.sendBytes(com.getObjID(com_ids.timetables, id))
 	com.sendBytes({index})
 end
@@ -756,25 +718,30 @@ function com.setVehicleTimetable(vehicleID, timetableID)
 	if timetableID then
 		com.initTimetable(timetableID)
 	end
-	com.sendBytes({0x34})
+	com.sendBytes({Protocol.Op.SET_VEHICLE_TIMETABLE})
 	com.sendBytes(com.getObjID(com_ids.vehicles, vehicleID))
 	com.sendBytes(com.getObjID(com_ids.timetables, timetableID))
 end
 
+---Marks the passing of a tick of the main loop, once per second.
+function com.nextTick()
+	com.sendBytes({Protocol.Op.NEXT_TICK})
+end
+
 function com.print(message)
-	com.sendBytes({0x01})
+	com.sendBytes({Protocol.Op.PRINT})
 	com.sendText(message)
 end
 
 function com.notify(message, color)
-	com.sendBytes({0x02})
+	com.sendBytes({Protocol.Op.NOTIFY})
 	com.sendBytes({NotificationColorID[color or NotificationColor.GREEN]})
 	com.sendText(message)
 	_Log.write("[COMMUNICATION] Notification: " .. message, Severity.INFO)
 end
 
 function com.highlightTile(schematicID, x, y, type)
-	com.sendBytes({0x03})
+	com.sendBytes({Protocol.Op.HIGHLIGHT_TILE})
 	com.sendBytes(com.getObjID(com_ids.schematics, schematicID))
 	com.sendBytes({x, y, type})
 end

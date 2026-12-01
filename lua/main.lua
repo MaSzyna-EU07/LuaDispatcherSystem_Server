@@ -142,7 +142,7 @@ function _UpdateCurrentTime()
 end
 
 function _NextTimeTick()
-	_Com.sendBytes({0xFF})
+	_Com.nextTick()
 	_Ticks = _Ticks + 1
 	if _Ticks % 15 == 0 then
 		--_PrintDiagnostics()

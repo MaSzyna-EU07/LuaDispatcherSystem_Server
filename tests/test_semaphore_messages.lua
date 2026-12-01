@@ -1,4 +1,4 @@
--- Semaphore messages to the client: the speed encoding of protocol 5.3, and speed changes which do not change the image.
+-- Semaphore messages to the client: speed changes which do not change the image.
 local T = dofile("tests/helper.lua")
 require("lua.main_enums")
 require("lua.main_utils")
@@ -11,16 +11,7 @@ _API = setmetatable({
 }, {__index = function() return function() end end})
 _Com = setmetatable({setSemaphore = function(id, speed, nextSpeed, image) table.insert(sent, {id = id, speed = speed, nextSpeed = nextSpeed, image = image}) end}, {__index = function() return function() end end})
 _Obj = {getSemaphore = function() return nil end}
-local com = require("lua.main_communication")
 local Semaphore = require("lua.Semaphore")
-
-T.test("both speeds are encoded the same way", function()
-	assert(com.speedToByte(0) == 0x00 and com.speedToByte(Speed.MS2) == 0x06 and com.speedToByte(40) == 40 and com.speedToByte(250) == 250)
-	assert(com.speedToByte(math.huge) == 0xFE, "Vmax")
-	assert(com.speedToByte(Speed.DIM) == 0xFD, "dimmed")
-	assert(com.speedToByte(nil) == 0xFF, "none")
-	assert(not pcall(com.speedToByte, 300), "out of range")
-end)
 
 T.test("a speed change without an image change reaches the client, but not the simulator", function()
 	-- A dimmed shape signal shows the same image as a stop signal.

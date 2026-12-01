@@ -9,6 +9,7 @@ end
 -- Client modules first: both repositories have files like `lua/Track.lua`.
 package.path = CLIENT .. "/?.lua;" .. package.path
 local Time = require("lua.core.Time")
+local Protocol = require("lua.core.Protocol")
 
 local serverCom = dofile(SERVER .. "/lua/main_communication.lua")
 local clientCom = dofile(CLIENT .. "/communication.lua")
@@ -45,8 +46,8 @@ end
 
 -------------------------------------------------- Server side
 _Com = serverCom
-serverCom.sendBytes({0x70, 0xA0, 0xE0, 0x07})
-serverCom.sendBytes({0x05, 0x03, 0x00, 0xFF})
+serverCom.sendBytes(Protocol.HEADER)
+serverCom.sendBytes(Protocol.VERSION)
 serverCom.initSemaphore("SA", 0)
 serverCom.initSemaphore("SB", 0)
 serverCom.setSemaphore("SA", math.huge, nil, "s2")
@@ -70,7 +71,7 @@ _CurrentTime = Time.hm(10, 37)
 timetable:onTrackBusy("st_kotun")
 serverCom.setVehicleTimetable("veh1", "ROJ1")
 serverCom.setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
-serverCom.sendBytes({0xFF})
+serverCom.nextTick()
 
 -------------------------------------------------- Client side
 _Obj = clientObj
