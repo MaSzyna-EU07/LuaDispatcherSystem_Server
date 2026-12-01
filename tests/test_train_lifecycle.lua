@@ -58,6 +58,8 @@ local function reset()
 	end
 	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
 	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end
+	-- Whether the way of a train leads in through an exit is tested in `test_registration.lua`.
+	dispatcher.isComingThrough = function() return true end
 	DispatcherTrain.getExitTile = function() return exitE end
 end
 ---Creates a timetable stopping at X from 10:20 to 10:25, or passing it without a stop.
@@ -163,6 +165,19 @@ T.test("leaving with unfinished steps is an error only if routes have been set f
 	local reason, early = train:getRemovalReason()
 	assert(reason == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
 	train.dispatchedSemaphores = {"S_exitW"}
+	reason, early = train:getRemovalReason()
+	assert(early == true)
+end)
+
+T.test("a train which does not come is removed with an error only if there has been something to dispatch for it", function()
+	reset()
+	local t = timetable("R7", true)
+	local train = DispatcherTrain(schematic, t)
+	_CurrentTime = Time.hm(10, 10)
+	train.steps, train.approachExit, train.lastSeenApproaching = {{tile = exitW}}, "W", Time.hm(10, 0)
+	local reason, early = train:getRemovalReason()
+	assert(reason == "it is no longer approaching exit W" and early == false, "a plan of one step has nothing to dispatch")
+	train.steps = {{tile = exitW}, {tile = exitE}}
 	reason, early = train:getRemovalReason()
 	assert(early == true)
 end)

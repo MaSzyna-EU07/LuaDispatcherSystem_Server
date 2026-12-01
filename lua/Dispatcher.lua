@@ -1,6 +1,7 @@
 local Class = require("lua.core.class")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local DispatcherTrain = require("lua.DispatcherTrain")
+local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 
@@ -126,6 +127,19 @@ function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID)
     return head.track ~= trackID or (prevTrackID ~= nil and head.from == prevTrackID)
 end
 
+---Returns whether the way of the given train leads into this schematic through the given exit, to its final station.
+---A train which has not moved yet may go either way, so the scan of an exit takes it for an approaching one,
+---also when it goes away from the schematic. Such a train cannot get to its final station from that exit.
+---@param timetable Timetable The timetable of the train.
+---@param exitID string The exit the train has been seen at.
+---@return boolean
+function Dispatcher:isComingThrough(timetable, exitID)
+    if not timetable:hasStations() or _MapIndex:getSchematicForStation(timetable:getFinalStationName()) == self.schematic then
+        return true
+    end
+    return TrainWays.getMapPath(timetable, self.schematic, exitID) ~= nil
+end
+
 ---Registers the given train and makes its plan, unless it is registered already or its timetable is finished.
 ---@param tile Tile The tile the train is coming from (an exit) or standing on.
 ---@param timetable Timetable The timetable of the train.
@@ -202,7 +216,7 @@ function Dispatcher:tick()
     self:removeGoneTrains(approaching)
     for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.exits)) do
         local timetable = approaching[exitID] and _Obj:getTimetable(approaching[exitID])
-        if timetable then
+        if timetable and not self.trains[timetable.id] and self:isComingThrough(timetable, exitID) then
             self:registerTrain(self.schematic.index:assertGetExit(exitID), timetable)
         end
     end

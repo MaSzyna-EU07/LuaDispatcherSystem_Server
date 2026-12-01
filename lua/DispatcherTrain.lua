@@ -784,7 +784,8 @@ function DispatcherTrain:getRemovalReason()
     elseif self.approachExit and _CurrentTime:getInt() - self.lastSeenApproaching:getInt() >= APPROACH_TIMEOUT then
         -- A train for which a route is still set may still come. It stays until it does or the route is cancelled.
         if #self:getSemaphoresStillSet() == 0 then
-            return "it is no longer approaching exit " .. self.approachExit, true
+            -- A plan of one step has nothing to be dispatched, e.g. for a train which has turned out to go away from the schematic.
+            return "it is no longer approaching exit " .. self.approachExit, #self.steps > 1
         end
     end
 end
