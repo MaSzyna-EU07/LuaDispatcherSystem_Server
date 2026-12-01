@@ -41,11 +41,15 @@ end
 _Obj = {
 	getSchematicList = function() return {"LN", "ST"} end,
 	getSchematic = function(_, id) return schematics[id] end,
+	assertGetSchematic = function(_, id) return assert(schematics[id]) end,
 	getTrack = function(_, id) return tracks[id] end,
 	getSwitch = function() return nil end,
 	trainTracker = TrainTracker(),
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
+_Log = {write = function() end}
+_MapIndex = require("lua.MapIndex")()
+_MapIndex:generate()
 
 T.test("boundaries through exits, in both directions", function()
 	local out = assert(ST.index:getBoundary("X", "L1"), "X -> L1")
@@ -144,6 +148,28 @@ T.test("a train known to be approaching goes before a train whose front is not k
 	tracks.L1.vehicles, tracks.L1.occupied = {[{timetable = "A_UNKNOWN"}] = 1}, true
 	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "A_UNKNOWN")
 	leave("L1")
+end)
+
+T.test("a train which has come in through the exit does not hide the train coming behind it", function()
+	-- The locomotive of IN_DONE has come in through L1 to X, and only its wagons, which do not tell their train, are still on L1.
+	local loco, coming = {timetable = "IN_DONE"}, {timetable = "COMING"}
+	_Ticks = 90
+	enter("L1", loco)
+	_Ticks = 91
+	enter("X", loco)
+	tracks.L1.vehicles = {[{}] = 1}
+	_Ticks = 92
+	enter("L2", coming)
+	assert(_Obj.trainTracker:getHead("IN_DONE").track == "X")
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "COMING")
+	leave("L2")
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == nil, "only the rear of IN_DONE")
+	leave("L1"); leave("X")
+	-- Wagons standing alone hide what is behind them, as before.
+	tracks.L1.vehicles, tracks.L1.occupied = {[{}] = 1}, true
+	enter("L2", coming)
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "none")
+	leave("L1"); leave("L2")
 end)
 
 T.test("an axle moving between the parts of a track the vehicle has left does not move the front back", function()

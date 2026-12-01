@@ -650,7 +650,7 @@ function DispatcherTrain:getPassingTrain(itineraries)
                 return nil
             end
             if track and track.occupied then
-                local names = self.schematic:getTrainsOnTrack(track)
+                local names = _MapIndex:getTrainsOnTrack(track)
                 if #names == 0 then
                     return nil
                 end

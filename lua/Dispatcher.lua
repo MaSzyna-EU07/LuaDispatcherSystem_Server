@@ -48,6 +48,7 @@ function Dispatcher:removeTrain(timetableID)
 end
 
 ---Given an exit tile, attempts to find an approaching train and returns its timetable ID.
+---The trains going away from the exit are skipped, and the scan goes on behind them.
 ---Returns `nil` if no train is found.
 ---If the train does not have any timetable, returns `"none"`.
 ---@param tile Tile The exit tile to be checked for.
@@ -72,38 +73,47 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     follower:setSwitchForceStop(true)
     -- Remember the track passed before the one the scan stops on, to tell whether the train found there is coming or leaving.
     local prevTrackID, curTrackID = nil, tile.trackID
-    follower:stepUntil(function(scanTile)
-        if scanTile.trackID and scanTile.trackID ~= curTrackID then
-            prevTrackID, curTrackID = curTrackID, scanTile.trackID
+    -- The tracks with only the trains which are not approaching the exit. The scan goes on past them,
+    -- as such a train, e.g. one which has just come in through the exit, may hide the train coming behind it.
+    ---@type table<string, true>
+    local passed = {}
+    while true do
+        follower:stepUntil(function(scanTile)
+            if scanTile.trackID and scanTile.trackID ~= curTrackID then
+                prevTrackID, curTrackID = curTrackID, scanTile.trackID
+            end
+            return (scanTile:isTrackOccupied() and not passed[scanTile.trackID]) or (scanTile:isSwitch() and not scanTile:isTrackReserved())
+        end)
+        -- The moment of truth. Did we catch the rabbit?
+        local foundTile = follower:getTile()
+        local track = foundTile:getTrack()
+        if not track or not track.occupied or passed[track.id] then
+            -- A free switch, the end of the tracks, or a switch on a track which has been passed already.
+            return nil
         end
-        return scanTile:isTrackOccupied() or (scanTile:isSwitch() and not scanTile:isTrackReserved())
-    end)
-    -- The moment of truth. Did we catch the rabbit?
-    local foundTile = follower:getTile()
-    local track = foundTile:getTrack()
-    --_Log.write(string.format("Landed on tile %s, track: %s", foundTile:getLocation(), foundTile:getTrack()))
-    if not track then
-        return nil
-    end
-    local timetableIDs = track:getTimetables()
-    if #timetableIDs == 0 then
-        -- Only vehicles without a timetable (`"none"`), or no vehicles at all.
-        return track:getTimetable()
-    end
-    -- More than one train can be counted on the track: two trains on one block section,
-    -- or a train which has left the track while some of its axles are still counted there.
-    -- A train known to be coming through the track goes first, then a train whose front is not known.
-    -- The trains leaving through the exit are not approaching it.
-    local unknown = nil
-    for i, timetableID in ipairs(timetableIDs) do
-        local head = _Obj.trainTracker:getHead(timetableID)
-        if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
-            return timetableID
-        elseif not head then
-            unknown = unknown or timetableID
+        local timetableIDs = _MapIndex:getTrainsOnTrack(track)
+        if #timetableIDs == 0 then
+            -- Only vehicles without a timetable (`"none"`), and no train they could belong to.
+            return track:getTimetable()
         end
+        -- More than one train can be counted on the track: two trains on one block section,
+        -- or a train which has left the track while some of its axles are still counted there.
+        -- A train known to be coming through the track goes first, then a train whose front is not known.
+        -- The trains leaving through the exit are not approaching it.
+        local unknown = nil
+        for i, timetableID in ipairs(timetableIDs) do
+            local head = _Obj.trainTracker:getHead(timetableID)
+            if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
+                return timetableID
+            elseif not head then
+                unknown = unknown or timetableID
+            end
+        end
+        if unknown then
+            return unknown
+        end
+        passed[track.id] = true
     end
-    return unknown
 end
 
 ---Returns `true` if the given train, found by the scan of an exit, is leaving through that exit instead of approaching it.

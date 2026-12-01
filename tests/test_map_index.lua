@@ -7,11 +7,11 @@ local MapIndex = require("lua.MapIndex")
 -- but `D1` belongs to the station, and `ItA` has a shunting target, only on the line schematic, which comes second in the list.
 local schematics = {
 	Kot = {index = {
-		stations = {["Kotuń"] = {}},
+		stations = {["Kotuń"] = {}}, boundaries = {}, exits = {},
 		tracks = {Kot_It1 = {stationID = "Kotuń", shuntTarget = {}}, D1 = {}, ItA = {}},
 	}},
 	["Kot-Sdl"] = {index = {
-		stations = {},
+		stations = {}, boundaries = {}, exits = {},
 		tracks = {D1 = {stationID = "Kotuń"}, ItA = {shuntTarget = {}}, line = {}},
 	}},
 }
