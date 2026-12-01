@@ -63,9 +63,9 @@ function _LoadSchematics(schematicID)
 			end
 			_LoadSchematic(schematicData)
 		else
-			-- Load all schematics.
-			for shortcut, schematicData in pairs(projData.stations) do
-				_LoadSchematic(schematicData)
+			-- Load all schematics, in the order of their shortcuts, so that the objects are registered in the same order each time.
+			for i, shortcut in ipairs(_Utils.tableGetSortedKeys(projData.stations)) do
+				_LoadSchematic(projData.stations[shortcut])
 			end
 		end
 		-- The map index refers to the tiles of the schematics, so it is generated again after any of them has been reloaded.

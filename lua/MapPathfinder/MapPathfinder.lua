@@ -38,10 +38,15 @@ function MapPathfinder:new(start, target)
     -- multiple times from different directions (for example, if we are turning around at the next station and have to backtrack a bit).
     --
     -- `prev` determines the previous entry in the table, used for tracing the route back at the end.
-    ---@alias MapPathfinderEntry {cost: {base: number, total: number}, explored: boolean, prev: {schematic: Schematic, exit: string, exitOut: string}?}
+    --
+    -- `order` is the number of the entry in the order the entries have been set. Of the entries with the same cost, the one set first
+    -- is explored first, so that the search does not depend on the order in which `pairs()` goes through the schematics, which changes from run to run.
+    ---@alias MapPathfinderEntry {cost: {base: number, total: number}, explored: boolean, prev: {schematic: Schematic, exit: string, exitOut: string}?, order: integer?}
     ---@type table<Schematic, table<string, MapPathfinderEntry>>
     self.schematics = {}
     self.targetInboundExit = nil -- Stores the inbound exit of the target schematic after pathfinding is complete.
+    ---The number of entries set so far, see `MapPathfinderEntry.order`.
+    self.entryCount = 0
 end
 
 ---Returns a pathfinder entry for the specified combination of schematic and its inbound exit, or `nil` if it is not there.
@@ -59,8 +64,21 @@ end
 ---@param exit string? The schematic's inbound exit to be saved into.
 ---@param entry MapPathfinderEntry The pathfinder entry to be saved.
 function MapPathfinder:setEntry(schematic, exit, entry)
+    self.entryCount = self.entryCount + 1
+    entry.order = self.entryCount
     self.schematics[schematic] = self.schematics[schematic] or {}
     self.schematics[schematic][exit or ""] = entry
+end
+
+---Returns whether the first entry goes before the second one: it costs less, or the same and has been set earlier.
+---@param a MapPathfinderEntry The first entry.
+---@param b MapPathfinderEntry The second entry.
+---@return boolean
+local function isBefore(a, b)
+    if a.cost.total ~= b.cost.total then
+        return a.cost.total < b.cost.total
+    end
+    return a.order < b.order
 end
 
 ---Sets the starting inbound exit for the starting schematic for this Map Pathfinder.
@@ -172,8 +190,10 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         return
     end
     -- Get all directions we can go towards
+    -- The exits are taken in the order of their IDs, so that of the ways with the same cost, the same one is kept each time.
     local exits = schematic.index:getExits()
-    for exit, tile in pairs(exits) do
+    for i, exit in ipairs(_Utils.tableGetSortedKeys(exits)) do
+        local tile = exits[exit]
         local nextTile = tile:getWarpDestination()
         local nextSchematic = nextTile and nextTile.schematic
         local nextExit = nextTile and nextTile.warpID -- Inbound exit on the next schematic
@@ -213,7 +233,7 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
     entry.explored = true
 end
 
----Returns the next unexplored pair (schematic, its inbound exit) with the lowest cost.
+---Returns the next unexplored pair (schematic, its inbound exit) with the lowest cost, the one set first of equal ones.
 ---If there are no entries left to explore, returns `nil, nil`.
 ---@private
 ---@return Schematic?, string?
@@ -221,7 +241,7 @@ function MapPathfinder:getNextUnexploredSchematic()
     local lowestSchematic, lowestExit, lowestEntry = nil, nil, nil
     for schematic, entries in pairs(self.schematics) do
         for exit, entry in pairs(entries) do
-            if not entry.explored and (not lowestEntry or entry.cost.total < lowestEntry.cost.total) then
+            if not entry.explored and (not lowestEntry or isBefore(entry, lowestEntry)) then
                 lowestSchematic, lowestExit, lowestEntry = schematic, exit ~= "" and exit or nil, entry
             end
         end
@@ -317,11 +337,18 @@ end
 function MapPathfinder:examine()
     _Log.write(string.format("State of MapPathfinder from %s to %s:", self.start.shortcut, self.target.shortcut))
     _Log.write("- Schematics:")
+    -- In the order the entries have been set, so that the log is the same each time.
+    local list = {}
     for schematic, entries in pairs(self.schematics) do
         for exitIn, entry in pairs(entries) do
-            local prevText = entry.prev and string.format("%s(%s)", entry.prev.schematic.shortcut, entry.prev.exit) or "none"
-            _Log.write(string.format("  - %s(%s) -> cost: %s, explored: %s, prev: %s", schematic.shortcut, exitIn, entry.cost.total, entry.explored, prevText))
+            table.insert(list, {schematic = schematic, exitIn = exitIn, entry = entry})
         end
+    end
+    table.sort(list, function(a, b) return a.entry.order < b.entry.order end)
+    for i, item in ipairs(list) do
+        local entry = item.entry
+        local prevText = entry.prev and string.format("%s(%s)", entry.prev.schematic.shortcut, entry.prev.exit) or "none"
+        _Log.write(string.format("  - %s(%s) -> cost: %s, explored: %s, prev: %s", item.schematic.shortcut, item.exitIn, entry.cost.total, entry.explored, prevText))
     end
 end
 

@@ -268,4 +268,44 @@ T.test("real tiles: a loop passing the same crossing twice", function()
 	assert(crossings == 2, "crossing should be passed twice, got " .. crossings)
 end)
 
+T.test("of the entries with the same cost, the one set first is explored first, not the one `pairs()` gives", function()
+	-- Many tiles, which `pairs()` goes through in an order of their addresses, which changes from run to run.
+	local pathfinder = setmetatable({tiles = {}, entryCount = 0}, {__index = Pathfinder})
+	local tiles = {}
+	for i = 1, 50 do
+		tiles[i] = {}
+		pathfinder:setEntry(tiles[i], 3, {cost = {total = 10}, explored = false})
+	end
+	-- A cheaper entry set last still goes first.
+	local cheap = {}
+	pathfinder:setEntry(cheap, 3, {cost = {total = 5}, explored = false})
+	local tile = pathfinder:getNextUnexploredTile()
+	assert(tile == cheap)
+	pathfinder.tiles[cheap][3].explored = true
+	for i = 1, 50 do
+		tile = pathfinder:getNextUnexploredTile()
+		assert(tile == tiles[i], "entry " .. i)
+		pathfinder.tiles[tile][3].explored = true
+	end
+	-- The best direction of a tile is chosen the same way.
+	local crossing = {}
+	pathfinder:setEntry(crossing, 7, {cost = {total = 10}, explored = false})
+	pathfinder:setEntry(crossing, 1, {cost = {total = 10}, explored = false})
+	assert(pathfinder:getBestDirFrom(crossing) == 7)
+end)
+
+T.test("the map pathfinder explores the schematics with the same cost in the order they have been reached", function()
+	local pathfinder = setmetatable({schematics = {}, entryCount = 0}, {__index = MapPathfinder})
+	local schematics = {}
+	for i = 1, 50 do
+		schematics[i] = {shortcut = "S" .. i}
+		pathfinder:setEntry(schematics[i], "E", {cost = {total = 3}, explored = false})
+	end
+	for i = 1, 50 do
+		local schematic, exit = pathfinder:getNextUnexploredSchematic()
+		assert(schematic == schematics[i] and exit == "E", "schematic " .. i)
+		pathfinder:getEntry(schematic, exit).explored = true
+	end
+end)
+
 T.finish()

@@ -382,7 +382,9 @@ end
 ---The reason why we're not doing this in the blockade itself is that the station entrance semaphores are not considered part of the blockade.
 function SchematicIndex:generateSemaphoreNextDefaults()
     _Log.write("Generating next semaphore defaults...")
-    for semaphoreID, tile in pairs(self.semaphores) do
+    -- In the order of the IDs, so that the log is the same each time.
+    for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.semaphores)) do
+        local tile = self.semaphores[semaphoreID]
         local semaphore = _Obj:assertGetSemaphore(semaphoreID)
         if not tile:isSemaphoreControllable() and semaphore.nextFromData == nil then
             _Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO)
