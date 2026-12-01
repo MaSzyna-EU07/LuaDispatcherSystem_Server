@@ -48,7 +48,7 @@ end
 ---@return boolean
 function Overtaking.hasSideTrack(schematic)
     for name, station in pairs(schematic.index.stations) do
-        if #_Utils.tableGetSortedKeys(station.tracks) > 1 then
+        if _Utils.tableCountKeys(station.tracks) > 1 then
             return true
         end
     end
@@ -82,21 +82,6 @@ function Overtaking.getCommonWay(after1, after2)
     return distance, schematics
 end
 
----Joins two lists of schematics.
----@param a Schematic[]
----@param b Schematic[]
----@return Schematic[]
-local function join(a, b)
-    local result = {}
-    for i, schematic in ipairs(a) do
-        table.insert(result, schematic)
-    end
-    for i, schematic in ipairs(b) do
-        table.insert(result, schematic)
-    end
-    return result
-end
-
 ---@class OvertakingCandidate
 ---@field timetable Timetable The timetable of the train behind.
 ---@field advantage number How many seconds sooner it would get to the place where it could pass next.
@@ -127,7 +112,7 @@ function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distanc
             if way then
                 local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
                 local slowTime = Overtaking.getRunningTime(timetable, distance + common)
-                    + Overtaking.getStoppingTime(timetable, join({schematic}, commonSchematics))
+                    + Overtaking.getStoppingTime(timetable, _Utils.tableAdd({schematic}, commonSchematics))
                 local fastToStation = Overtaking.getRunningTime(other, way.distance) + Overtaking.getStoppingTime(other, way.schematics)
                 local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
                 table.insert(candidates, {timetable = other, advantage = slowTime - fastTime, expected = _CurrentTime:getInt() + fastToStation})

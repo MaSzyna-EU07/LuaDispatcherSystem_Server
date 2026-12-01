@@ -32,6 +32,7 @@ local schematic = {
 		getTrackDistance = function(_, id1, id2) return math.abs(rows[id1] - rows[id2]) end,
 		semaphoresBeforeEntrance = {},
 	},
+	getPathTarget = function(self, id) return self.index:getTrack(id).trainTarget end,
 	pathfind = function(_, from, to) return not blocked[to] and {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = {}}} or nil end,
 	pathfindTiles = function(_, from, target) return not blocked[target.target] and {{semaphore = from.semaphore, route = from.semaphore .. "->" .. target.target, speed = 100, trackList = {}}} or nil end,
 	dispatchItineraries = function(_, itineraries)

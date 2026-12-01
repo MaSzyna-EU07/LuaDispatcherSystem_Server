@@ -141,9 +141,6 @@ end
 function _NextTimeTick()
 	_Com.nextTick()
 	_Ticks = _Ticks + 1
-	if _Ticks % 15 == 0 then
-		--_PrintDiagnostics()
-	end
 end
 
 function _CreateLoopEvent(name, func, delay, randomDelay)
@@ -165,16 +162,6 @@ function _DoCallback(name, ...)
 	if _Callbacks[name] then
 		for i, func in ipairs(_Callbacks[name]) do
 			func(...)
-		end
-	end
-end
-
-function _PrintDiagnostics()
-	_Log.write("Semaphore assignments:")
-	for i, trackID in ipairs(_Obj:getTrackList()) do
-		local track = _Obj:assertGetTrack(trackID)
-		if track.semaphore then
-			_Log.write(string.format("%s -> %s", trackID, track.semaphore.id))
 		end
 	end
 end

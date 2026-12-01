@@ -502,8 +502,9 @@ function DispatcherTrain:dispatchStep()
         itineraries = self:findRouteToAlternativeTrack(resumeTile, self.step + 1)
     else
         itineraries = self:findRoute(resumeTile, nextStep.tile)
-        if itineraries and self:isSlowerThanBest(itineraries, resumeTile, nextStep.tile) then
-            local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)
+        local best = itineraries and self:findRoute(resumeTile, nextStep.tile, true)
+        if best and self:isSlower(itineraries, best) then
+            local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile, best)
             if not allowed then
                 _Log.write(string.format("Train %s waits for its best route to %s: %s", id, nextStep.tile:getLocation(), reason), Severity.INFO)
                 return false
@@ -530,38 +531,24 @@ function DispatcherTrain:dispatchStep()
 end
 
 ---Returns the route from the current step to the given tile, or `nil` if it cannot be set now.
+---With `ignoreOccupied`, returns the best route, as if no track was occupied or reserved, or `nil` if there is none.
 ---@private
 ---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
 ---@param tile Tile The tile to find the route to.
+---@param ignoreOccupied boolean? Whether the occupied and reserved tracks can be used.
 ---@return Itinerary[]?
-function DispatcherTrain:findRoute(resumeTile, tile)
+function DispatcherTrain:findRoute(resumeTile, tile, ignoreOccupied)
     if resumeTile then
         -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
         -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
-        local trackInfo = self.schematic.index:getTrack(tile.trackID)
-        local target = trackInfo and trackInfo.trainTarget
-        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN)
+        local target = self.schematic:getPathTarget(tile.trackID, PathMode.TRAIN)
+        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied)
     end
     -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
     -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
     -- `:plan()` leaves no step without a track in a plan of more than one step.
     local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
-    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, nil, self:getHead(), self:canReverseOn(trackID))
-end
-
----Returns the best route from the current step to the given tile, as if no track was occupied or reserved, or `nil` if there is none.
----@private
----@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
----@param tile Tile The tile to find the route to.
----@return Itinerary[]?
-function DispatcherTrain:findBestRoute(resumeTile, tile)
-    if resumeTile then
-        local trackInfo = self.schematic.index:getTrack(tile.trackID)
-        local target = trackInfo and trackInfo.trainTarget
-        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, true)
-    end
-    local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
-    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, true, self:getHead(), self:canReverseOn(trackID))
+    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID))
 end
 
 ---Returns the lowest speed of the given route.
@@ -575,15 +562,13 @@ local function getRouteSpeed(itineraries)
     return speed
 end
 
----Returns whether the given route from the current step to the given tile is slower than the best one, which is taken now.
+---Returns whether the given route is slower than the best one: its lowest speed is lower.
 ---@private
 ---@param itineraries Itinerary[] The route which can be set now.
----@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
----@param tile Tile The tile the route leads to.
+---@param best Itinerary[] The best route, see `:findRoute()`.
 ---@return boolean
-function DispatcherTrain:isSlowerThanBest(itineraries, resumeTile, tile)
-    local best = self:findBestRoute(resumeTile, tile)
-    return best ~= nil and getRouteSpeed(itineraries) < getRouteSpeed(best)
+function DispatcherTrain:isSlower(itineraries, best)
+    return getRouteSpeed(itineraries) < getRouteSpeed(best)
 end
 
 ---Returns whether this train may take a worse way than the best one to the given tile now: another station track, or a slower route.
@@ -594,15 +579,16 @@ end
 ---@private
 ---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
 ---@param tile Tile The tile of the next step.
+---@param best Itinerary[]? The best route to that tile, if it has been found already.
 ---@return boolean, string?
-function DispatcherTrain:mayTakeWorseWay(resumeTile, tile)
+function DispatcherTrain:mayTakeWorseWay(resumeTile, tile, best)
     local step = self.steps[self.step]
     local near, reason = self:isNear()
     if not near then
         step.waitingSince = nil
         return false, reason
     end
-    local best = self:findBestRoute(resumeTile, tile)
+    best = best or self:findRoute(resumeTile, tile, true)
     local passing = best and self:getPassingTrain(best)
     if not passing then
         step.waitingSince = nil

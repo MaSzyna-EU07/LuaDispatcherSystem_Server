@@ -98,13 +98,12 @@ end
 function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse)
 	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO)
 	local track1Info = self.index:getTrack(track1)
-	local track2Info = self.index:getTrack(track2)
-	if not track1Info or not track2Info then
+	if not track1Info or not self.index:getTrack(track2) then
 		self:say("Failed: Not all tracks exist", Severity.FAIL)
 		-- If any of the tracks doesn't exist, we're out.
 		return nil
 	end
-	local target = mode == PathMode.TRAIN and track2Info.trainTarget or track2Info.shuntTarget
+	local target = self:getPathTarget(track2, mode)
 	if not target then
 		self:say("Failed: Target point not found", Severity.FAIL)
 		-- We cannot pathfind there.
@@ -124,6 +123,23 @@ function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowRev
 	return nil
 end
 
+---Returns the tile of the given track which a path in the given mode leads to: its train target or its shunting target.
+---A train path never leads to a shunting target: trains ignore the shunting signals, so the train would go on past it.
+---Returns `nil` if the track is not on this schematic or has no such target.
+---@param trackID string The track ID.
+---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
+---@return Tile?
+function Schematic:getPathTarget(trackID, mode)
+	local trackInfo = self.index:getTrack(trackID)
+	if not trackInfo then
+		return nil
+	end
+	if mode == PathMode.TRAIN then
+		return trackInfo.trainTarget
+	end
+	return trackInfo.shuntTarget
+end
+
 ---Returns `true` if a path can be found between two given tracks on this schematic with the given path mode.
 ---Unlike `:pathfind()`, no itineraries are generated, so this check can be used freely for planning.
 ---@param track1 string? The ID of the first track to pathfind from.
@@ -135,12 +151,8 @@ end
 ---@return boolean
 function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowReverse)
 	local track1Info = track1 and self.index:getTrack(track1)
-	local track2Info = track2 and self.index:getTrack(track2)
-	if not track1Info or not track2Info then
-		return false
-	end
-	local target = mode == PathMode.TRAIN and track2Info.trainTarget or track2Info.shuntTarget
-	if not target then
+	local target = track2 and self:getPathTarget(track2, mode)
+	if not track1Info or not target then
 		return false
 	end
 	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do

@@ -308,8 +308,8 @@ end
 ---@param move RunAroundMove The move.
 function RunAround:setRoute(move)
     local startTile = self.schematic.index:getSemaphore(move.start)
-    local trackInfo = self.schematic.index:getTrack(move.target)
-    local itineraries = startTile and trackInfo and self.schematic:pathfindTiles(startTile, trackInfo.shuntTarget, PathMode.SHUNT)
+    local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
+    local itineraries = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT)
     if not itineraries then
         return
     end

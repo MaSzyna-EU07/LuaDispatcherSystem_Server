@@ -99,16 +99,26 @@ function _ResolveSemaphore(semaphore)
 	return semaphore
 end
 
+---Returns the given list as a string, with its items converted by the given function and separated by commas.
+---If the list is empty, returns `"none"`.
+---@generic T
+---@param list T[] The list.
+---@param toStr fun(item: T): string The function which converts an item.
+---@return string
+local function strList(list, toStr)
+	local strs = {}
+	for i, item in ipairs(list) do
+		strs[i] = toStr(item)
+	end
+	return #strs > 0 and table.concat(strs, ", ") or "none"
+end
+
 ---Returns a string list of track IDs from the given track list.
 ---If no tracks are in the list, returns `"none"`.
 ---@param tracks Track[] The list of tracks to fetch IDs from.
 ---@return string
 function _StrTrackList(tracks)
-	local str = "none"
-	for i, track in ipairs(tracks) do
-		str = (i == 1 and "" or (str .. ", ")) .. track.id
-	end
-	return str
+	return strList(tracks, function(track) return track.id end)
 end
 
 ---Returns a string list of semaphore IDs from the given semaphore list.
@@ -116,11 +126,7 @@ end
 ---@param semaphores Semaphore[] The list of semaphores to fetch IDs from.
 ---@return string
 function _StrSemaphoreList(semaphores)
-	local str = "none"
-	for i, semaphore in ipairs(semaphores) do
-		str = (i == 1 and "" or (str .. ", ")) .. semaphore.id
-	end
-	return str
+	return strList(semaphores, function(semaphore) return semaphore.id end)
 end
 
 ---Returns a string list of tile locations from the given tile list.
@@ -128,11 +134,7 @@ end
 ---@param tiles Tile[] The list of tiles to fetch the locations from.
 ---@return string
 function _StrTileList(tiles)
-	local str = "none"
-	for i, tile in ipairs(tiles) do
-		str = (i == 1 and "" or (str .. ", ")) .. tile:getLocation()
-	end
-	return str
+	return strList(tiles, function(tile) return tile:getLocation() end)
 end
 
 local asciiInput = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"

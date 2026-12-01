@@ -538,12 +538,6 @@ function SchematicIndex:getExits()
     return self.exits
 end
 
----Returns the list of neighbor schematics based on this schematic's exits.
----@return table<string, NeighborSchematicIndexData>
-function SchematicIndex:getNeighborSchematics()
-    return self.neighborSchematics
-end
-
 ---Returns routing information for this schematic between two exits.
 ---If one or both of these exits do not exist, returns `nil`.
 ---@param exitIn string The inbound exit to check its route from.
@@ -561,15 +555,6 @@ end
 function SchematicIndex:assertGetRoutingInfo(exitIn, exitOut)
 	local routingInfo = assert(self:getRoutingInfo(exitIn, exitOut), string.format("Attempted to get routing info for an invalid pair of exits: %s -> %s", tostring(exitIn), tostring(exitOut)))
     return routingInfo
-end
-
----Returns a tile that is in the specified station and track on this schematic.
----Returns `nil` if such tile doesn't exist.
----@param station string The station name.
----@param track string The track name.
----@return Tile?
-function SchematicIndex:getTileForStationAndTrack(station, track)
-    return self.stations[station] and self.stations[station].tracks[track]
 end
 
 ---Returns the tile location or `"none"` when the tile doesn't exist.

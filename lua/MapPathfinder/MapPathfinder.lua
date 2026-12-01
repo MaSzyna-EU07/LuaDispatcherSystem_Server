@@ -93,6 +93,7 @@ function MapPathfinder:setMode(mode)
 end
 
 ---Sets whether this MapPathfinder is for an electric train. If so, it will not pathfind through non-electrified tiles.
+---TODO: Not used yet. The electrification of the tiles is not checked, and whether a train uses the overhead line cannot be detected yet.
 ---@param electrified boolean The electrification mode to be set.
 function MapPathfinder:setElectrified(electrified)
     self.electrified = electrified

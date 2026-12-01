@@ -75,13 +75,7 @@ end
 function Blockade:occupyBlock(n)
     self:say("Block " .. n .. " : occupied", Severity.INFO)
     self.occupiedBlocks[n] = true
-    if self.direction == BlockadeDirection.FORWARD then
-        self:setSemaphoreForBlock(n, Speed.STOP, n == 1 and Speed.STOP or Speed.DIM)
-    elseif self.direction == BlockadeDirection.BACKWARD then
-        self:setSemaphoreForBlock(n, n == #self.blocks and Speed.STOP or Speed.DIM, Speed.STOP)
-    elseif self.direction == BlockadeDirection.OFF then
-        self:setSemaphoreForBlock(n, n == #self.blocks and Speed.STOP or Speed.DIM, n == 1 and Speed.STOP or Speed.DIM)
-    end
+    self:setBlockSignals(n, Speed.STOP)
 end
 
 ---Marks the n-th block in this blockade as freed.
@@ -89,12 +83,21 @@ end
 function Blockade:freeBlock(n)
     self:say("Block " .. n .. " : freed", Severity.INFO)
     self.occupiedBlocks[n] = nil
+    self:setBlockSignals(n, math.huge)
+end
+
+---Sets the semaphores of the n-th block in this blockade to the given speed, in the directions the blockade lets the trains go.
+---In the other directions, they are dimmed, except the semaphores at the ends of the blockade.
+---@private
+---@param n integer The block index.
+---@param speed number The speed: `Speed.STOP` for an occupied block, `math.huge` for a free one.
+function Blockade:setBlockSignals(n, speed)
     if self.direction == BlockadeDirection.FORWARD then
-        self:setSemaphoreForBlock(n, math.huge, n == 1 and math.huge or Speed.DIM)
+        self:setSemaphoreForBlock(n, speed, n == 1 and speed or Speed.DIM)
     elseif self.direction == BlockadeDirection.BACKWARD then
-        self:setSemaphoreForBlock(n, n == #self.blocks and math.huge or Speed.DIM, math.huge)
+        self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, speed)
     elseif self.direction == BlockadeDirection.OFF then
-        self:setSemaphoreForBlock(n, n == #self.blocks and math.huge or Speed.DIM, n == 1 and math.huge or Speed.DIM)
+        self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, n == 1 and speed or Speed.DIM)
     end
 end
 

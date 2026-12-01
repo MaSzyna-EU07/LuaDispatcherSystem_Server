@@ -24,13 +24,6 @@ function Dispatcher:new(schematic)
     _CreateCallback("station_" .. schematic.shortcut, function() self:tick() end)
 end
 
----Returns the index for this dispatcher's schematic.
----@private
----@return SchematicIndex
-function Dispatcher:getSchematicIndex()
-    return self.schematic.index
-end
-
 ---Returns the list of stations this dispatcher should handle.
 ---@private
 ---@return Station[]
@@ -68,7 +61,6 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     -- Set up an expedition for the train.
     -- The scan stops at the first unreserved switch, as that's the switch the train may go a different direction in
     -- (we're basically not guaranteed the train will go towards our schematic specifically).
-    --_Log.write(string.format("Starting from tile %s", tile:getLocation()))
     local follower = TrackFollower(tile, _Dir.invertDir(dir))
     -- Abort the scan if the switch is switched the other way, so we don't "slide" into another path.
     follower:setSwitchForceStop(true)

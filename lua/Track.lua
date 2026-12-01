@@ -115,7 +115,6 @@ function Track:free()
 	-- Display a stop signal, if Ms2 is displayed, unless this track belongs to an earlier route of the semaphore (see `:busy()`).
 	if self.semaphore and self.semaphore:getDisplayedSpeed() == Speed.MS2 then
 		self:shutSemaphore()
-		self:setSemaphore()
 	end
 	self:setSemaphore()
 	self:call("free")
