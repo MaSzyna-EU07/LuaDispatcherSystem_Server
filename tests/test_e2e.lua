@@ -13,7 +13,6 @@ local Protocol = require("lua.core.Protocol")
 
 local serverCom = dofile(SERVER .. "/lua/main_communication.lua")
 local clientCom = dofile(CLIENT .. "/communication.lua")
-package.loaded["Station"] = require("lua.core.class"):derive("Station") -- needs LÖVE
 local Objects = require("Objects")
 local State = require("lua.core.Enums.TimetableStopState")
 
