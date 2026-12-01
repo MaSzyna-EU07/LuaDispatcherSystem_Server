@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local StationTrackPicker = require("lua.StationTrackPicker")
 local Overtaking = require("lua.Overtaking")
+local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 
@@ -14,7 +15,8 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
 ---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
 ---`hold` is set when the train waits on this step to let a faster train pass, see `Overtaking`.
----@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, hold: TrainHold?}
+---`waitingSince` is set while the train waits for the best way out of this step to be cleared by a passing train, see `:mayTakeWorseWay()`.
+---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, hold: TrainHold?, waitingSince: number?}
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
 ---@class TrainHold
@@ -31,6 +33,13 @@ local DEPARTURE_LEAD = 60
 ---Trains disappear for a moment between the controlled tracks, e.g. when passing a track without a track circuit.
 ---The simulation time is known with a minute precision, so the actual time is 1-2 minutes.
 local APPROACH_TIMEOUT = 120
+---A worse way than the best one (another station track, or a slower route) is taken only by a train which has at most this many semaphores
+---left to the entrance semaphore of the schematic, including it. A train farther away waits, as the best way may be cleared before it comes.
+---With 2, the route is set before the train passes the semaphore which shows the aspect of the entrance semaphore in advance.
+local NEAR_SEMAPHORES = 2
+---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
+---A train which does not fit on the track it stops on never clears the tracks behind it.
+local PASSING_WAIT = 60
 
 ---Creates a train to be dispatched through a schematic. Call `:plan()` to make its plan.
 ---@param schematic Schematic The schematic the train is dispatched through.
@@ -125,7 +134,7 @@ function DispatcherTrain:planOvertaking()
         return
     end
     local exitIn = self.approachExit
-    local way = exitIn and Overtaking.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
+    local way = exitIn and TrainWays.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
     local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
     local distance = way and way.distance or (info and info.semaphores) or 1
     local decision = Overtaking.decide(self.timetable, self.schematic, exitIn, exitOut, distance)
@@ -215,7 +224,7 @@ function DispatcherTrain:isHeld(hold)
                 _Log.write(text, Severity.INFO)
                 _Com.notify(text, NotificationColor.ORANGE)
             elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
-                or Overtaking.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
+                or TrainWays.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
                 -- Still coming, or on this station. A train whose front is not known for a moment is waited for too.
                 return true, string.format("waiting for %s to pass", hold.by)
             end
@@ -484,9 +493,22 @@ function DispatcherTrain:dispatchStep()
     local nextStep = self.steps[self.step + 1]
     if nextStep.entry and self:isTrackTaken(nextStep.tile) then
         -- The train is not held by another one standing on its track, if another track of that station is free.
+        local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)
+        if not allowed then
+            _Log.write(string.format("Train %s waits for track %s of station %s: %s", id, tostring(nextStep.tile.stationTrack), nextStep.entry.name, reason), Severity.INFO)
+            return false
+        end
         itineraries = self:findRouteToAlternativeTrack(resumeTile, self.step + 1)
     else
         itineraries = self:findRoute(resumeTile, nextStep.tile)
+        if itineraries and self:isSlowerThanBest(itineraries, resumeTile, nextStep.tile) then
+            local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)
+            if not allowed then
+                _Log.write(string.format("Train %s waits for its best route to %s: %s", id, nextStep.tile:getLocation(), reason), Severity.INFO)
+                return false
+            end
+            _Log.write(string.format("Train %s takes a slower route to %s, as the best one is taken", id, nextStep.tile:getLocation()), Severity.INFO)
+        end
     end
     if not itineraries then
         _Log.write("Could not find the path!")
@@ -524,6 +546,127 @@ function DispatcherTrain:findRoute(resumeTile, tile)
     -- `:plan()` leaves no step without a track in a plan of more than one step.
     local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
     return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, nil, self:getHead(), self:canReverseOn(trackID))
+end
+
+---Returns the best route from the current step to the given tile, as if no track was occupied or reserved, or `nil` if there is none.
+---@private
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param tile Tile The tile to find the route to.
+---@return Itinerary[]?
+function DispatcherTrain:findBestRoute(resumeTile, tile)
+    if resumeTile then
+        local trackInfo = self.schematic.index:getTrack(tile.trackID)
+        local target = trackInfo and trackInfo.trainTarget
+        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, true)
+    end
+    local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
+    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, true, self:getHead(), self:canReverseOn(trackID))
+end
+
+---Returns the lowest speed of the given route.
+---@param itineraries Itinerary[] The route.
+---@return number
+local function getRouteSpeed(itineraries)
+    local speed = math.huge
+    for i, itinerary in ipairs(itineraries) do
+        speed = math.min(speed, itinerary.speed)
+    end
+    return speed
+end
+
+---Returns whether the given route from the current step to the given tile is slower than the best one, which is taken now.
+---@private
+---@param itineraries Itinerary[] The route which can be set now.
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param tile Tile The tile the route leads to.
+---@return boolean
+function DispatcherTrain:isSlowerThanBest(itineraries, resumeTile, tile)
+    local best = self:findBestRoute(resumeTile, tile)
+    return best ~= nil and getRouteSpeed(itineraries) < getRouteSpeed(best)
+end
+
+---Returns whether this train may take a worse way than the best one to the given tile now: another station track, or a slower route.
+---It may, if it is near the schematic (see `NEAR_SEMAPHORES`) and the best way will not be cleared soon by itself.
+---The best way is cleared soon if it is taken only by trains passing through it: their fronts are on other tracks.
+---They are waited for up to `PASSING_WAIT` seconds. A track reserved for a route, or a train standing on it, does not clear soon.
+---Returns the reason as the second value if the train may not take a worse way.
+---@private
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param tile Tile The tile of the next step.
+---@return boolean, string?
+function DispatcherTrain:mayTakeWorseWay(resumeTile, tile)
+    local step = self.steps[self.step]
+    local near, reason = self:isNear()
+    if not near then
+        step.waitingSince = nil
+        return false, reason
+    end
+    local best = self:findBestRoute(resumeTile, tile)
+    local passing = best and self:getPassingTrain(best)
+    if not passing then
+        step.waitingSince = nil
+        return true
+    end
+    local now = _CurrentTime:getInt()
+    step.waitingSince = step.waitingSince or now
+    if now - step.waitingSince >= PASSING_WAIT then
+        _Log.write(string.format("Train %s does not wait for %s to clear its best way any longer", self.timetable.id, passing), Severity.INFO)
+        return true
+    end
+    return false, string.format("%s is clearing the best way", passing)
+end
+
+---Returns whether this train is on this schematic, or has at most `NEAR_SEMAPHORES` semaphores left to its entrance semaphore, including it.
+---An approaching train whose distance cannot be measured, e.g. because the switches of the station before do not lead its way yet, is not near.
+---Returns the reason as the second value if the train is not near.
+---@private
+---@return boolean, string?
+function DispatcherTrain:isNear()
+    if not self.approachExit or self.entered or self.step > 1 then
+        return true
+    end
+    local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
+    if not distance then
+        return false, "the distance of the train is not known"
+    end
+    if distance + 1 > NEAR_SEMAPHORES then
+        return false, string.format("the train is still %s semaphores away", distance + 1)
+    end
+    return true
+end
+
+---Returns the timetable ID of a train passing through the given route, if the route is taken only by trains passing through it.
+---A train is passing through a track if its front is on another track. Returns `nil` if the route is taken by anything else,
+---e.g. it is reserved, or a train whose front is not known or which stands on it, or if it is not taken at all.
+---@private
+---@param itineraries Itinerary[] The route.
+---@return string?
+function DispatcherTrain:getPassingTrain(itineraries)
+    local passing = nil
+    for i, itinerary in ipairs(itineraries) do
+        for j, trackID in ipairs(itinerary.trackList) do
+            local track = _Obj:getTrack(trackID)
+            if track and track.reserved then
+                return nil
+            end
+            if track and track.occupied then
+                local names = self.schematic:getTrainsOnTrack(track)
+                if #names == 0 then
+                    return nil
+                end
+                for k, name in ipairs(names) do
+                    if name ~= self.timetable.id then
+                        local head = _Obj.trainTracker:getHead(name)
+                        if not head or head.track == track.id then
+                            return nil
+                        end
+                        passing = name
+                    end
+                end
+            end
+        end
+    end
+    return passing
 end
 
 ---Returns whether the track of the given tile is taken by something else than this train: occupied, or reserved for another route.

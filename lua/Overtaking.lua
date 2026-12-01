@@ -1,4 +1,4 @@
-local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 
 ---Decides whether a slow train should wait on a side track of a station, so that a faster train behind it can pass it.
@@ -55,148 +55,6 @@ function Overtaking.hasSideTrack(schematic)
     return false
 end
 
----Returns the way of the given train from the given exit to its final station, through the schematics as a whole.
----Returns `nil` if there is no such way.
----@param timetable Timetable The timetable of the train.
----@param schematic Schematic The schematic the train enters.
----@param exitIn string The exit it enters that schematic through.
----@return MapPath?
-function Overtaking.getMapPath(timetable, schematic, exitIn)
-    local target = _MapIndex:getSchematicForStation(timetable:getFinalStationName())
-    if not target then
-        return nil
-    end
-    local pathfinder = MapPathfinder(schematic, target)
-    pathfinder:setInboundExit(exitIn)
-    return pathfinder:findPath()
-end
-
----Returns the number of semaphores on the way through the given node of a map path, or `nil` if it is not known.
----@param node MapPathNode The node.
----@return integer?
-local function getNodeSemaphores(node)
-    local info = node.exitIn and node.exitOut and node.schematic.index:getRoutingInfo(node.exitIn, node.exitOut)
-    return info and info.semaphores
-end
-
----@class OvertakingWay
----@field distance integer The number of semaphores from the front of the train to the exit of the station it leaves it through.
----@field schematics Schematic[] The schematics the train goes through on that way, including the station.
----@field after MapPath The rest of its way after the station, through the schematics as a whole.
-
----@class OvertakingPosition
----@field tile Tile A tile of the track the front of the train is on.
----@field dir integer The direction the train goes on that tile.
-
----Returns where the front of the given train may be and which way it may be going.
----If its front and direction are known, that is the only position. Otherwise, e.g. when the train has not moved since it got its timetable,
----each tile of a track it is on is taken in both directions of that track, as one of them is the way it will go.
----Returns an empty list if the train is nowhere to be found.
----@param timetable Timetable The timetable of the train.
----@return OvertakingPosition[]
-function Overtaking.getPositions(timetable)
-    local head = _Obj.trainTracker:getHead(timetable.id)
-    if head and head.tile and head.dir then
-        return {{tile = head.tile, dir = head.dir}}
-    end
-    local trackIDs = {}
-    if head then
-        table.insert(trackIDs, head.track)
-    else
-        for key, track in pairs(_Obj.tracks) do
-            for i, id in ipairs(track:getTimetables()) do
-                if id == timetable.id then
-                    table.insert(trackIDs, track.id)
-                end
-            end
-        end
-        table.sort(trackIDs)
-    end
-    local positions = {}
-    for i, trackID in ipairs(trackIDs) do
-        for j, name in ipairs(_Obj:getSchematicList()) do
-            local trackData = _Obj:getSchematic(name).index:getTrack(trackID)
-            local tile = trackData and trackData.tiles[1]
-            if tile then
-                for k, dir in ipairs(tile:getTrackDirections()) do
-                    table.insert(positions, {tile = tile, dir = dir})
-                end
-            end
-        end
-    end
-    return positions
-end
-
----Returns the way of the given train through the given station, if it goes through it from the given exit to the other given one.
----The train must be on its way to the station. If its direction is not known, the direction in which its way leads through the station is taken.
----Returns `nil` otherwise, e.g. if it is on the station already, has passed it, or goes another way.
----@param timetable Timetable The timetable of the train.
----@param schematic Schematic The schematic of the station.
----@param exitIn string? The exit the train must enter the station through, or `nil` if any one will do.
----@param exitOut string The exit the train must leave the station through.
----@return OvertakingWay?
-function Overtaking.getWayThrough(timetable, schematic, exitIn, exitOut)
-    if timetable:isFinished() then
-        return nil
-    end
-    for i, position in ipairs(Overtaking.getPositions(timetable)) do
-        local way = Overtaking.getWayFrom(timetable, position, schematic, exitIn, exitOut)
-        if way then
-            return way
-        end
-    end
-    return nil
-end
-
----Returns the way of the given train from the given position through the given station, see `Overtaking.getWayThrough()`.
----@private
----@param timetable Timetable The timetable of the train.
----@param position OvertakingPosition Where the front of the train is and which way it goes.
----@param schematic Schematic The schematic of the station.
----@param exitIn string? The exit the train must enter the station through, or `nil` if any one will do.
----@param exitOut string The exit the train must leave the station through.
----@return OvertakingWay?
-function Overtaking.getWayFrom(timetable, position, schematic, exitIn, exitOut)
-    local start = position.tile.schematic
-    if start == schematic then
-        return nil
-    end
-    local distance, exit = start.index:countSemaphoresToExit(position.tile, position.dir)
-    local exitTile = exit and start.index:getExit(exit)
-    local destination = exitTile and exitTile:getWarpDestination()
-    if not destination then
-        return nil
-    end
-    local path = Overtaking.getMapPath(timetable, destination.schematic, destination.warpID)
-    if not path then
-        return nil
-    end
-    local schematics = {start}
-    for i, node in ipairs(path) do
-        table.insert(schematics, node.schematic)
-        if node.schematic == schematic then
-            if (exitIn and node.exitIn ~= exitIn) or node.exitOut ~= exitOut then
-                return nil
-            end
-            local semaphores = getNodeSemaphores(node)
-            if not semaphores then
-                return nil
-            end
-            local after = {}
-            for j = i + 1, #path do
-                table.insert(after, path[j])
-            end
-            return {distance = distance + semaphores, schematics = schematics, after = after}
-        end
-        local semaphores = getNodeSemaphores(node)
-        if not semaphores then
-            return nil
-        end
-        distance = distance + semaphores
-    end
-    return nil
-end
-
 ---Returns how many semaphores two trains go together after a station, up to the place where the first one could let the second one pass next,
 ---and the schematics on that common way, without that place.
 ---That place is the next station with a side track, the place where their ways part, or the end of the first train's way.
@@ -214,7 +72,7 @@ function Overtaking.getCommonWay(after1, after2)
         if Overtaking.hasSideTrack(node.schematic) then
             break
         end
-        local semaphores = getNodeSemaphores(node)
+        local semaphores = TrainWays.getNodeSemaphores(node)
         if not semaphores then
             break
         end
@@ -256,7 +114,7 @@ end
 function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distance, exclude)
     local exitTile = schematic.index:getExit(exitOut)
     local destination = exitTile and exitTile:getWarpDestination()
-    local after = destination and Overtaking.getMapPath(timetable, destination.schematic, destination.warpID)
+    local after = destination and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
     if not after then
         return {}
     end
@@ -265,7 +123,7 @@ function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distanc
     for i, id in ipairs(_Obj:getTimetableList()) do
         local other = _Obj:assertGetTimetable(id)
         if id ~= timetable.id and not (exclude and exclude[id]) and other:getPriority() > priority then
-            local way = Overtaking.getWayThrough(other, schematic, exitIn, exitOut)
+            local way = TrainWays.getWayThrough(other, schematic, exitIn, exitOut)
             if way then
                 local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
                 local slowTime = Overtaking.getRunningTime(timetable, distance + common)

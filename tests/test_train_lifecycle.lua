@@ -26,7 +26,7 @@ local schematic = {
 		assertGetExit = function(self, id) return self.exits[id] end,
 		getTrack = function(self, id) return self.tracks[id] end,
 	},
-	pathfind = function(_, from, to) return {{semaphore = "S_" .. from, route = from .. "->" .. to}} end,
+	pathfind = function(_, from, to) return {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = {}}} end,
 	dispatchItineraries = function(_, itineraries)
 		for _, it in ipairs(itineraries) do
 			table.insert(routes, it.route)

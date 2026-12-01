@@ -19,6 +19,7 @@ function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local Overtaking = require("lua.Overtaking")
+local TrainWays = require("lua.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE (5 block sections), and the final station FIN.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
@@ -116,8 +117,8 @@ T.test("the ways are measured in semaphores", function()
 	place("EIC1", "L2", "L1")
 	local st = _Obj:getSchematic("ST")
 	assert(st.index:getRoutingInfo("W", "E").semaphores == 2, "S_W and S_E1")
-	local slow = Overtaking.getWayThrough(_Obj:getTimetable("TMS1"), st, "W", "E")
-	local fast = Overtaking.getWayThrough(_Obj:getTimetable("EIC1"), st, "W", "E")
+	local slow = TrainWays.getWayThrough(_Obj:getTimetable("TMS1"), st, "W", "E")
+	local fast = TrainWays.getWayThrough(_Obj:getTimetable("EIC1"), st, "W", "E")
 	assert(slow.distance == 2 and fast.distance == 3, slow.distance .. ", " .. fast.distance)
 	assert(Overtaking.getCommonWay(slow.after, fast.after) == 5, "the five block sections of LE, up to Fin which has one track")
 end)
@@ -161,7 +162,7 @@ T.test("trains which have not moved since they got their timetables are found by
 	_Obj:getTrack("L3").vehicles[{timetable = "TMS1"}] = 1
 	_Obj:getTrack("L2").vehicles[{timetable = "EIC1"}] = 1
 	assert(_Obj.trainTracker:getHead("EIC1") == nil)
-	local way = Overtaking.getWayThrough(_Obj:getTimetable("EIC1"), _Obj:getSchematic("ST"), "W", "E")
+	local way = TrainWays.getWayThrough(_Obj:getTimetable("EIC1"), _Obj:getSchematic("ST"), "W", "E")
 	assert(way and way.distance == 3, "going east, as its way leads through the station: " .. tostring(way and way.distance))
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")

@@ -22,8 +22,8 @@ local schematic = {
 		getTrack = function(_, id) return {stationID = stationTracks[id]} end,
 		stations = {},
 	},
-	pathfind = function(_, from, to) return {from .. "->" .. to} end,
-	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1]) return true, #itineraries end,
+	pathfind = function(_, from, to) return {{route = from .. "->" .. to, speed = 100, trackList = {}}} end,
+	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1].route) return true, #itineraries end,
 	doesPathExist = function() return true end,
 }
 _Obj = {trainTracker = {getHead = function() return nil end}, getRunAround = function() return nil end}

@@ -67,8 +67,9 @@ function API:eventDispatchIfExists(event, activator, delay)
 end
 
 ---Returns the timetable name of the specified vehicle.
+---Only a vehicle with a driver has it: for the other vehicles of a train, e.g. wagons, `nil` is returned.
 ---@param vehicle TDynamicObject* The vehicle to get the timetable from.
----@return string
+---@return string?
 function API:trainGetName(vehicle)
     return api.train_getname(vehicle)
 end
