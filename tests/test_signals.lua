@@ -102,6 +102,56 @@ T.test("the PLUS policy of the track follower", function()
 	assert(follower:getTile() ~= schematic:getTile(3, 1))
 end)
 
+T.test("an exit leading to an exit joined with no track is reported once, and again after a reload", function()
+	-- Schematic A: a track and the exit E leading to the exit X of schematic B, which stands alone, joined with no track.
+	local schematics = {}
+	local function exitSchematic(shortcut, ids)
+		local schematic = {shortcut = shortcut, tiles = {}, w = #ids, h = 1}
+		function schematic:getTile(x, y) return self.tiles[x] and self.tiles[x][y] end
+		function schematic:findSchematic(name) return schematics[name] end
+		function schematic:getExitTile(id)
+			for x = 1, self.w do
+				if self.tiles[x][1].warpID == id then return self.tiles[x][1] end
+			end
+		end
+		for x = 1, #ids do
+			local t = Tile(schematic, x, 1)
+			t.id = ids[x]
+			schematic.tiles[x] = {t}
+		end
+		schematics[shortcut] = schematic
+		return schematic
+	end
+	local function load()
+		local a = exitSchematic("A", {"track-", "arrow3"})
+		local exit = a:getTile(2, 1)
+		exit.warpID, exit.warp, exit.warpTargetID = "E", "B", "X"
+		exitSchematic("B", {"arrow7"}):getTile(1, 1).warpID = "X"
+		return a
+	end
+	local function scan(a)
+		local follower = TrackFollower(a:getTile(1, 1), 3)
+		assert(follower:step() and not follower:step(), "the follower stops at the exit")
+		assert(follower:getTile() == a:getTile(2, 1))
+	end
+	local function count()
+		local n = 0
+		for _, text in ipairs(logged) do
+			if text:find("No direction to go towards", 1, true) then n = n + 1 end
+		end
+		return n
+	end
+	logged = {}
+	local a = load()
+	scan(a)
+	scan(a)
+	assert(count() == 1, count())
+	-- The schematics are reloaded, so their tiles are new.
+	a = load()
+	scan(a)
+	assert(count() == 2, count())
+end)
+
 -------------------------------------------------- Previous semaphore
 T.test("unlinking does not drop the link of another semaphore, and replacing a live link is reported", function()
 	semaphores = {}
