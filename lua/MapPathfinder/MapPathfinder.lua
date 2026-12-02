@@ -202,7 +202,7 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         if nextTile and nextSchematic and nextExit then
             passable, reverses = self:canPassSchematic(schematic, exitIn, exit)
         end
-        if passable then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
+        if passable and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
             -- For each neighbor schematic that exists, make a new entry to fill stuff into.
             local nextEntry = {
                 cost = {base = entry.cost.base, total = nil},

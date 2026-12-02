@@ -314,10 +314,11 @@ end
 ---Zwraca prędkość na następnym semaforze bądź na sztywno ustawioną.
 ---@return integer
 function Semaphore:getNextSpeed()
-	if type(self.next) == "table" then
-		return self.next:getDisplayedSpeed()
+	local next = self.next
+	if type(next) == "number" then
+		return next
 	end
-	return self.next
+	return next:getDisplayedSpeed()
 end
 
 ---Returns the displayed speed on the next semaphore instead of the actual one.
@@ -336,7 +337,11 @@ end
 ---@private
 ---@return integer?
 function Semaphore:getNextNextSpeed()
-	return type(self.next) == "table" and self.next:getNextSpeed() or self.next
+	local next = self.next
+	if type(next) == "number" then
+		return next
+	end
+	return next:getNextSpeed()
 end
 
 ---Reserves a track for this Semaphore. This list is used to easily cancel a dynamic itinerary.

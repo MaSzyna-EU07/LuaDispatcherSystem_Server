@@ -23,6 +23,7 @@ _Obj = Objects()
 _MapIndex = MapIndex()
 _TileDB = TileDatabase()
 
+---@type string?
 _Filename = nil
 
 function _TryInit(scenario, filename)

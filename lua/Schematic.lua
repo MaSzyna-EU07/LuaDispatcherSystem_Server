@@ -150,8 +150,11 @@ end
 ---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be used as well.
 ---@return boolean
 function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowReverse)
-	local track1Info = track1 and self.index:getTrack(track1)
-	local target = track2 and self:getPathTarget(track2, mode)
+	if not track1 or not track2 then
+		return false
+	end
+	local track1Info = self.index:getTrack(track1)
+	local target = self:getPathTarget(track2, mode)
 	if not track1Info or not target then
 		return false
 	end

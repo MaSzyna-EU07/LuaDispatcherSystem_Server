@@ -229,7 +229,7 @@ function Track:getTimetables()
 	local names = {}
 	for vehicle, _ in pairs(self.vehicles) do
 		local name = _API:trainGetName(vehicle)
-		if not _IsNoTimetableName(name) then
+		if name and not _IsNoTimetableName(name) then
 			names[name] = true
 		end
 	end

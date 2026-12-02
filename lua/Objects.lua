@@ -300,7 +300,7 @@ function Objects:startRunAround(track)
 	local timetable = timetableID and self.timetables[timetableID]
 	if not problem and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
 		problem = "the timetable of the train has no run-around (`runAround`) at its current station"
-	elseif not problem and not timetable:hasStopAt(timetable.currentStation) then
+	elseif not problem and timetable and not timetable:hasStopAt(timetable.currentStation) then
 		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
 		problem = "the train has no stop at its current station"
 	end

@@ -503,7 +503,7 @@ function DispatcherTrain:dispatchStep()
     else
         itineraries = self:findRoute(resumeTile, nextStep.tile)
         local best = itineraries and self:findRoute(resumeTile, nextStep.tile, true)
-        if best and self:isSlower(itineraries, best) then
+        if itineraries and best and self:isSlower(itineraries, best) then
             local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile, best)
             if not allowed then
                 _Log.write(string.format("Train %s waits for its best route to %s: %s", id, nextStep.tile:getLocation(), reason), Severity.INFO)
