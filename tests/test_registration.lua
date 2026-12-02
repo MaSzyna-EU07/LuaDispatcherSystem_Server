@@ -113,4 +113,54 @@ T.test("a train which ends its run on the schematic is registered there", functi
 	assert(st.dispatcher.trains.IC2 and st.dispatcher.trains.IC2.approachExit == "E")
 end)
 
+---Puts the front of a train on a track, having come from another one.
+local function place(timetableID, track, from)
+	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
+end
+local function free(trackID)
+	local track = _Obj:getTrack(trackID)
+	track.vehicles = {}
+	track.occupied = false
+end
+---Registers IC1 coming from the west, and then hides it behind X1, which is closer to the station, so that the scan of the exit sees X1.
+---Returns the dispatcher of the station.
+local function hideBehindAnotherTrain()
+	setup()
+	occupy("L2", "IC1")
+	place("IC1", "L2", "L1")
+	local st = _Obj:getSchematic("ST")
+	st.dispatcher:tick()
+	assert(st.dispatcher.trains.IC1, "registered while seen")
+	-- No route is held for it, so only being out of sight matters here: a train with a route set stays anyway.
+	st.dispatcher.trains.IC1.dispatchedSemaphores = {}
+	st.dispatcher.trains.IC1.step = 1
+	occupy("L3", "X1")
+	place("X1", "L3", "L2")
+	return st.dispatcher
+end
+
+T.test("a train hidden behind another one stays registered while its way leads in through the exit", function()
+	local dispatcher = hideBehindAnotherTrain()
+	_CurrentTime = Time.hm(10, 5)
+	dispatcher:tick()
+	assert(dispatcher.trains.IC1, "out of sight for 5 minutes, but still coming")
+	assert(#dispatcher.trains.IC1:getSemaphoresStillSet() == 0, "it stays because it is coming, not because of a route set for it")
+end)
+
+T.test("a train out of sight is removed after a while if its vehicles are gone", function()
+	local dispatcher = hideBehindAnotherTrain()
+	free("L2")
+	_CurrentTime = Time.hm(10, 5)
+	dispatcher:tick()
+	assert(dispatcher.trains.IC1 == nil)
+end)
+
+T.test("a train out of sight is removed after a while if its front is not known", function()
+	local dispatcher = hideBehindAnotherTrain()
+	_Obj.trainTracker.heads.IC1 = nil
+	_CurrentTime = Time.hm(10, 5)
+	dispatcher:tick()
+	assert(dispatcher.trains.IC1 == nil)
+end)
+
 T.finish()

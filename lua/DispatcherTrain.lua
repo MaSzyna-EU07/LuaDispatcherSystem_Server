@@ -30,8 +30,9 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---How many seconds before the departure time the route leading out of a station track is set.
 ---The dispatcher ticks every 5-30 seconds and the simulation time is known with a minute precision, so it should not be shorter.
 local DEPARTURE_LEAD = 60
----How many seconds an approaching train may be out of sight before it is considered not coming.
----Trains disappear for a moment between the controlled tracks, e.g. when passing a track without a track circuit.
+---How many seconds an approaching train may be out of sight before it is considered not coming, unless it is known to be still coming
+---(see `DispatcherTrain:isStillComing()`). Trains disappear for a moment between the controlled tracks, e.g. when passing a track
+---without a track circuit, and the scan of an exit sees only the first train coming, so a train behind another one is out of sight.
 ---The simulation time is known with a minute precision, so the actual time is 1-2 minutes.
 local APPROACH_TIMEOUT = 120
 ---A worse way than the best one (another station track, or a slower route) is taken only by a train which has at most this many semaphores
@@ -315,21 +316,10 @@ end
 ---@param targetSchematic Schematic The schematic of the final station.
 ---@return Tile[], Tile?
 function DispatcherTrain:getFinalTileCandidates(targetSchematic)
+    local candidates, preferred = TrainWays.getFinalTileCandidates(self.timetable, targetSchematic)
     local finalEntry = self.timetable.stations[#self.timetable.stations]
-    local station = targetSchematic.index.stations[finalEntry.name]
-    if not station then
-        return {}, nil
-    end
-    local preferred = finalEntry.track and station.tracks[finalEntry.track]
-    if finalEntry.track and not preferred then
-        _Log.write(string.format("Track %s of the final station %s of train %s not found, trying the other tracks", finalEntry.track, finalEntry.name, self.timetable.id), Severity.ERROR)
-    end
-    local candidates = {preferred}
-    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-        local stationTile = station.tracks[trackName]
-        if stationTile ~= preferred then
-            table.insert(candidates, stationTile)
-        end
+    if finalEntry.track and not preferred and targetSchematic.index.stations[finalEntry.name] then
+        _Log.write(string.format("Track %s of the final station %s of train %s is not on that station, so the way will lead to another of its tracks", finalEntry.track, finalEntry.name, self.timetable.id), Severity.ERROR)
     end
     return candidates, preferred
 end
@@ -783,11 +773,23 @@ function DispatcherTrain:getRemovalReason()
         end
     elseif self.approachExit and _CurrentTime:getInt() - self.lastSeenApproaching:getInt() >= APPROACH_TIMEOUT then
         -- A train for which a route is still set may still come. It stays until it does or the route is cancelled.
-        if #self:getSemaphoresStillSet() == 0 then
+        if #self:getSemaphoresStillSet() == 0 and not self:isStillComing() then
             -- A plan of one step has nothing to be dispatched, e.g. for a train which has turned out to go away from the schematic.
             return "it is no longer approaching exit " .. self.approachExit, #self.steps > 1
         end
     end
+end
+
+---Returns whether this train, out of sight of the scan of its exit, is known to be still coming through it:
+---its vehicles are still there, as the track of its front is occupied, and its way leads into this schematic through that exit.
+---@return boolean
+function DispatcherTrain:isStillComing()
+    local head = _Obj.trainTracker:getHead(self.timetable.id)
+    local track = head and _Obj:getTrack(head.track)
+    if not track or not track.occupied or not self.approachExit then
+        return false
+    end
+    return TrainWays.leadsInThrough(self.timetable, self.schematic, self.approachExit)
 end
 
 ---Returns the semaphores of the routes set for this train which still display a signal other than stop.

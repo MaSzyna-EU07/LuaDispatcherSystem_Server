@@ -54,8 +54,33 @@ function TrainWays.getPositions(timetable)
     return positions
 end
 
+---Returns the tiles of the tracks of the final station of the given train on the given schematic, in the order they are tried as the end of its way:
+---the track from its timetable first, then the other tracks of that station in the order of their names.
+---Returns the track from the timetable as the second value, or `nil` if it has none or it is not on that station.
+---@param timetable Timetable The timetable of the train.
+---@param targetSchematic Schematic The schematic of the final station.
+---@return Tile[], Tile?
+function TrainWays.getFinalTileCandidates(timetable, targetSchematic)
+    local finalEntry = timetable.stations[#timetable.stations]
+    local station = targetSchematic.index.stations[finalEntry.name]
+    if not station then
+        return {}, nil
+    end
+    local preferred = finalEntry.track and station.tracks[finalEntry.track]
+    local candidates = {preferred}
+    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+        local stationTile = station.tracks[trackName]
+        if stationTile ~= preferred then
+            table.insert(candidates, stationTile)
+        end
+    end
+    return candidates, preferred
+end
+
 ---Returns the way of the given train from the given exit to its final station, through the schematics as a whole.
----Returns `nil` if there is no such way.
+---Like the plan of a dispatcher (see `DispatcherTrain:getExitTile()`), the way leads to the track of the final station from the timetable,
+---or to another track of that station if that one cannot be reached, or only to the schematic of that station if none can,
+---as the way to a track may differ from the shortest way to its schematic. Returns `nil` if there is no way at all.
 ---@param timetable Timetable The timetable of the train.
 ---@param schematic Schematic The schematic the train enters.
 ---@param exitIn string The exit it enters that schematic through.
@@ -65,9 +90,17 @@ function TrainWays.getMapPath(timetable, schematic, exitIn)
     if not target then
         return nil
     end
-    local pathfinder = MapPathfinder(schematic, target)
-    pathfinder:setInboundExit(exitIn)
-    return pathfinder:findPath()
+    local candidates = TrainWays.getFinalTileCandidates(timetable, target)
+    for i = 1, #candidates + 1 do
+        local pathfinder = MapPathfinder(schematic, target)
+        pathfinder:setInboundExit(exitIn)
+        pathfinder:setTargetTile(candidates[i])
+        local path = pathfinder:findPath()
+        if path then
+            return path
+        end
+    end
+    return nil
 end
 
 ---Returns the number of semaphores on the way through the given node of a map path, or `nil` if it is not known.
@@ -146,6 +179,26 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
     return nil
 end
 
+---Returns the number of semaphores the given train has to pass before it gets to the given exit of the given schematic,
+---through which it enters that schematic. Returns `nil` if the train is on that schematic already, its timetable is finished,
+---or its way does not lead there through that exit, e.g. also when the switches of the station it is on do not lead its way yet.
+---@param timetable Timetable The timetable of the train.
+---@param schematic Schematic The schematic.
+---@param exitIn string The exit the train enters the schematic through.
+---@return integer?
+local function getDistanceToExit(timetable, schematic, exitIn)
+    if timetable:isFinished() then
+        return nil
+    end
+    for i, position in ipairs(TrainWays.getPositions(timetable)) do
+        local distance, path, index = followTo(timetable, position, schematic)
+        if path and path[index].exitIn == exitIn then
+            return distance
+        end
+    end
+    return nil
+end
+
 ---Returns the number of semaphores the given train has to pass before it gets to the entrance semaphore of the given schematic,
 ---which it enters through the given exit (see `SchematicIndex.exitsToEntranceSemaphores`). The entrance semaphore itself is not counted.
 ---Returns `nil` if the train is on that schematic already, its way does not lead there through that exit, or that exit has no entrance semaphore.
@@ -155,16 +208,18 @@ end
 ---@return integer?
 function TrainWays.getDistanceToEntrance(timetable, schematic, exitIn)
     local before = schematic.index.semaphoresBeforeEntrance[exitIn]
-    if timetable:isFinished() or not before then
-        return nil
-    end
-    for i, position in ipairs(TrainWays.getPositions(timetable)) do
-        local distance, path, index = followTo(timetable, position, schematic)
-        if path and path[index].exitIn == exitIn then
-            return distance + before
-        end
-    end
-    return nil
+    local distance = before and getDistanceToExit(timetable, schematic, exitIn)
+    return distance and distance + before
+end
+
+---Returns whether the way of the given train, from where its front is now, leads into the given schematic through the given exit.
+---Returns `false` also when that is not known, e.g. when the switches of the station the train is on do not lead its way yet.
+---@param timetable Timetable The timetable of the train.
+---@param schematic Schematic The schematic.
+---@param exitIn string The exit.
+---@return boolean
+function TrainWays.leadsInThrough(timetable, schematic, exitIn)
+    return getDistanceToExit(timetable, schematic, exitIn) ~= nil
 end
 
 return TrainWays
