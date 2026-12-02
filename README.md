@@ -114,7 +114,7 @@ CLIENT_PATH=../LuaDispatcherSystem_Client luajit tests/run.lua
 
 The `tools` folder holds scripts which run the server outside the simulator, like the tests, to check a change which the tests do not cover. Run them from the repository root. They are not copied to the simulator.
 
-## Comparing the behaviour before and after a change
+## Comparing the behavior before and after a change
 
 A snapshot prints what the server has computed for a project, always in the same order, so two snapshots can be compared with `diff`:
 
