@@ -288,7 +288,7 @@ function RunAround:update()
         self:stopWatching(move)
         if self.move == #self.moves then
             self.state = "done"
-            -- The locomotive has come back to the track where it is still counted, so the train tracker has not noticed it.
+            -- The train tracker has seen the locomotive coming back to its cars, i.e. going the other way than the train will leave.
             -- The train will leave from here through the end the locomotive is at now.
             _Obj.trainTracker:setHead(self.timetableID, _Obj:assertGetTrack(self.trackID), self.farEnd)
             self:say("done, the locomotive is at the other end of the train", NotificationColor.GREEN)
@@ -383,8 +383,8 @@ function RunAround:setRoute(move)
 end
 
 ---Returns whether the locomotive has cleared the route of the given move: the target track is occupied, and all the other tracks of the route
----have been occupied and are free again, e.g. the switches it goes back through. The track occupancy is used instead of the train tracker,
----as the locomotive may still be counted on a track it comes back to, e.g. the one where its cars stand.
+---have been occupied and are free again, e.g. the switches it goes back through. The target track alone does not tell it,
+---as on the last move the cars of the train keep it occupied all the time.
 ---@private
 ---@param move RunAroundMove The move.
 ---@return boolean

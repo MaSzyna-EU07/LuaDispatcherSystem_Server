@@ -152,6 +152,8 @@ The times in `log.txt` are real time, while the simulation may run faster. The a
 luajit tools/replays/rembertow_swap.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json [--verbose]
 ```
 
+`tools/replays/tracking.lua <project.json> <file.dsl>` replays a whole session from its log file instead: the vehicles entering and leaving the tracks and the occupancy of the tracks go through the tracks and the train tracker of this server, which prints where the front of each train is. Nothing is dispatched. Compare its output before and after a change of the train tracker or of the counting of the axles. The log file must have the current version of the protocol. `tools/lib/dsl.lua` reads the log files.
+
 ## Checking the types
 
 `tools/luals_check.sh [repository] [path prefix to leave out]...` checks a repository (this one by default) with the Lua language server, with the settings of its `.vscode/settings.json`, and prints the problems in a fixed order, so the problems before and after a change can be compared with `diff`. It uses the server of the VSCodium extension (flatpak); give another one in the `LUALS` variable. For example, the client without the tests:

@@ -97,8 +97,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
             -- Only vehicles without a timetable (`"none"`), and no train they could belong to.
             return track:getTimetable()
         end
-        -- More than one train can be counted on the track: two trains on one block section,
-        -- or a train which has left the track while some of its axles are still counted there.
+        -- More than one train can be on the track, e.g. two trains on one block section.
         -- A train known to be coming through the track goes first, then a train whose front is not known.
         -- The trains leaving through the exit are not approaching it.
         local unknown = nil

@@ -8,9 +8,9 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---The front of a train is the track that any of its vehicles has entered last while no other vehicle of the train was there.
 ---This also handles trains changing direction: the next track they enter is on the other end of the train.
 ---
----Only the `:inc` events are used, because the `:dec` events are not reliable yet (see `Track:free()`).
----A vehicle enters a track only when it is not counted on it yet: the axles of a vehicle moving between the parts
----of the same track send more `:inc` events for it, also after the vehicle has entered the next track.
+---A vehicle enters a track when its first axle does, i.e. when it is not counted on the track yet: its other axles,
+---and the axles moving between the parts of the same track, send more `:inc` events for it. Leaving a track needs nothing here,
+---as the front of a train is the track it has entered last.
 ---
 ---In practice, only the vehicle with the driver has the timetable name, so the front of a train is where that vehicle is.
 ---@class TrainTracker : Class
@@ -48,12 +48,6 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     end
     local entries = self.vehicleTracks[vehicle] or {}
     self.vehicleTracks[vehicle] = entries
-    local last, beforeLast = entries[#entries], entries[#entries - 1]
-    if last and beforeLast and beforeLast.track == track.id and last.tick >= _Ticks - 1 then
-        -- Going back right after entering the next track is not a real move, as changing direction takes longer.
-        -- It happens when the axles of the vehicle on the track it has left are counted inaccurately.
-        return
-    end
     local timetableID = _API:trainGetName(vehicle)
     if _IsNoTimetableName(timetableID) then
         timetableID = nil
@@ -147,7 +141,8 @@ function TrainTracker:getHead(timetableID)
 end
 
 ---Sets where the front of the given train is, when it is known otherwise than from its vehicles entering tracks.
----E.g. after a run-around, the locomotive is back on the track where it has not stopped being counted, so its coming back is not noticed.
+---E.g. after a run-around, the locomotive has come back to its cars from the other end, so it has been seen going that way,
+---while the train will leave the other way.
 ---The vehicles of the train on the given track are treated as if they have entered it now, so the next track they enter is entered from it.
 ---@param timetableID string The timetable ID of the train.
 ---@param track Track The track the front of the train is on.

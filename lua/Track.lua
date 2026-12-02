@@ -231,8 +231,6 @@ end
 
 ---Returns the timetable names of all trains with vehicles on this track, in alphabetical order. Vehicles without a timetable are left out.
 ---There can be more than one train, e.g. when a train enters the track before another one has left it.
----The vehicles are counted by their axles, and the count can be off until the track is freed,
----so a train which has left the track may still be on the list.
 ---@return string[]
 function Track:getTimetables()
 	local names = {}

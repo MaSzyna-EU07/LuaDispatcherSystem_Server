@@ -131,7 +131,7 @@ end
 ---or when the train arrives at a later station. If the front comes back to a track of the station, the candidate is dropped.
 ---
 ---While the locomotive is running around the train, nothing is marked: it only moves around the station,
----also through its other tracks, and it comes back to the track it has not stopped being counted on, so that track does not become busy again.
+---also through its other tracks, and it comes back to the track its cars keep occupied, so that track does not become busy again.
 ---@param trackID string The track ID.
 function ServerTimetable:onTrackBusy(trackID)
     if _Obj:getRunAround(self.id) then

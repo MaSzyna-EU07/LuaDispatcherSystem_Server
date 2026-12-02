@@ -116,8 +116,8 @@ T.test("a train of unknown direction is taken as approaching, as before", functi
 	leave("L1")
 end)
 
-T.test("a train still counted on a track it has left does not hide the train approaching on it", function()
-	-- A_GONE has come in through L2 and L1, and one of its vehicles is still counted on L1.
+T.test("the rear of a train which has come in does not hide the train approaching on the same track", function()
+	-- A_GONE has come in through L2 and L1, and its rear is still on L1.
 	local gone, coming = {timetable = "A_GONE"}, {timetable = "B_COMING"}
 	_Ticks = 70
 	enter("L2", gone)
@@ -196,26 +196,6 @@ T.test("an axle moving between the parts of a track the vehicle has left does no
 	enter("L2", v)
 	local head = _Obj.trainTracker:getHead("FLICKER")
 	assert(head.track == "L1" and head.from == "L2", head.track .. " from " .. tostring(head.from))
-end)
-
-T.test("going back to the previous track right after entering the next one does not move the front", function()
-	_Ticks = 40
-	local v = {timetable = "BOUNCE"}
-	enter("L2", v)
-	_Ticks = 41
-	enter("L1", v)
-	-- The vehicle is counted off L2 too early, and then it enters it again.
-	tracks.L2.vehicles = {}
-	enter("L2", v)
-	local head = _Obj.trainTracker:getHead("BOUNCE")
-	assert(head.track == "L1" and head.from == "L2", head.track .. " from " .. tostring(head.from))
-	-- A real change of direction takes longer.
-	leave("L2")
-	_Ticks = 60
-	enter("L2", v)
-	head = _Obj.trainTracker:getHead("BOUNCE")
-	assert(head.track == "L2" and head.from == "L1", head.track .. " from " .. tostring(head.from))
-	leave("L1"); leave("L2")
 end)
 
 T.finish()
