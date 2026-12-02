@@ -110,6 +110,56 @@ CLIENT_PATH=../LuaDispatcherSystem_Client luajit tests/run.lua
 
 `tests/test_communication_files.lua` uses the `logs` folder of this repository and restores any command files it finds there.
 
+# Tools
+
+The `tools` folder holds scripts which run the server outside the simulator, like the tests, to check a change which the tests do not cover. Run them from the repository root. They are not copied to the simulator.
+
+## Comparing the behaviour before and after a change
+
+A snapshot prints what the server has computed for a project, always in the same order, so two snapshots can be compared with `diff`:
+
+- `luajit tools/snapshot_index.lua <project.json> [--full]` loads the project as the simulator does and prints the indexes of all schematics (tracks, routes, boundaries, entrances, blockades), the blockades, the next semaphores, the order in which the objects were added and the log. Without `--full`, the diagnostic lines of the pathfinder are left out of the log.
+- `luajit tools/snapshot_runarounds.lua <project.json>` plans a run-around for every track of every schematic and every direction a train can arrive from, and prints the moves or why it cannot be done.
+
+Take a snapshot of each project before the change, make the change, take them again and compare:
+
+```
+luajit tools/snapshot_index.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json > before.txt
+# ...the change...
+luajit tools/snapshot_index.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json > after.txt
+diff before.txt after.txt
+```
+
+A refactor should give no difference at all. If a change is meant to change something, the difference should show only that. It is worth making sure that a snapshot sees the change at all: break the changed code on purpose once and check that the snapshot differs.
+
+The client has snapshots of its own, of reading a log file and of the right pane (see its README).
+
+## Replaying a moment of a session
+
+When something goes wrong in the simulator, the situation can often be built again from `log.txt` of the simulator, and the decision of the server checked without running the simulator. `tools/lib/world.lua` gives what is needed for this:
+
+- `world.loadProject(path)` loads a project;
+- `world.addTimetable(id, startTime, json)` gives a train its timetable; take it from the `ttd` command in the log (`Processing command: ttd <track> <id> <start time> <json>`);
+- `world.occupy(trackID, timetableID)` puts a vehicle of a train on a track and marks it as occupied, and `world.addVehicle()` does the same without marking it, as when the simulator has not reported the track yet (`Added vehicle` lines in the log without the track being occupied);
+- `world.place(timetableID, trackID, fromID)` puts the front of a train on a track, as in `[TRAIN TRACKER] <id>: front on <track>, from <track>` lines;
+- `world.setTime(h, m)` sets the time, and `world.log` holds the lines the server has written.
+
+The times in `log.txt` are real time, while the simulation may run faster. The actual times of the trains in their timetables tell the simulation time of a moment.
+
+`tools/replays/rembertow_swap.lua` is an example: it replays the moment when Rembertów chose the wrong train at an exit, and fails if the server chooses it again:
+
+```
+luajit tools/replays/rembertow_swap.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json [--verbose]
+```
+
+## Checking the types
+
+`tools/luals_check.sh [repository] [path prefix to leave out]...` checks a repository (this one by default) with the Lua language server, with the settings of its `.vscode/settings.json`, and prints the problems in a fixed order, so the problems before and after a change can be compared with `diff`. It uses the server of the VSCodium extension (flatpak); give another one in the `LUALS` variable. For example, the client without the tests:
+
+```
+tools/luals_check.sh ../LuaDispatcherSystem_Client tests/
+```
+
 ## Note for AI haters
 
 Hi, the last commit which I've made fully by myself is https://github.com/MaSzyna-EU07/LuaDispatcherSystem_Server/commit/599b50a1633975e98a457e4ca6ed9c0bf6bba67b.
