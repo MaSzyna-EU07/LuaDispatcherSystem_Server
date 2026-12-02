@@ -3,6 +3,7 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local Severity = require("lua.core.Utils.LogSeverity")
 
 _Com = T.noop()
 -- Counts how many handlers have been created for each event name.
@@ -73,6 +74,47 @@ T.test("the vehicles cleared when a track is freed are removed in the client too
 		table.insert(left, key .. "=" .. axles)
 	end
 	assert(#left == 1 and left[1] == "T2/" .. tostring(car) .. "=1", table.concat(left, ", "))
+end)
+
+T.test("every axle leaving a track is counted, and the last one leaves after the track is freed", function()
+	-- A delayed event waits in the queue of the simulator, which drops the calls of an event already waiting there.
+	local delays = {}
+	local eventCreate = _API.eventCreate
+	_API.eventCreate = function(_, name, delay, randomDelay, handler)
+		delays[name] = delay
+		eventCreate(_, name, delay, randomDelay, handler)
+	end
+	local track = Track("T3")
+	_API.eventCreate = eventCreate
+	assert(delays["t3:inc"] == 0 and delays["t3:dec"] == 0, "the axles of a train passing in the same frame would be lost")
+	local errors = {}
+	local log = _Log
+	_Log = {write = function(text, severity)
+		if severity == Severity.ERROR then
+			table.insert(errors, text)
+		end
+	end}
+	-- A train of two vehicles with two axles each passes the track, in the order the simulator sends the events.
+	local loco, car = {}, {}
+	track:addVehicle(loco)
+	track.occupied = true
+	track:addVehicle(loco)
+	track:addVehicle(car)
+	track:removeVehicle(loco)
+	track:addVehicle(car)
+	track:removeVehicle(loco)
+	assert(track.vehicles[loco] == nil and track.vehicles[car] == 2)
+	track:removeVehicle(car)
+	track:free()
+	track:removeVehicle(car)
+	assert(next(track.vehicles) == nil)
+	assert(#errors == 0, table.concat(errors, "\n"))
+	-- A vehicle which is not counted leaving a track which is still occupied is a count gone wrong.
+	track:addVehicle(loco)
+	track.occupied = true
+	track:removeVehicle(car)
+	_Log = log
+	assert(#errors == 1 and errors[1]:find("already 0 axles"), table.concat(errors, "\n"))
 end)
 
 T.test("_IsNoTimetableName", function()

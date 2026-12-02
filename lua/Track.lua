@@ -32,11 +32,14 @@ end
 function Track:init()
 	_Log.write("Creating track: " .. self.id, Severity.INFO)
 	_Log.write("- Creating event callbacks...", Severity.INFO)
-	-- `:busy` and `:dec` have a very small delay so that both `:busy` and `:free` can refer to whatever is/was on the track at the moment.
+	-- An event with no delay runs at once; one with a delay waits in the queue of the simulator, which drops the calls of an event
+	-- already waiting there. So `:inc` and `:dec` have no delay, or the axles of a train passing in the same frame would be lost.
+	-- `:busy` has a very small delay so that it runs after the `:inc` of the first axle and sees the vehicle on the track.
+	-- `:free` comes before the `:dec` of the last axle, so it still sees the vehicle which has left the track.
 	_API:eventCreate(string.lower(self.id) .. ":busy", 0.001, 0, function() self:busy() end)
 	_API:eventCreate(string.lower(self.id) .. ":free", 0, 0, function() self:free() end)
 	_API:eventCreate(string.lower(self.id) .. ":inc", 0, 0, function(event, activator) self:addVehicle(activator) end)
-	_API:eventCreate(string.lower(self.id) .. ":dec", 0.001, 0, function(event, activator) self:removeVehicle(activator) end)
+	_API:eventCreate(string.lower(self.id) .. ":dec", 0, 0, function(event, activator) self:removeVehicle(activator) end)
 	_Log.write("Created track: " .. self.id, Severity.SUCCESS)
 end
 
@@ -102,7 +105,8 @@ end
 function Track:free()
 	self.reserved = false
 	self.occupied = false
-	-- TODO: Remove this once better axle counting lands in the simulator.
+	-- Only the last axle which has left the track should be counted here, as its `:dec` comes after this.
+	-- Anything else is a count gone wrong, which is cleared here so that it does not stay on the track.
 	-- The client counts the axles too, so each one still counted is removed there as well.
 	for vehicle, axles in pairs(self.vehicles) do
 		for i = 1, axles do
@@ -189,7 +193,12 @@ end
 ---@param vehicle TDynamicObject* The vehicle to be removed from this track.
 function Track:removeVehicle(vehicle)
 	if not self.vehicles[vehicle] then
-		self:say("Attempt to remove vehicle " .. tostring(vehicle) .. " with already 0 axles on this track!", Severity.ERROR)
+		if not self.occupied then
+			-- The `:dec` of the last axle, which comes after `:free` has cleared the vehicles.
+			self:say("Vehicle " .. tostring(vehicle) .. " has left the track after it has been freed")
+		else
+			self:say("Attempt to remove vehicle " .. tostring(vehicle) .. " with already 0 axles on this track!", Severity.ERROR)
+		end
 		return
 	end
 	self.vehicles[vehicle] = self.vehicles[vehicle] > 1 and self.vehicles[vehicle] - 1 or nil
