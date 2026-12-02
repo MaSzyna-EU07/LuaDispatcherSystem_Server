@@ -144,6 +144,27 @@ T.test("a slow train waits on a side track for a fast train behind it, and goes 
 	assert(train.step == 3, "the route out is set")
 end)
 
+T.test("a slow train waits until the rear of the fast train has left the station too", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local train = registerSlow()
+	train:dispatch()
+	_Obj:getTrack("T4"):busy()
+	-- The front of the fast train is on the line behind the station, and its wagons are still on the last track of the station.
+	_Obj:getTrack("M1").vehicles[{timetable = "EIC1"}] = 1
+	_Obj:getTrack("M1").occupied = true
+	_Obj:getTrack("M0").occupied = true
+	_Obj:getTrack("TX").occupied = true
+	place("EIC1", "M1", "M0")
+	train:dispatch()
+	local hold = train.steps[2].hold
+	assert(train.step == 2 and hold.by == "EIC1" and not hold.done.EIC1, "the rear of the fast train is still on the station")
+	_Obj:getTrack("TX").occupied = false
+	train:dispatch()
+	assert(hold.done.EIC1 and train.step == 3, "the route out is set")
+end)
+
 T.test("a train waits on a track which the trains going through the station do not use, unless it is the only one free", function()
 	setup(160)
 	local through = _Obj:getSchematic("ST").index:getThroughTracks()

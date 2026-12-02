@@ -1,5 +1,5 @@
 -- Replays how the vehicles of a session moved over the tracks, from its log file (.dsl), through the tracks and the train tracker
--- of this server, and prints what the tracker has found: where the front of each train is.
+-- of this server, and prints what the tracker has found: where the front of each train is, and which tracks each train takes.
 -- Compare the output before and after a change of the tracker or of the counting of the axles (see "Tools" in README.md).
 -- Usage, from the root of the repository: luajit tools/replays/tracking.lua <project.json> <file.dsl> > before.txt
 --
@@ -41,13 +41,10 @@ local function takeTrackerLines()
 	logged = #world.log
 end
 
--- The tracks taken by each train, if the tracker knows them, printed when they change.
+-- The tracks taken by each train, printed when they change.
 local lastTracks = {}
 local function takeTrainTracks()
 	local tracker = _Obj.trainTracker
-	if not tracker.getTracks then
-		return
-	end
 	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(tracker.heads)) do
 		local text = table.concat(tracker:getTracks(timetableID), " ")
 		if text ~= (lastTracks[timetableID] or "") then
@@ -97,7 +94,7 @@ for i, message in ipairs(messages) do
 			track.occupied = occupied
 			if not occupied then
 				-- As `Track:free()` does, which has sent the axles still counted as having left before this.
-				_Utils.emptyTable(track.vehicles)
+				track:clearVehicles()
 			end
 		end
 	end

@@ -214,7 +214,7 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
 end
 
 ---Returns whether this train still waits on its current step to let a faster train pass. Returns the reason as the second value if so.
----The train waits until that train has left the station, or for `Overtaking.WAIT_LIMIT` seconds after it was expected to.
+---The train waits until that train has left the station, with its rear too, or for `Overtaking.WAIT_LIMIT` seconds after it was expected to.
 ---Afterwards, it is decided once whether it waits for the next train, see `Overtaking.decide()`.
 ---@private
 ---@param hold TrainHold The hold of the current step.
@@ -229,8 +229,10 @@ function DispatcherTrain:isHeld(hold)
                 _Log.write(text, Severity.INFO)
                 _Com.notify(text, NotificationColor.ORANGE)
             elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
+                or _Obj.trainTracker:isOnSchematic(hold.by, self.schematic)
                 or TrainWays.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
-                -- Still coming, or on this station. A train whose front is not known for a moment is waited for too.
+                -- Still coming, or on this station, until its rear has left it too.
+                -- A train whose front is not known for a moment is waited for too.
                 return true, string.format("waiting for %s to pass", hold.by)
             end
             hold.done[hold.by] = true
@@ -635,7 +637,7 @@ function DispatcherTrain:getPassingTrain(itineraries)
                 return nil
             end
             if track and track.occupied then
-                local names = _MapIndex:getTrainsOnTrack(track)
+                local names = _Obj.trainTracker:getTrainsOnTrack(track)
                 if #names == 0 then
                     return nil
                 end
@@ -670,7 +672,7 @@ function DispatcherTrain:isTrackTaken(tile)
         return false
     end
     -- Wagons of no known train take it too.
-    local names = _MapIndex:getTrainsOnTrack(track)
+    local names = _Obj.trainTracker:getTrainsOnTrack(track)
     return not (#names == 1 and names[1] == self.timetable.id)
 end
 
@@ -726,29 +728,17 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     return nil
 end
 
----Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `:isOnTrack()`).
+---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).
 ---@return boolean
 function DispatcherTrain:isOnSchematic()
-    for trackID, _ in pairs(self.schematic.index.tracks) do
-        local track = _Obj:getTrack(trackID)
-        if track and self:isOnTrack(track) then
-            return true
-        end
-    end
-    return false
+    return _Obj.trainTracker:isOnSchematic(self.timetable.id, self.schematic)
 end
 
----Returns whether any vehicle of this train is on the given track. A wagon does not tell its train,
----so the train is found by the occupied tracks connected to it, see `MapIndex:getTrainsOnTrack()`.
+---Returns whether any vehicle of this train is on the given track, also a wagon (see `TrainTracker:getTracks()`).
 ---@param track Track The track.
 ---@return boolean
 function DispatcherTrain:isOnTrack(track)
-    for i, name in ipairs(_MapIndex:getTrainsOnTrack(track)) do
-        if name == self.timetable.id then
-            return true
-        end
-    end
-    return false
+    return _Obj.trainTracker:isOnTrack(self.timetable.id, track)
 end
 
 ---Updates what is known about where this train is: whether it has been on the schematic, and when it has been last seen approaching.
@@ -790,12 +780,11 @@ function DispatcherTrain:getRemovalReason()
 end
 
 ---Returns whether this train, out of sight of the scan of its exit, is known to be still coming through it:
----its vehicles are still there, as the track of its front is occupied, and its way leads into this schematic through that exit.
+---its front is known, it is still on some tracks, and its way leads into this schematic through that exit.
 ---@return boolean
 function DispatcherTrain:isStillComing()
-    local head = _Obj.trainTracker:getHead(self.timetable.id)
-    local track = head and _Obj:getTrack(head.track)
-    if not track or not track.occupied or not self.approachExit then
+    local tracker = _Obj.trainTracker
+    if not self.approachExit or not tracker:getHead(self.timetable.id) or #tracker:getTracks(self.timetable.id) == 0 then
         return false
     end
     return TrainWays.leadsInThrough(self.timetable, self.schematic, self.approachExit)

@@ -1,5 +1,6 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
+local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 
 ---Keeps track of where the front of each train is and which way it is going.
 ---
@@ -9,10 +10,12 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---This also handles trains changing direction: the next track they enter is on the other end of the train.
 ---
 ---A vehicle enters a track when its first axle does, i.e. when it is not counted on the track yet: its other axles,
----and the axles moving between the parts of the same track, send more `:inc` events for it. Leaving a track needs nothing here,
----as the front of a train is the track it has entered last.
+---and the axles moving between the parts of the same track, send more `:inc` events for it. A vehicle leaves a track
+---when its last axle does. A train going back without entering a new track, i.e. onto the track behind its front, which its vehicles
+---have not left yet, is noticed when its front leaves the track of the front.
 ---
 ---In practice, only the vehicle with the driver has the timetable name, so the front of a train is where that vehicle is.
+---The other vehicles of the train are found by the occupied tracks connected to it, see `:getTracks()`.
 ---@class TrainTracker : Class
 ---@overload fun(): TrainTracker
 local TrainTracker = Class:derive("TrainTracker")
@@ -22,11 +25,11 @@ local TrainTracker = Class:derive("TrainTracker")
 ---Where the front of a train is: the track it has entered last, the track it came from (if known), and if the direction is known,
 ---the boundary it has entered that track through (`tile`, the first tile of the track, entered by moving in the direction `dir`).
 ---@alias TrainHead {track: string, from: string?, tile: Tile?, dir: integer?}
----A track entered by a vehicle and the value of `_Ticks` at that moment.
----@alias TrainTrackerEntry {track: string, tick: integer}
+---A track entered by a vehicle, the value of `_Ticks` at that moment, and the number of that change (see `TrainTracker.changes`).
+---@alias TrainTrackerEntry {track: string, tick: integer, change: integer}
 
----How many recently entered tracks are remembered for each vehicle.
-local RECENT_TRACK_COUNT = 8
+---How many recently entered tracks are remembered for each vehicle. Enough for the longest train, see `:getTracks()`.
+local RECENT_TRACK_COUNT = 32
 
 ---Creates a Train Tracker.
 function TrainTracker:new()
@@ -36,6 +39,11 @@ function TrainTracker:new()
     ---The front of each train, keyed by timetable ID.
     ---@type table<string, TrainHeadData>
     self.heads = {}
+    ---The number of vehicles which have entered a track and of tracks which have been freed so far, to tell which came first.
+    self.changes = 0
+    ---The number of the change when each track has been freed last, keyed by the track ID.
+    ---@type table<string, integer>
+    self.freedAt = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -66,6 +74,38 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     end
 end
 
+---Updates the train data when the last axle of a vehicle has left a track, or the track has been freed.
+---If the vehicle with the timetable name has left the track of the front of its train and it is still on a track next to it,
+---the train has gone back onto that track: its front is there now, going away from the track it has left.
+---@param track Track The track.
+---@param vehicle TDynamicObject* The vehicle.
+function TrainTracker:onVehicleLeave(track, vehicle)
+    local timetableID = _API:trainGetName(vehicle)
+    if not timetableID or _IsNoTimetableName(timetableID) then
+        return
+    end
+    local data = self.heads[timetableID]
+    if not data or data.track ~= track.id or self:isTrainOnTrack(timetableID, track, vehicle) then
+        return
+    end
+    local entries = self.vehicleTracks[vehicle] or {}
+    for i = #entries, 1, -1 do
+        local other = _Obj:getTrack(entries[i].track)
+        if other and other ~= track and other.vehicles[vehicle] and self:findBoundary(track.id, other.id) then
+            self.heads[timetableID] = {track = other.id, from = track.id}
+            _Log.write(string.format("[TRAIN TRACKER] %s: front back on %s, from %s", timetableID, other.id, track.id), Severity.INFO)
+            return
+        end
+    end
+end
+
+---Remembers that the given track has been freed. Called before its vehicles leave it, see `Track:clearVehicles()`.
+---@param track Track The track.
+function TrainTracker:onTrackFreed(track)
+    self.changes = self.changes + 1
+    self.freedAt[track.id] = self.changes
+end
+
 ---Returns the most recently entered track from the list which meets the given track, or `nil` if there is none.
 ---@private
 ---@param entries TrainTrackerEntry[] The tracks recently entered by a vehicle.
@@ -89,7 +129,8 @@ function TrainTracker:addEntry(entries, trackID)
             table.remove(entries, i)
         end
     end
-    table.insert(entries, {track = trackID, tick = _Ticks})
+    self.changes = self.changes + 1
+    table.insert(entries, {track = trackID, tick = _Ticks, change = self.changes})
     while #entries > RECENT_TRACK_COUNT do
         table.remove(entries, 1)
     end
@@ -124,6 +165,235 @@ function TrainTracker:findBoundary(track1, track2)
             return boundary
         end
     end
+end
+
+---Returns whether any vehicle of the given train is counted on the given track.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param track Track The track.
+---@return boolean
+function TrainTracker:isCountedOn(timetableID, track)
+    for vehicle, _ in pairs(track.vehicles) do
+        if _API:trainGetName(vehicle) == timetableID then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns the tracks the given train takes, in order from its front to its rear, or an empty list if it is on no track.
+---Only the vehicle with the driver tells which train it belongs to (see `API:trainGetName()`), so the other vehicles are found
+---by the occupied tracks connected to it, as the vehicles of a train take an unbroken line of tracks. That line may go through
+---the exits of the schematics, and it ends at a track which is free or has a vehicle of another train with a driver.
+---
+---If the direction of the train is known, the line goes backwards from its front the way the train has come, through the switches
+---as they are set now: what stands in front of it or on the other branch of a switch is not its part, nor what has come to a track
+---after the train has left it whole (it has been freed since), e.g. another train going the same way. So a train pushed by its locomotive
+---has only the tracks from the locomotive backwards. If the direction is not known, the line goes through all the tracks next to each one,
+---except from the track of the front, which the line leaves only to the tracks the locomotive is on too.
+---@param timetableID string The timetable ID of the train.
+---@return string[]
+function TrainTracker:getTracks(timetableID)
+    local data = self.heads[timetableID]
+    local front = data and _Obj:getTrack(data.track)
+    if not (data and data.from and front and self:isCountedOn(timetableID, front)) then
+        return self:getTracksAround(timetableID)
+    end
+    local boundary = self:findBoundary(front.id, data.from)
+    if not boundary then
+        return self:getTracksAround(timetableID)
+    end
+    local tracks = {front.id}
+    local visited = {[front.id] = true}
+    local locomotives = {}
+    for vehicle, _ in pairs(front.vehicles) do
+        if _API:trainGetName(vehicle) == timetableID then
+            table.insert(locomotives, vehicle)
+        end
+    end
+    -- The first tile of the track behind the front, entered by going backwards.
+    local follower = TrackFollower(boundary.tile, boundary.dir)
+    local trackID = boundary.tile.trackID
+    while trackID and not visited[trackID] do
+        local track = _Obj:getTrack(trackID)
+        if not track or not self:isPartOfTrain(timetableID, track) or self:isFreedSincePassed(locomotives, trackID) then
+            break
+        end
+        visited[trackID] = true
+        table.insert(tracks, trackID)
+        follower:stepUntil(function(tile) return tile.trackID ~= nil and tile.trackID ~= trackID end)
+        trackID = follower:getTile().trackID
+    end
+    return tracks
+end
+
+---Returns whether the given track has been freed since any of the given vehicles has entered it last.
+---If so, the train of these vehicles has left it whole, and what is on it now has come there later, e.g. another train going the same way.
+---Returns `false` if none of them is remembered to have entered it.
+---@private
+---@param vehicles TDynamicObject*[] The vehicles.
+---@param trackID string The track ID.
+---@return boolean
+function TrainTracker:isFreedSincePassed(vehicles, trackID)
+    local freedAt = self.freedAt[trackID]
+    if not freedAt then
+        return false
+    end
+    local entered = nil
+    for i, vehicle in ipairs(vehicles) do
+        for j, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
+            if entry.track == trackID and (not entered or entry.change > entered) then
+                entered = entry.change
+            end
+        end
+    end
+    return entered ~= nil and freedAt > entered
+end
+
+---Returns the tracks the given train takes when its direction is not known, see `:getTracks()`.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return string[]
+function TrainTracker:getTracksAround(timetableID)
+    local data = self.heads[timetableID]
+    local start = data and _Obj:getTrack(data.track)
+    -- The front, if the line starts from it.
+    local front = nil
+    if start and self:isCountedOn(timetableID, start) then
+        front = data
+    else
+        -- Not moved since its timetable has been issued, or the front is not known for another reason.
+        start = nil
+        for i, trackID in ipairs(_MapIndex:getTrackIDs()) do
+            local track = _Obj:getTrack(trackID)
+            if track and self:isCountedOn(timetableID, track) then
+                start = track
+                break
+            end
+        end
+        if not start then
+            return {}
+        end
+    end
+    local tracks = {start.id}
+    local visited = {[start.id] = true}
+    local i = 1
+    while tracks[i] do
+        local trackID = tracks[i]
+        local neighbors = _MapIndex:getTrackNeighbors(trackID)
+        local atFront = front ~= nil and trackID == front.track
+        local from = front and front.from
+        if atFront and from then
+            neighbors = {from}
+        end
+        for j, neighborID in ipairs(neighbors) do
+            local neighbor = _Obj:getTrack(neighborID)
+            if not visited[neighborID] and neighbor then
+                local isPart
+                if atFront and not from then
+                    -- The train may be on either side of its front, so what stands there is not known to be its part.
+                    isPart = self:isCountedOn(timetableID, neighbor)
+                else
+                    isPart = self:isPartOfTrain(timetableID, neighbor)
+                end
+                if isPart then
+                    visited[neighborID] = true
+                    table.insert(tracks, neighborID)
+                end
+            end
+        end
+        i = i + 1
+    end
+    return tracks
+end
+
+---Returns whether the given track, next to a track of the given train, takes a part of that train: a vehicle of the train is counted on it,
+---or it is occupied and no vehicle of another train with a driver is counted on it.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param track Track The track.
+---@return boolean
+function TrainTracker:isPartOfTrain(timetableID, track)
+    local names = track:getTimetables()
+    if #names == 0 then
+        return track.occupied
+    end
+    for i, name in ipairs(names) do
+        if name == timetableID then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns the track of the rear of the given train, i.e. the last of its tracks (see `:getTracks()`), or `nil` if it is on no track.
+---@param timetableID string The timetable ID of the train.
+---@return string?
+function TrainTracker:getRear(timetableID)
+    local tracks = self:getTracks(timetableID)
+    return tracks[#tracks]
+end
+
+---Returns whether the given train takes any track of the given schematic.
+---@param timetableID string The timetable ID of the train.
+---@param schematic Schematic The schematic.
+---@return boolean
+function TrainTracker:isOnSchematic(timetableID, schematic)
+    for i, trackID in ipairs(self:getTracks(timetableID)) do
+        if schematic.index:getTrack(trackID) then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns whether the given train takes the given track (see `:getTracks()`).
+---@param timetableID string The timetable ID of the train.
+---@param track Track The track.
+---@return boolean
+function TrainTracker:isOnTrack(timetableID, track)
+    for i, trackID in ipairs(self:getTracks(timetableID)) do
+        if trackID == track.id then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns the timetable IDs of the trains which take the given track (see `:getTracks()`), in alphabetical order.
+---These are the trains with a driver on the track, or if there is none, the trains whose line of tracks reaches it.
+---Returns an empty list if no train is found, e.g. for wagons standing alone.
+---@param track Track The track.
+---@return string[]
+function TrainTracker:getTrainsOnTrack(track)
+    local names = track:getTimetables()
+    if #names > 0 or not track.occupied then
+        return names
+    end
+    -- The trains with a driver on the occupied tracks connected to this one, which may reach it.
+    local found = {}
+    local visited = {[track.id] = true}
+    local queue = {track.id}
+    local i = 1
+    while queue[i] do
+        for j, neighborID in ipairs(_MapIndex:getTrackNeighbors(queue[i])) do
+            local neighbor = _Obj:getTrack(neighborID)
+            if not visited[neighborID] and neighbor and neighbor.occupied then
+                visited[neighborID] = true
+                local neighborNames = neighbor:getTimetables()
+                for k, name in ipairs(neighborNames) do
+                    if not found[name] and self:isOnTrack(name, track) then
+                        found[name] = true
+                    end
+                end
+                if #neighborNames == 0 then
+                    table.insert(queue, neighborID)
+                end
+            end
+        end
+        i = i + 1
+    end
+    return _Utils.tableGetSortedKeys(found)
 end
 
 ---Returns where the front of the given train is, or `nil` if it is not known.

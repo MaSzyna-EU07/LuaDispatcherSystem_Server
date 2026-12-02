@@ -105,15 +105,7 @@ end
 function Track:free()
 	self.reserved = false
 	self.occupied = false
-	-- Only the last axle which has left the track should be counted here, as its `:dec` comes after this.
-	-- Anything else is a count gone wrong, which is cleared here so that it does not stay on the track.
-	-- The client counts the axles too, so each one still counted is removed there as well.
-	for vehicle, axles in pairs(self.vehicles) do
-		for i = 1, axles do
-			_Com.decTrackVehicle(self.id, tostring(vehicle))
-		end
-	end
-	_Utils.emptyTable(self.vehicles)
+	self:clearVehicles()
 	self:say("freed", Severity.INFO)
 	self:refreshSim()
 	-- Display a stop signal, if Ms2 is displayed, unless this track belongs to an earlier route of the semaphore (see `:busy()`).
@@ -176,6 +168,26 @@ function Track:shutSemaphore()
 	end
 end
 
+---Removes all vehicles from this track, when it is freed.
+---Only the last axle which has left the track should be counted here, as its `:dec` comes after `:free`.
+---Anything else is a count gone wrong, which is cleared here so that it does not stay on the track.
+function Track:clearVehicles()
+	local vehicles = {}
+	for vehicle, axles in pairs(self.vehicles) do
+		vehicles[vehicle] = axles
+	end
+	_Utils.emptyTable(self.vehicles)
+	_Obj.trainTracker:onTrackFreed(self)
+	for vehicle, axles in pairs(vehicles) do
+		-- The client counts the axles too, so each one still counted is removed there as well.
+		for i = 1, axles do
+			_Com.decTrackVehicle(self.id, tostring(vehicle))
+		end
+		-- Each one leaves the track independently of the others, so their order does not matter.
+		_Obj.trainTracker:onVehicleLeave(self, vehicle)
+	end
+end
+
 ---Adds the specified vehicle to this track. Duplicates are ignored.
 ---@param vehicle TDynamicObject* The vehicle to be added to this track.
 function Track:addVehicle(vehicle)
@@ -204,6 +216,9 @@ function Track:removeVehicle(vehicle)
 	self.vehicles[vehicle] = self.vehicles[vehicle] > 1 and self.vehicles[vehicle] - 1 or nil
 	_Com.decTrackVehicle(self.id, tostring(vehicle))
 	self:say("Removed vehicle " .. tostring(vehicle) .. ", now " .. tostring(self.vehicles[vehicle] or 0))
+	if not self.vehicles[vehicle] then
+		_Obj.trainTracker:onVehicleLeave(self, vehicle)
+	end
 end
 
 ---Sends a command to the train which is on the track.

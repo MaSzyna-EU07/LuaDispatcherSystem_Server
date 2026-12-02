@@ -28,6 +28,9 @@ function MapIndex:clear()
     ---The tracks each track meets, on any schematic or through an exit, keyed by the track IDs.
     ---@type table<string, table<string, true>>
     self.trackNeighbors = {}
+    ---The IDs of all tracks which meet another track, in alphabetical order.
+    ---@type string[]
+    self.trackIDs = {}
 end
 
 ---Generates this index from the schematics which are loaded now.
@@ -65,6 +68,7 @@ function MapIndex:generate()
             end
         end
     end
+    self.trackIDs = _Utils.tableGetSortedKeys(self.trackNeighbors)
     _Log.write("Map index generated", Severity.SUCCESS)
 end
 
@@ -105,46 +109,17 @@ function MapIndex:getStationForTrack(trackID)
     return self.trackStations[trackID]
 end
 
----Returns the timetable IDs of the trains on the given track, in alphabetical order.
----Only a vehicle with a driver tells which train it belongs to (see `API:trainGetName()`). If there is none on an occupied track,
----e.g. when only the rear of a train is still there, the trains are looked for on the occupied tracks connected to it,
----as the vehicles of a train take an unbroken line of tracks. That line may go through the exits of the schematics.
----A train whose front is on the next of these tracks counts only if it has come there from the side of the given track,
----as otherwise the vehicles are in front of it, not behind it.
----Returns an empty list if no train is found, e.g. for wagons standing alone.
----@param track Track The occupied track.
+---Returns the IDs of the tracks the given track meets, on any schematic or through an exit, in alphabetical order.
+---@param trackID string The track ID.
 ---@return string[]
-function MapIndex:getTrainsOnTrack(track)
-    local names = track:getTimetables()
-    if #names > 0 or not track.occupied then
-        return names
-    end
-    local found = {}
-    local visited = {[track.id] = true}
-    local queue = {track.id}
-    local i = 1
-    while queue[i] do
-        local fromID = queue[i]
-        local neighbors = self.trackNeighbors[fromID] or {}
-        for j, trackID in ipairs(_Utils.tableGetSortedKeys(neighbors)) do
-            local neighbor = _Obj:getTrack(trackID)
-            if not visited[trackID] and neighbor and neighbor.occupied then
-                visited[trackID] = true
-                local neighborNames = neighbor:getTimetables()
-                for k, name in ipairs(neighborNames) do
-                    local head = _Obj.trainTracker:getHead(name)
-                    if not head or head.track ~= trackID or head.from == fromID then
-                        found[name] = true
-                    end
-                end
-                if #neighborNames == 0 then
-                    table.insert(queue, trackID)
-                end
-            end
-        end
-        i = i + 1
-    end
-    return _Utils.tableGetSortedKeys(found)
+function MapIndex:getTrackNeighbors(trackID)
+    return _Utils.tableGetSortedKeys(self.trackNeighbors[trackID] or {})
+end
+
+---Returns the IDs of all tracks which meet another track, in alphabetical order.
+---@return string[]
+function MapIndex:getTrackIDs()
+    return self.trackIDs
 end
 
 return MapIndex

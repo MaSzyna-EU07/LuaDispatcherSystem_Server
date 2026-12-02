@@ -1,7 +1,6 @@
 -- Another track of the station: a train is sent there when the planned track is taken.
 local T = dofile("tests/helper.lua")
 -- The trains on a track are the ones the track mock gives; finding a train by its wagons is tested in `test_wagons.lua`.
-_MapIndex = {getTrainsOnTrack = function(_, track) local name = track:getTimetable() return name and {name} or {} end}
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local DispatcherTrain = require("lua.DispatcherTrain")
@@ -43,7 +42,7 @@ local schematic = {
 	end,
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[1].trackID] end,
 }
-_Obj = {trainTracker = {getHead = function() return nil end}, getRunAround = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end}
 _Com = {notify = function(text) table.insert(notifications, text) end}
 _CurrentTime = Time.hm(10, 0)
 

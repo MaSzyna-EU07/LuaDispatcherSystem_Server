@@ -31,6 +31,7 @@ _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	getTimetable = function(_, id) return timetables[id] end,
 	getRunAround = function() return nil end,
+	trainTracker = T.noop(),
 }
 -- A track belongs to the station of the first schematic in the list where it belongs to one.
 _MapIndex = {

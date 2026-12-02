@@ -94,7 +94,7 @@ test("r", {{"loadSchematics", nil}})
 test("r NewSch", {{"loadSchematics", "NewSch"}})
 test("e some_event", {{"eventDispatch", "some_event"}})
 test("st trainset loco a b c 0 endtrainset", {{"spawnTrainset", "trainset loco a b c 0 endtrainset"}})
-_MapIndex = {getTrainsOnTrack = function(_, track) record("getTrainsOnTrack", track) return {} end}
+_Obj.trainTracker = {getTrainsOnTrack = function(_, track) record("getTrainsOnTrack", track) return {} end}
 test("tt T1", {{"getTrainsOnTrack", objects.track.T1}})
 test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"track:setTimetable", "T1", "ROJ1", "table", "10:30"}})
 test("ttd T1 ROJ1 10:30 {broken", E)

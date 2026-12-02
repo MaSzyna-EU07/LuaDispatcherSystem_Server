@@ -1,7 +1,6 @@
 -- Dispatching by the timetable: the route out of a station is set only when the train stands there, shortly before its departure.
 local T = dofile("tests/helper.lua")
 -- The trains on a track are the ones the track mock gives; finding a train by its wagons is tested in `test_wagons.lua`.
-_MapIndex = {getTrainsOnTrack = function(_, track) local name = track:getTimetable() return name and {name} or {} end}
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Dispatcher = require("lua.Dispatcher")
@@ -28,7 +27,7 @@ local schematic = {
 	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1].route) return true, #itineraries end,
 	doesPathExist = function() return true end,
 }
-_Obj = {trainTracker = {getHead = function() return nil end}, getRunAround = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end}
 
 local function entry(name, arrival, departure)
 	return {name = name, arrival = arrival, departure = departure}

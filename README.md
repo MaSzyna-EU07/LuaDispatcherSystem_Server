@@ -152,7 +152,7 @@ The times in `log.txt` are real time, while the simulation may run faster. The a
 luajit tools/replays/rembertow_swap.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json [--verbose]
 ```
 
-`tools/replays/tracking.lua <project.json> <file.dsl>` replays a whole session from its log file instead: the vehicles entering and leaving the tracks and the occupancy of the tracks go through the tracks and the train tracker of this server, which prints where the front of each train is. Nothing is dispatched. Compare its output before and after a change of the train tracker or of the counting of the axles. The log file must have the current version of the protocol. `tools/lib/dsl.lua` reads the log files.
+`tools/replays/tracking.lua <project.json> <file.dsl>` replays a whole session from its log file instead: the vehicles entering and leaving the tracks and the occupancy of the tracks go through the tracks and the train tracker of this server, which prints where the front of each train is and which tracks each train takes. Nothing is dispatched. Compare its output before and after a change of the train tracker or of the counting of the axles. The log file must have the current version of the protocol. `tools/lib/dsl.lua` reads the log files.
 
 ## Checking the types
 

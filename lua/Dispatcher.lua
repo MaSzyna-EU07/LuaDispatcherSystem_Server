@@ -92,7 +92,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
             -- A free switch, the end of the tracks, or a switch on a track which has been passed already.
             return nil
         end
-        local timetableIDs = _MapIndex:getTrainsOnTrack(track)
+        local timetableIDs = _Obj.trainTracker:getTrainsOnTrack(track)
         if #timetableIDs == 0 then
             -- Only vehicles without a timetable (`"none"`), and no train they could belong to.
             return track:getTimetable()

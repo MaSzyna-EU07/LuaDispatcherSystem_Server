@@ -35,6 +35,31 @@ function helper.noop()
 	return setmetatable({}, {__index = function() return function() end end})
 end
 
+---Returns a stand-in for the train tracker where no front is known and a train takes only the tracks with its vehicles on them,
+---as if there were no wagons. Each track it is given must have `:getTimetable()`.
+---@return table
+function helper.simpleTrainTracker()
+	local tracker = {}
+	function tracker:getHead() return nil end
+	function tracker:getTrainsOnTrack(track)
+		local name = track:getTimetable()
+		return name and {name} or {}
+	end
+	function tracker:isOnTrack(timetableID, track)
+		return self:getTrainsOnTrack(track)[1] == timetableID
+	end
+	function tracker:isOnSchematic(timetableID, schematic)
+		for trackID, _ in pairs(schematic.index.tracks) do
+			local track = _Obj:getTrack(trackID)
+			if track and self:isOnTrack(timetableID, track) then
+				return true
+			end
+		end
+		return false
+	end
+	return tracker
+end
+
 ---Creates a directory, including its parents.
 ---@param path string The directory path, with `/` as the separator.
 function helper.mkdir(path)
