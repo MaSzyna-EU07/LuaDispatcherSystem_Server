@@ -163,4 +163,28 @@ T.test("a train out of sight is removed after a while if its front is not known"
 	assert(dispatcher.trains.IC1 == nil)
 end)
 
+T.test("a train behind another one gets the route from the exit only once it is the first train there", function()
+	setup()
+	-- IC1 is registered while it is seen, but its route cannot be set yet, as both tracks of the station are taken.
+	occupy("L2", "IC1")
+	place("IC1", "L2", "L1")
+	occupy("T1", nil)
+	occupy("T2", nil)
+	local dispatcher = _Obj:getSchematic("ST").dispatcher
+	dispatcher:tick()
+	local train = assert(dispatcher.trains.IC1)
+	assert(train.step == 1)
+	-- X1 comes in front of it, and the station is free now. The route would be taken by X1.
+	occupy("L3", "X1")
+	place("X1", "L3", "L2")
+	free("T1")
+	free("T2")
+	dispatcher:tick()
+	assert(train.step == 1 and not _Obj:getTrack("T1").reserved and not _Obj:getTrack("T2").reserved, "X1 is in front of IC1")
+	-- X1 has gone in, and IC1 is the first train at the exit.
+	free("L3")
+	dispatcher:tick()
+	assert(train.step == 2, "IC1 is the first train now")
+end)
+
 T.finish()

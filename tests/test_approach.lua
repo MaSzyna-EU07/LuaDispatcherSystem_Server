@@ -172,6 +172,20 @@ T.test("a train which has come in through the exit does not hide the train comin
 	leave("L1"); leave("L2")
 end)
 
+T.test("a train whose front is on a track not reported as occupied yet is approaching, not leaving", function()
+	-- The front of COMING2 has entered L1 from L2, but the simulator has not reported L1 as occupied yet,
+	-- so the scan goes through L1 and finds the rear of the train on L2.
+	local coming = {timetable = "COMING2"}
+	_Ticks = 100
+	enter("L2", coming)
+	_Ticks = 101
+	enter("L1", coming)
+	tracks.L1.occupied = false
+	assert(_Obj.trainTracker:getHead("COMING2").track == "L1")
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "COMING2")
+	leave("L1"); leave("L2")
+end)
+
 T.test("an axle moving between the parts of a track the vehicle has left does not move the front back", function()
 	_Ticks = 20
 	local v = {timetable = "FLICKER"}

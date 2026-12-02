@@ -67,6 +67,10 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     follower:setSwitchForceStop(true)
     -- Remember the track passed before the one the scan stops on, to tell whether the train found there is coming or leaving.
     local prevTrackID, curTrackID = nil, tile.trackID
+    -- The tracks outside this schematic the scan has gone through, between the exit and the track it stops on.
+    -- A train whose front is on a track of this schematic, e.g. the track of the exit, has come in already.
+    ---@type table<string, true>
+    local scanned = {}
     -- The tracks with only the trains which are not approaching the exit. The scan goes on past them,
     -- as such a train, e.g. one which has just come in through the exit, may hide the train coming behind it.
     ---@type table<string, true>
@@ -75,6 +79,9 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         follower:stepUntil(function(scanTile)
             if scanTile.trackID and scanTile.trackID ~= curTrackID then
                 prevTrackID, curTrackID = curTrackID, scanTile.trackID
+            end
+            if scanTile.trackID and not self.schematic.index:getTrack(scanTile.trackID) then
+                scanned[scanTile.trackID] = true
             end
             return (scanTile:isTrackOccupied() and not passed[scanTile.trackID]) or (scanTile:isSwitch() and not scanTile:isTrackReserved())
         end)
@@ -97,7 +104,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         local unknown = nil
         for i, timetableID in ipairs(timetableIDs) do
             local head = _Obj.trainTracker:getHead(timetableID)
-            if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID) then
+            if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID, scanned) then
                 return timetableID
             elseif not head then
                 unknown = unknown or timetableID
@@ -111,20 +118,26 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
 end
 
 ---Returns `true` if the given train, found by the scan of an exit, is leaving through that exit instead of approaching it.
----The front of an approaching train is the part of it closest to the exit, so it must be on the found track and have come there from the outside.
+---The front of an approaching train is the part of it closest to the exit, so it must be on the found track and have come there from the outside,
+---or on a track the scan has gone through: the simulator reports a track as occupied a moment after the front has entered it,
+---so the scan may find the rear of an approaching train behind its front.
 ---The train is leaving if its front is on another track (the scan has found the rear of a train already further away),
 ---or if it has come to the found track from the side of this schematic.
 ---If the front of the train is not known, returns `false`.
 ---@param timetableID string The timetable ID of the train.
 ---@param trackID string The track the train has been found on.
 ---@param prevTrackID string? The track next to it, on the side of this schematic.
+---@param scanned table<string, true>? The tracks outside this schematic the scan has gone through before it, between it and the exit.
 ---@return boolean
-function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID)
+function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID, scanned)
     local head = _Obj.trainTracker:getHead(timetableID)
     if not head then
         return false
     end
-    return head.track ~= trackID or (prevTrackID ~= nil and head.from == prevTrackID)
+    if head.track ~= trackID then
+        return not (scanned and scanned[head.track])
+    end
+    return prevTrackID ~= nil and head.from == prevTrackID
 end
 
 ---Returns whether the way of the given train leads into this schematic through the given exit, to its final station.

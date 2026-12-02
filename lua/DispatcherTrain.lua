@@ -62,6 +62,8 @@ function DispatcherTrain:new(schematic, timetable)
     ---When the train has been last seen approaching that exit.
     ---@type Time?
     self.lastSeenApproaching = nil
+    ---Whether the scan of that exit has seen this train at the last tick, i.e. it is the first train coming through it.
+    self.seenApproaching = false
     ---The semaphores of the routes set for the train.
     ---@type string[]
     self.dispatchedSemaphores = {}
@@ -74,6 +76,7 @@ function DispatcherTrain:plan(tile)
     _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
     self.approachExit = tile.warpID
     self.lastSeenApproaching = tile.warpID and _CurrentTime
+    self.seenApproaching = tile.warpID ~= nil
     -- The first step is always at the train.
     self.steps = {{tile = tile}}
     self.step = 1
@@ -400,6 +403,11 @@ end
 ---@return boolean, string?
 function DispatcherTrain:isStepReady()
     local step = self.steps[self.step]
+    -- The route from the exit is for the first train coming through it, which the scan of the exit sees.
+    -- Another train may be in front of this one, and it would take the route.
+    if self.step == 1 and self.approachExit and not self.entered and not self.seenApproaching then
+        return false, string.format("another train is in front of it at exit %s", self.approachExit)
+    end
     if step.hold then
         local held, reason = self:isHeld(step.hold)
         if held then
@@ -747,7 +755,8 @@ end
 ---@param approachingID string? The timetable ID of the train approaching the exit this train has been seen at, if any.
 function DispatcherTrain:updatePresence(approachingID)
     self.entered = self.entered or self:isOnSchematic()
-    if self.approachExit and approachingID == self.timetable.id then
+    self.seenApproaching = self.approachExit ~= nil and approachingID == self.timetable.id
+    if self.seenApproaching then
         self.lastSeenApproaching = _CurrentTime
     end
 end
