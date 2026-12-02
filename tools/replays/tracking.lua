@@ -3,7 +3,7 @@
 -- Compare the output before and after a change of the tracker or of the counting of the axles (see "Tools" in README.md).
 -- Usage, from the root of the repository: luajit tools/replays/tracking.lua <project.json> <file.dsl> > before.txt
 --
--- Only the vehicles and the occupancy of the tracks are replayed; nothing is dispatched. A vehicle tells the timetable it had
+-- Only the vehicles, the occupancy of the tracks and the switches are replayed; nothing is dispatched. A vehicle tells the timetable it had
 -- in the session. The log file holds the axles which have left the tracks as the server counted them then, so a session
 -- recorded with an older way of counting replays that way.
 local world = require("tools.lib.world")
@@ -86,6 +86,12 @@ for i, message in ipairs(messages) do
 		local track = getTrack(message[1])
 		if track then
 			track:removeVehicle(getVehicle(message[2]))
+		end
+	elseif op == Op.SET_SWITCH then
+		-- The tracker follows the switches as they are set, see `TrainTracker:getTracks()`.
+		local switch = message[1] and _Obj:getSwitch(message[1])
+		if switch then
+			switch.state = Protocol.decodeSwitchState(message[2], Protocol.VERSION)
 		end
 	elseif op == Op.SET_TRACK then
 		local track = getTrack(message[1])
