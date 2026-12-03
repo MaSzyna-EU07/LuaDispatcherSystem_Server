@@ -32,7 +32,7 @@ _Obj = serverObj
 -- The line tracks are not on the schematic of the stations.
 _MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}
 local status = nil
-_UI = {bottomPane = {setStatus = function(_, text) status = text end}}
+_UI = {bottomPane = {setStatus = function(_, text) status = text end, setTime = function() end}}
 
 local function check(name, condition)
 	T.test(name, function() assert(condition) end)
@@ -45,8 +45,20 @@ end
 
 -------------------------------------------------- Server side
 _Com = serverCom
-serverCom.sendBytes(Protocol.HEADER)
-serverCom.sendBytes(Protocol.VERSION)
+serverCom.sendHeader()
+serverCom.setRandomSeed(12345)
+serverCom.setSimTime(Time.dhms(1, 9, 5, 0))
+-- The messages for replaying a session, which the client only reads.
+serverCom.recordSimEvent("loop", nil, false)
+serverCom.recordSceneryScriptResumed()
+serverCom.recordClientCommand("s SA 1")
+serverCom.recordSimVehicleName("veh0", "ROJ1")
+serverCom.recordSimMemcellValue("__simulation.time", {num1 = 9, num2 = 5})
+serverCom.recordSimEventExists("sa_s1", true)
+serverCom.recordDispatchSimEvent("sa_s1", "veh0", 0.001)
+serverCom.recordSendVehicleCommand("veh0", {str = "Shunt", num1 = -3, num2 = 3})
+serverCom.recordUpdateSimMemcell("cell", {str = "x"})
+serverCom.recordSpawnTrainset("trainset none t1 0 0\nendtrainset")
 serverCom.initSemaphore("SA", 0)
 serverCom.initSemaphore("SB", 0)
 serverCom.setSemaphore("SA", math.huge, nil, "s2")
@@ -77,6 +89,7 @@ _Obj = clientObj
 feed(stream)
 vehicles = clientObj.vehicles
 check("stream fully parsed (back in the function step)", clientCom.readData.step == "function")
+check("the seed and the time of day 1", clientCom.randomSeed == "12345" and clientCom.time == Time.dhms(1, 9, 5, 0))
 check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", _Obj:getSemaphore("SA").speed == math.huge and _Obj:getSemaphore("SA").next == nil and _Obj:getSemaphore("SB"):isDim() and _Obj:getSemaphore("SB").next == 40)
 check("switch states: J1 in \"+\", J2 forced in \"-\"", _Obj:getSwitch("J1").state == true and not _Obj:getSwitch("J1").forced and _Obj:getSwitch("J2").state == false and _Obj:getSwitch("J2").forced)
 local train = _Obj:getTimetable("ROJ1")
@@ -108,8 +121,8 @@ _Obj:clear()
 status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
 check("older server (5.0) is accepted", clientCom.readData.step == "function" and status == "Połączono!")
-feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x04, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.4) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x05, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.5) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 

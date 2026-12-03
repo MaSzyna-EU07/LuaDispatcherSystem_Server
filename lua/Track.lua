@@ -172,20 +172,32 @@ end
 ---Only the last axle which has left the track should be counted here, as its `:dec` comes after `:free`.
 ---Anything else is a count gone wrong, which is cleared here so that it does not stay on the track.
 function Track:clearVehicles()
-	local vehicles = {}
-	for vehicle, axles in pairs(self.vehicles) do
-		vehicles[vehicle] = axles
+	local vehicles = self:getVehicles()
+	local axles = {}
+	for i, vehicle in ipairs(vehicles) do
+		axles[vehicle] = self.vehicles[vehicle]
 	end
 	_Utils.emptyTable(self.vehicles)
 	_Obj.trainTracker:onTrackFreed(self)
-	for vehicle, axles in pairs(vehicles) do
+	for i, vehicle in ipairs(vehicles) do
 		-- The client counts the axles too, so each one still counted is removed there as well.
-		for i = 1, axles do
+		for j = 1, axles[vehicle] do
 			_Com.decTrackVehicle(self.id, tostring(vehicle))
 		end
-		-- Each one leaves the track independently of the others, so their order does not matter.
 		_Obj.trainTracker:onVehicleLeave(self, vehicle)
 	end
+end
+
+---Returns the vehicles on this track, in the order of their names, so that whatever is done with each of them is done in the same order
+---each time (the order of `pairs()` depends on where the vehicles are in the memory), e.g. when a session is replayed.
+---@return TDynamicObject*[]
+function Track:getVehicles()
+	local vehicles = {}
+	for vehicle, _ in pairs(self.vehicles) do
+		table.insert(vehicles, vehicle)
+	end
+	table.sort(vehicles, function(a, b) return tostring(a) < tostring(b) end)
+	return vehicles
 end
 
 ---Adds the specified vehicle to this track. Duplicates are ignored.
@@ -228,7 +240,7 @@ end
 function Track:sendCommand(str, num1, num2)
 	self:say(string.format("Sending command: %s %s %s", str, num1, num2), Severity.INFO)
 	local sent = 0
-	for vehicle, _ in pairs(self.vehicles) do
+	for i, vehicle in ipairs(self:getVehicles()) do
 		_API:dynobjCommand(vehicle, {str = str, num1 = num1, num2 = num2})
 		sent = sent + 1
 	end

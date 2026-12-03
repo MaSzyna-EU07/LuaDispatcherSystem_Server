@@ -12,6 +12,8 @@ local PARAMETERS = {
 	[Op.PRINT] = {"text"},
 	[Op.NOTIFY] = {"byte", "text"},
 	[Op.HIGHLIGHT_TILE] = {"id:schematic", "byte", "byte", "byte"},
+	[Op.SET_RANDOM_SEED] = {"text"},
+	[Op.SET_SIM_TIME] = {"time"},
 	[Op.SET_TRACK] = {"id:track", "byte"},
 	[Op.SET_SWITCH] = {"id:switch", "byte"},
 	[Op.SET_SEMAPHORE] = {"id:semaphore", "byte", "byte", "byte"},
@@ -24,6 +26,16 @@ local PARAMETERS = {
 	[Op.SET_TIMETABLE_STOP_PROGRESS] = {"id:timetable", "byte", "time", "time"},
 	[Op.SET_TIMETABLE_CURRENT_STOP] = {"id:timetable", "byte"},
 	[Op.SET_VEHICLE_TIMETABLE] = {"id:vehicle", "id:timetable"},
+	[Op.SIM_EVENT] = {"id:event", "id:vehicle", "byte"},
+	[Op.SCENERY_SCRIPT_RESUMED] = {},
+	[Op.CLIENT_COMMAND] = {"text"},
+	[Op.SIM_VEHICLE_NAME] = {"id:vehicle", "text"},
+	[Op.SIM_MEMCELL_VALUE] = {"text", "text", "text", "text"},
+	[Op.SIM_EVENT_EXISTS] = {"text", "byte"},
+	[Op.DISPATCH_SIM_EVENT] = {"id:event", "id:vehicle", "text"},
+	[Op.SEND_VEHICLE_COMMAND] = {"id:vehicle", "text", "text", "text"},
+	[Op.UPDATE_SIM_MEMCELL] = {"text", "text", "text", "text"},
+	[Op.SPAWN_TRAINSET] = {"text"},
 	[Op.INIT_SCHEMATIC] = {"text"},
 	[Op.INIT_TRACK] = {"text"},
 	[Op.INIT_SWITCH] = {"text"},
@@ -31,6 +43,7 @@ local PARAMETERS = {
 	[Op.INIT_BLOCKADE] = {"text"},
 	[Op.INIT_VEHICLE] = {"text"},
 	[Op.INIT_TIMETABLE] = {"text"},
+	[Op.INIT_SIM_EVENT] = {"text"},
 	[Op.NEXT_TICK] = {},
 }
 
@@ -43,7 +56,15 @@ local INIT_KINDS = {
 	[Op.INIT_BLOCKADE] = "blockade",
 	[Op.INIT_VEHICLE] = "vehicle",
 	[Op.INIT_TIMETABLE] = "timetable",
+	[Op.INIT_SIM_EVENT] = "event",
 }
+
+---Returns whether the given opcode registers an object.
+---@param op integer The opcode.
+---@return boolean
+function dsl.isInit(op)
+	return INIT_KINDS[op] ~= nil
+end
 
 ---The name of each opcode, for messages.
 dsl.OP_NAMES = {}
@@ -52,21 +73,31 @@ for name, op in pairs(Op) do
 end
 
 ---A message of a log file: its opcode and its parameters. An object ID is given as the name of the object, or `nil` for no object.
----@alias DslMessage {op: integer, [integer]: any}
+---The position of its first byte in the file is `pos`.
+---@alias DslMessage {op: integer, pos: integer, [integer]: any}
 
----Reads the given log file. Only the current version of the protocol is read, as the other ones may have other parameters.
+---Reads the given log file, of a version of the protocol this code can read (see `Protocol.canRead()`).
+---Returns the messages and the version.
 ---@param path string The path to the log file.
----@return DslMessage[]
+---@return DslMessage[], integer[]
 function dsl.read(path)
 	local file = assert(io.open(path, "rb"))
 	local data = file:read("*a")
 	file:close()
+	return dsl.parse(data, path)
+end
+
+---Reads the messages of a log file from its contents, see `dsl.read()`.
+---@param data string The contents of the log file.
+---@param path string? The path to the log file, for the messages of errors.
+---@return DslMessage[], integer[]
+function dsl.parse(data, path)
+	path = path or "the log file"
 	for i = 1, 4 do
 		assert(data:byte(i) == Protocol.HEADER[i], "Not a log file of the server: " .. path)
 	end
-	for i = 1, 2 do
-		assert(data:byte(4 + i) == Protocol.VERSION[i], string.format("The log file %s has the protocol %s.%s, but only %s.%s is read", path, data:byte(5), data:byte(6), Protocol.VERSION[1], Protocol.VERSION[2]))
-	end
+	local version = {data:byte(5, 8)}
+	assert(Protocol.canRead(version), string.format("The log file %s has the protocol %s.%s, which this code cannot read (up to %s.%s)", path, version[1], version[2], Protocol.VERSION[1], Protocol.VERSION[2]))
 	local pos = 9
 	local names = {}
 	local counts = {}
@@ -78,10 +109,11 @@ function dsl.read(path)
 		return byte
 	end
 	while pos <= #data do
+		local start = pos
 		local op = readByte()
 		local parameters = PARAMETERS[op]
 		assert(parameters, string.format("Unknown opcode 0x%02X at byte %s of %s", op, pos - 1, path))
-		local message = {op = op}
+		local message = {op = op, pos = start}
 		for i, kind in ipairs(parameters) do
 			local value
 			if kind == "byte" then
@@ -107,7 +139,22 @@ function dsl.read(path)
 		end
 		table.insert(messages, message)
 	end
-	return messages
+	return messages, version
+end
+
+---Returns the given message as a line of text, with the names of its objects, e.g. `SET_TRACK "T1" 3`.
+---@param message DslMessage The message.
+---@return string
+function dsl.render(message)
+	local parts = {dsl.OP_NAMES[message.op] or string.format("0x%02X", message.op)}
+	for i = 1, #(PARAMETERS[message.op] or {}) do
+		local value = message[i]
+		if type(value) == "string" then
+			value = string.format("%q", value):gsub("\\\n", "\\n")
+		end
+		table.insert(parts, tostring(value))
+	end
+	return table.concat(parts, " ")
 end
 
 return dsl

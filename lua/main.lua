@@ -4,7 +4,6 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _Dir = require("lua.core.Utils.DirUtils")
 _Log = require("lua.core.Utils.LogUtils")
-_API = require("lua.API")
 _Com = require("lua.main_communication")
 
 local Time = require("lua.core.Time")
@@ -13,6 +12,8 @@ local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
 local Severity = require("lua.core.Utils.LogSeverity")
+local SessionRecorder = require("lua.SessionRecorder")
+local API = require("lua.API")
 local Random = require("lua.core.Random")
 
 _Ticks = 0
@@ -23,6 +24,9 @@ _Callbacks = {}
 _Obj = Objects()
 _MapIndex = MapIndex()
 _TileDB = TileDatabase()
+---Writes to the log file what the server gets from the simulator and tells it, see `SessionRecorder`.
+_Recorder = SessionRecorder()
+_API = API()
 ---The source of the random decisions of the session: each decision takes a generator derived from it (see `Random:derive()`).
 ---Its seed is written to the logs when the session starts, and the `seed` command changes it, so that a session can be repeated.
 _Random = Random(os.time())
@@ -31,10 +35,12 @@ _Random = Random(os.time())
 _Filename = nil
 
 function _TryInit(scenario, filename)
-	local success, result = pcall(_Init, scenario, filename)
+	local success, result = pcall(_Recorder.runAsServer, _Recorder, _Init, scenario, filename)
 	if not success then
 		_Log.write("INIT FATAL ERROR: " .. tostring(result), Severity.ERROR)
 	end
+	-- The code of the scenery goes on from here, e.g. spawning wagons, which is not the work of the server.
+	_Com.recordSceneryScriptResumed()
 end
 
 function _Init(scenario, filename)
@@ -56,8 +62,7 @@ end
 function _SetRandomSeed(seed)
 	_Random = Random(seed)
 	_Log.write("[RANDOM] Session seed: " .. seed, Severity.INFO)
-	-- TODO: Send the seed in a message of its own when the protocol is bumped next time, instead of printing it.
-	_Com.print("Random seed: " .. seed)
+	_Com.setRandomSeed(seed)
 end
 
 ---(Re)loads specified schematics or all schematics in the project.
@@ -148,6 +153,9 @@ function _UpdateCurrentTime()
 	if timeRead and time:getInt() < _CurrentTime:getInt() - 12 * 3600 then
 		_Day = _Day + 1
 		time = Time.dhms(_Day, h, m, 0)
+	end
+	if not timeRead or time:getInt() ~= _CurrentTime:getInt() then
+		_Com.setSimTime(time)
 	end
 	_CurrentTime = time
 	timeRead = true

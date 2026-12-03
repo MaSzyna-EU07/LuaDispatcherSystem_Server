@@ -294,11 +294,14 @@ local com_saveFailed = false
 ---Example index: `com_ids.tracks.sta1_iz2.id`
 ---@alias ComIDTable table<string, {id: integer}>
 ---@type table<string, ComIDTable>
-local com_ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}, timetables = {}}
+local com_ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}, timetables = {}, events = {}}
 ---The last timetable name sent for each vehicle, so that `setVehicleTimetable` is only sent when it changes.
 ---@type table<string, string|false>
 local com_vehicleTimetables = {}
 local com_counters = {}
+---Whether the log file has been started (see `com.init()`). The inputs and the outputs of the simulator are written only after that,
+---as nothing may come before the header.
+local com_initialized = false
 
 function com.init(scenario)
 	com_path = "logs/" .. scenario .. "@" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".dsl"
@@ -309,12 +312,18 @@ function com.init(scenario)
 		end
 	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO)
-	com.sendBytes(Protocol.HEADER)
-	com.sendBytes(Protocol.VERSION)
+	com.sendHeader()
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
 	os.remove(COM_INPUT_WORK_FILE)
 	_CreateLoopEvent("tick_com", com.tick, COM_IO_INTERVAL)
+end
+
+---Starts the log file: sends its header and the version of the protocol.
+function com.sendHeader()
+	com.sendBytes(Protocol.HEADER)
+	com.sendBytes(Protocol.VERSION)
+	com_initialized = true
 end
 
 ---Sends some bytes. A list of bytes is expected, not the raw byte value.
@@ -393,6 +402,7 @@ function com.doCommand(command)
 		return
 	end
 	_Log.write("[COMMUNICATION] Processing command: `" .. command .. "`", Severity.INFO)
+	com.recordClientCommand(command)
 	local operands = _Utils.strSplit(command, " ")
 	local name = operands[1]
 	local manifest = COM_COMMANDS[name]
@@ -744,6 +754,155 @@ function com.highlightTile(schematicID, x, y, type)
 	com.sendBytes({Protocol.Op.HIGHLIGHT_TILE})
 	com.sendBytes(com.getObjID(com_ids.schematics, schematicID))
 	com.sendBytes({x, y, type})
+end
+
+---Sends the seed of the random decisions of the session (see `_Random`).
+---@param seed integer The seed.
+function com.setRandomSeed(seed)
+	com.sendBytes({Protocol.Op.SET_RANDOM_SEED})
+	com.sendText(tostring(seed))
+end
+
+---Sends the simulation time, when it changes.
+---@param time Time The time.
+function com.setSimTime(time)
+	com.sendBytes({Protocol.Op.SET_SIM_TIME})
+	com.sendBytes(com.timeToBytes(time))
+end
+
+--------------------------------------------------------------------------------------------
+-- The inputs and the outputs of the simulator, to replay a session (see `Protocol` and `API`).
+
+---Returns the ID of the given event, registering it first if needed.
+---@param name string The event name.
+---@return [integer, integer]
+local function getEventID(name)
+	if not com_ids.events[name] then
+		com.initObject(Protocol.Op.INIT_SIM_EVENT, com_ids.events, "event", name)
+	end
+	return com.getObjID(com_ids.events, name)
+end
+
+---Returns the ID of the given vehicle, registering it first if needed, or a null ID for no vehicle.
+---@param vehicle TDynamicObject*? The vehicle.
+---@return [integer, integer]
+local function getVehicleID(vehicle)
+	if not vehicle then
+		return {0, 0}
+	end
+	local name = tostring(vehicle)
+	if not com_ids.vehicles[name] then
+		com.initVehicle(name)
+	end
+	return com.getObjID(com_ids.vehicles, name)
+end
+
+---Writes the given values of a memory cell or of a command for a vehicle: the text and the two numbers, each one if present.
+---@param values MemcellValues The values.
+local function sendValues(values)
+	com.sendText(Protocol.encodeOptionalText(values.str))
+	com.sendText(Protocol.encodeOptionalNumber(values.num1))
+	com.sendText(Protocol.encodeOptionalNumber(values.num2))
+end
+
+---Writes that an event has called the server, before it is handled.
+---@param name string The event name.
+---@param activator TDynamicObject*? The vehicle which has launched it, if any.
+---@param fromScenery boolean Whether the event has been created by the code of the scenery, not of the server.
+function com.recordSimEvent(name, activator, fromScenery)
+	if not com_initialized then return end
+	local eventID, vehicleID = getEventID(name), getVehicleID(activator)
+	com.sendBytes({Protocol.Op.SIM_EVENT})
+	com.sendBytes(eventID)
+	com.sendBytes(vehicleID)
+	com.sendBytes({fromScenery and 1 or 0})
+end
+
+---Writes that the code of the scenery goes on after it has started the server, until the next event.
+function com.recordSceneryScriptResumed()
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SCENERY_SCRIPT_RESUMED})
+end
+
+---Writes a command which is executed.
+---@param command string The command.
+function com.recordClientCommand(command)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.CLIENT_COMMAND})
+	com.sendText(command)
+end
+
+---Writes the timetable name the simulator has given for a vehicle, when it differs from the last one written.
+---@param vehicle TDynamicObject* The vehicle.
+---@param name string? The name, or `nil` for none.
+function com.recordSimVehicleName(vehicle, name)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_NAME})
+	com.sendBytes(vehicleID)
+	com.sendText(Protocol.encodeOptionalText(name))
+end
+
+---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.
+---@param name string The memory cell name.
+---@param values MemcellValues The values.
+function com.recordSimMemcellValue(name, values)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SIM_MEMCELL_VALUE})
+	com.sendText(name)
+	sendValues(values)
+end
+
+---Writes whether the simulator has an event of the given name, when it differs from the last answer written.
+---@param name string The event name.
+---@param exists boolean Whether it exists.
+function com.recordSimEventExists(name, exists)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SIM_EVENT_EXISTS})
+	com.sendText(name)
+	com.sendBytes({exists and 1 or 0})
+end
+
+---Writes that the server has dispatched an event of the simulator.
+---@param name string The event name.
+---@param activator TDynamicObject*? The vehicle it has been dispatched as, if any.
+---@param delay number? The delay.
+function com.recordDispatchSimEvent(name, activator, delay)
+	if not com_initialized then return end
+	local eventID, vehicleID = getEventID(name), getVehicleID(activator)
+	com.sendBytes({Protocol.Op.DISPATCH_SIM_EVENT})
+	com.sendBytes(eventID)
+	com.sendBytes(vehicleID)
+	com.sendText(Protocol.encodeOptionalNumber(delay))
+end
+
+---Writes that the server has sent a command to a vehicle.
+---@param vehicle TDynamicObject* The vehicle.
+---@param values MemcellValues The command.
+function com.recordSendVehicleCommand(vehicle, values)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SEND_VEHICLE_COMMAND})
+	com.sendBytes(vehicleID)
+	sendValues(values)
+end
+
+---Writes that the server has put values into a memory cell.
+---@param name string The memory cell name.
+---@param values MemcellValues The values.
+function com.recordUpdateSimMemcell(name, values)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.UPDATE_SIM_MEMCELL})
+	com.sendText(name)
+	sendValues(values)
+end
+
+---Writes that the server has spawned a trainset.
+---@param trainset string The trainset entry.
+function com.recordSpawnTrainset(trainset)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SPAWN_TRAINSET})
+	com.sendText(trainset)
 end
 
 return com

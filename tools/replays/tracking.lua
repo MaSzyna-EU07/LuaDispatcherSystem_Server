@@ -17,7 +17,7 @@ if not projectPath or not dslPath then
 end
 world.loadProject(projectPath)
 local Op = Protocol.Op
-local messages = dsl.read(dslPath)
+local messages, version = dsl.read(dslPath)
 
 -- The vehicles by their names in the log file. Each one is a table which stands in for a vehicle of the simulator,
 -- holding its timetable (see `_API` in `tools/lib/world.lua`).
@@ -91,7 +91,7 @@ for i, message in ipairs(messages) do
 		-- The tracker follows the switches as they are set, see `TrainTracker:getTracks()`.
 		local switch = message[1] and _Obj:getSwitch(message[1])
 		if switch then
-			switch.state = Protocol.decodeSwitchState(message[2], Protocol.VERSION)
+			switch.state = Protocol.decodeSwitchState(message[2], version)
 		end
 	elseif op == Op.SET_TRACK then
 		local track = getTrack(message[1])
