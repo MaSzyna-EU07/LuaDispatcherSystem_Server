@@ -144,7 +144,7 @@ When something goes wrong in the simulator, the situation can often be built aga
 - `world.place(timetableID, trackID, fromID)` puts the front of a train on a track, as in `[TRAIN TRACKER] <id>: front on <track>, from <track>` lines;
 - `world.setTime(h, m)` sets the time, and `world.log` holds the lines the server has written.
 
-The random decisions (e.g. whether a train waits to be overtaken in an uncertain case) come from `_Random`, which the tools create with a fixed seed. A session writes its seed to both logs (`Random seed: <seed>`), and the `seed` command shows or changes it in the simulator. To make the same decisions as the session, set `_Random = Random(<seed>)` in the replay.
+The random decisions (e.g. whether a train waits to be overtaken in an uncertain case) come from `_Random`, which the tools create with a fixed seed. A session writes its seed to `log.txt` (`[RANDOM] Session seed: <seed>`) and to its log file, and the `seed` command shows or changes it in the simulator. To make the same decisions as the session, set `_Random = Random(<seed>)` in the replay.
 
 The times in `log.txt` are real time, while the simulation may run faster. The actual times of the trains in their timetables tell the simulation time of a moment.
 
@@ -153,6 +153,25 @@ The times in `log.txt` are real time, while the simulation may run faster. The a
 ```
 luajit tools/replays/rembertow_swap.lua ../LuaDispatcherSystem_Client/projects/lk2dev.json [--verbose]
 ```
+
+## Replaying a whole session
+
+Since protocol 5.4, the log file of a session (`.dsl`) holds also what the server has got from the simulator: the events which have called it, in their order, the answers of the simulator (the timetable names of the vehicles, the memory cells such as the time, whether events exist, each written when it changes), the commands and the random seed. What the server has told the simulator (events, commands for the trains, memory cells, trainsets) is written too. This is done in `lua/API.lua`, the only file which talks to the simulator.
+
+`tools/replays/session.lua <project.json> <file.dsl> [log.txt] [--all]` runs the server outside the simulator on these inputs and compares what it writes with the log file, one event at a time:
+
+```
+luajit tools/replays/session.lua /path/to/scenery/luascript/lk2dev.json logs/lk2dev@2026-12-03_10-00-00.dsl /path/to/log.txt
+```
+
+- Replayed with the code of the session, it must find no difference. A difference means that the server depends on something which is not written to the log file, e.g. the order of `pairs()`.
+- Replayed after a change, it shows the first event the server handles differently, with the differing messages, and the next ones. The comparison loses its meaning after the first difference, as the trains of the log file still go the way they went in the session.
+- With `log.txt` of the same session, the lines the server has written there are compared too.
+- What the code of the scenery does (e.g. the events it creates, spawning wagons) is not replayed, only the commands it gives the server. Callbacks the scenery sets on the server (`setCallback`) are not replayed either.
+
+The project file must be the one the session has been played with. `tools/lib/session.lua` also records a session driven by a script, without the simulator; `tests/test_session_replay.lua` uses it to check the replay.
+
+## Replaying the vehicles of a session
 
 `tools/replays/tracking.lua <project.json> <file.dsl>` replays a whole session from its log file instead: the vehicles entering and leaving the tracks and the occupancy of the tracks go through the tracks and the train tracker of this server, which prints where the front of each train is and which tracks each train takes. Nothing is dispatched. Compare its output before and after a change of the train tracker or of the counting of the axles. The log file must have the current version of the protocol. `tools/lib/dsl.lua` reads the log files.
 
