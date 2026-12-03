@@ -818,6 +818,12 @@ function com.recordSimEvent(name, activator, fromScenery)
 	com.sendBytes({fromScenery and 1 or 0})
 end
 
+---Writes that the handling of the last event which has called the server (see `com.recordSimEvent()`) has ended.
+function com.recordSimEventEnd()
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SIM_EVENT_END})
+end
+
 ---Writes that the code of the scenery goes on after it has started the server, until the next event.
 function com.recordSceneryScriptResumed()
 	if not com_initialized then return end

@@ -33,7 +33,7 @@ end
 -- The server writes to the console while it runs; only the report is printed.
 local realPrint = print
 print = function() end
-local result = session.replay(projectPath, messages, scenario)
+local result = session.replay(projectPath, messages, scenario, version)
 print = realPrint
 
 local SHOWN = 5
@@ -41,19 +41,24 @@ local function formatTime(n)
 	if not n then return "--:--" end
 	return string.format("%02d:%02d:%02d", math.floor(n / 3600) % 24, math.floor(n / 60) % 60, n % 60)
 end
-print(string.format("Events: %d, differing: %d", result.segments, #result.differences))
+if require("lua.core.Protocol").isOlderThan(version, 5, 5) then
+	print("The log file has the protocol 5.4, which does not write where the handling of an event ends, so the events nested in another one are taken for the ones after it.")
+end
+print(string.format("Events: %d, differing: %d", result.events, #result.differences))
 for i, difference in ipairs(result.differences) do
 	if i > SHOWN and not all then
 		print(string.format("... and %d more differing events (--all shows them)", #result.differences - SHOWN))
 		break
 	end
-	local segment = difference.segment
-	print(string.format("%s event %d (%s%s), tick %d, time %s:", i == 1 and "First difference at" or "Then at",
-		difference.index, segment.kind == "init" and "the start of the server" or segment.event, segment.vehicle and (" by " .. segment.vehicle) or "",
-		difference.tick, formatTime(difference.time)))
+	local node = difference.node
+	local what = node.kind == "root" and "the start of the server" or string.format("event %d (%s%s)", node.index, difference.path, node.vehicle and (" by " .. node.vehicle) or "")
+	print(string.format("%s %s, tick %d, time %s:", i == 1 and "First difference at" or "Then at", what, node.tick, formatTime(node.time)))
 	for j, line in ipairs(difference.lines) do
 		print("  " .. line)
 	end
+end
+for i, text in ipairs(result.divergences) do
+	print(text)
 end
 for i, name in ipairs(result.missingHandlers) do
 	print("No handler in the replay for the event " .. name)

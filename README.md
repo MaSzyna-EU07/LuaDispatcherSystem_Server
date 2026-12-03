@@ -156,7 +156,7 @@ luajit tools/replays/rembertow_swap.lua ../LuaDispatcherSystem_Client/projects/l
 
 ## Replaying a whole session
 
-Since protocol 5.4, the log file of a session (`.dsl`) holds also what the server has got from the simulator: the events which have called it, in their order, the answers of the simulator (the timetable names of the vehicles, the memory cells such as the time, whether events exist, each written when it changes), the commands and the random seed. What the server has told the simulator (events, commands for the trains, memory cells, trainsets) is written too. This is done in `lua/API.lua`, the only file which talks to the simulator.
+Since protocol 5.4, the log file of a session (`.dsl`) holds also what the server has got from the simulator: the events which have called it, in their order, the answers of the simulator (the timetable names of the vehicles, the memory cells such as the time, whether events exist, each written when it changes), the commands and the random seed. What the server has told the simulator (events, commands for the trains, memory cells, trainsets) is written too. Since protocol 5.5, the end of handling each event is written as well: the simulator calls some events while another one is handled, e.g. the events of the tracks while a trainset is spawned, so the events nest. `lua/API.lua`, the only file which talks to the simulator, passes all this to `lua/SessionRecorder.lua`, which writes it.
 
 `tools/replays/session.lua <project.json> <file.dsl> [log.txt] [--all]` runs the server outside the simulator on these inputs and compares what it writes with the log file, one event at a time:
 
@@ -167,7 +167,8 @@ luajit tools/replays/session.lua /path/to/scenery/luascript/lk2dev.json logs/lk2
 - Replayed with the code of the session, it must find no difference. A difference means that the server depends on something which is not written to the log file, e.g. the order of `pairs()`.
 - Replayed after a change, it shows the first event the server handles differently, with the differing messages, and the next ones. The comparison loses its meaning after the first difference, as the trains of the log file still go the way they went in the session.
 - With `log.txt` of the same session, the lines the server has written there are compared too.
-- What the code of the scenery does (e.g. the events it creates, spawning wagons) is not replayed, only the commands it gives the server. Callbacks the scenery sets on the server (`setCallback`) are not replayed either.
+- The events nested in another one are replayed where the simulator has called them in the session: right after the server has told the simulator the same thing (e.g. spawned the trainset). In the log files of protocol 5.4, which do not write where an event ends, they are taken for the events after it, so such a session differs wherever events nest.
+- What the code of the scenery does (e.g. the events it creates, spawning wagons) is not replayed, only the commands it gives the server and the events of the server nested in its events. Callbacks the scenery sets on the server (`setCallback`) are not replayed either.
 
 The project file must be the one the session has been played with. `tools/lib/session.lua` also records a session driven by a script, without the simulator; `tests/test_session_replay.lua` uses it to check the replay.
 

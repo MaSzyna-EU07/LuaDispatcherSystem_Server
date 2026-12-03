@@ -32,6 +32,7 @@ local PARAMETERS = {
 	[Op.SIM_VEHICLE_NAME] = {"id:vehicle", "text"},
 	[Op.SIM_MEMCELL_VALUE] = {"text", "text", "text", "text"},
 	[Op.SIM_EVENT_EXISTS] = {"text", "byte"},
+	[Op.SIM_EVENT_END] = {},
 	[Op.DISPATCH_SIM_EVENT] = {"id:event", "id:vehicle", "text"},
 	[Op.SEND_VEHICLE_COMMAND] = {"id:vehicle", "text", "text", "text"},
 	[Op.UPDATE_SIM_MEMCELL] = {"text", "text", "text", "text"},

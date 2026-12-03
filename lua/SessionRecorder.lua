@@ -48,7 +48,10 @@ function SessionRecorder:isServerRunning()
 end
 
 ---Returns the handler to be given to the simulator for an event which is being created: it writes each call of the event
----before handling it, and runs the given handler as the code of the server if the event is created by the code of the server.
+---before handling it and the end of handling it, and runs the given handler as the code of the server if the event is created
+---by the code of the server. The end is written also if the handler throws an error, which is then thrown further.
+---The simulator calls some events while another one is handled (e.g. the events of the tracks when a trainset is spawned),
+---so the events written nest.
 ---@param name string The event name.
 ---@param handler function The handler.
 ---@return function
@@ -56,10 +59,17 @@ function SessionRecorder:wrapEventHandler(name, handler)
     local fromScenery = not self:isServerRunning()
     return function(event, activator)
         _Com.recordSimEvent(name, activator, fromScenery)
+        local results
         if fromScenery then
-            return handler(event, activator)
+            results = {pcall(handler, event, activator)}
+        else
+            results = {pcall(self.runAsServer, self, handler, event, activator)}
         end
-        return self:runAsServer(handler, event, activator)
+        _Com.recordSimEventEnd()
+        if not results[1] then
+            error(results[2], 0)
+        end
+        return unpack(results, 2, table.maxn(results))
     end
 end
 

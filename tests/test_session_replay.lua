@@ -80,6 +80,15 @@ live.command('ttd L1 IC1 10:00 {"category":"IC","stations":[{"name":"Origin","sp
 live.tick()
 live.setName("loco", "IC1")
 live.tick()
+-- Wagons are spawned on track 2, whose events the simulator fires while it spawns them, and they get a timetable by the next command.
+live.onSpawn = function(trainset)
+	enter("T2", "wagon2", true)
+	enter("T2", "wagon2")
+end
+live.command("st trainset none t2 0 0 node -1 0 w1 dynamic pkp\\gags_v2 GAGS01 401KA 0 nobody 3 0 enddynamic endtrainset")
+live.command('ttd T2 TMS1 10:20 {"stations":[{"name":"Station","track":"2","speed":70},{"name":"Fin","travelTime":10}]}')
+live.tick()
+live.onSpawn = nil
 local route = {"L1", "L2", "L3", "SA", "TW1", "T1", "TW2", "TX", "M1"}
 for i = 2, #route do
 	live.setTime(10, i)
@@ -101,18 +110,41 @@ local function replay(path)
 	return text
 end
 
-T.test("the recorded session has the inputs: events, answers of the simulator, the command and the seed", function()
+T.test("the recorded session has the inputs: events and their ends, answers of the simulator, the commands and the seed", function()
 	local dsl = require("tools.lib.dsl")
 	local Op = require("lua.core.Protocol").Op
 	local counts = {}
 	for i, message in ipairs(dsl.parse(data)) do
 		counts[message.op] = (counts[message.op] or 0) + 1
 	end
-	assert((counts[Op.SIM_EVENT] or 0) > 50, "events: " .. tostring(counts[Op.SIM_EVENT]))
-	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 1 and counts[Op.SET_RANDOM_SEED] == 1)
+	assert((counts[Op.SIM_EVENT] or 0) > 50 and counts[Op.SIM_EVENT_END] == counts[Op.SIM_EVENT], "events: " .. tostring(counts[Op.SIM_EVENT]))
+	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 3 and counts[Op.SET_RANDOM_SEED] == 1)
 	assert((counts[Op.SIM_VEHICLE_NAME] or 0) >= 3, "the names of the locomotive (none, then IC1) and of the wagon")
 	assert((counts[Op.SIM_MEMCELL_VALUE] or 0) >= #route - 1 and (counts[Op.SET_SIM_TIME] or 0) >= #route - 1)
 	assert((counts[Op.DISPATCH_SIM_EVENT] or 0) > 0, "the server has set signals")
+end)
+
+T.test("the events fired while a trainset is spawned nest in the event of the command, which goes on with the next command", function()
+	local dsl = require("tools.lib.dsl")
+	local Op = require("lua.core.Protocol").Op
+	local root, events = session.buildTree(dsl.parse(data), true)
+	local found = false
+	for i, node in ipairs(events) do
+		local commands, nested = {}, {}
+		for j, item in ipairs(node.items) do
+			if item.message and item.message.op == Op.CLIENT_COMMAND then
+				table.insert(commands, j)
+			elseif item.node then
+				table.insert(nested, j)
+			end
+		end
+		if node.event == "tick_com" and #commands == 2 then
+			found = true
+			assert(#nested >= 2, "the events of track 2 nest in the event of the commands")
+			assert(nested[1] > commands[1] and nested[#nested] < commands[2], "the second command comes after the nested events, in the same event")
+		end
+	end
+	assert(found, "no event has both commands")
 end)
 
 T.test("the replay of the session is the same as the session", function()
@@ -141,14 +173,15 @@ T.test("a difference is found, at the right event", function()
 	writeFile(path, tampered)
 	local text = replay(path)
 	os.remove(path)
-	-- The segment the changed message is in.
-	local index, position = 0, 0
-	for i, message in ipairs(messages) do
-		if message == changed then position = i end
+	-- The event the changed message is in.
+	local index = nil
+	local root, events = session.buildTree(messages, true)
+	for i, node in ipairs(events) do
+		for j, item in ipairs(node.items) do
+			if item.message == changed then index = node.index end
+		end
 	end
-	for i, segment in ipairs(session.split(messages)) do
-		if segment.first <= position and position <= segment.last then index = i end
-	end
+	assert(index, "the changed message is in no event")
 	assert(text:find("First difference at event " .. index .. " ", 1, true), "expected event " .. index .. ":\n" .. text)
 	assert(text:find("The replay differs from the session.", 1, true))
 end)

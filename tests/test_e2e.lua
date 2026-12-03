@@ -50,6 +50,7 @@ serverCom.setRandomSeed(12345)
 serverCom.setSimTime(Time.dhms(1, 9, 5, 0))
 -- The messages for replaying a session, which the client only reads.
 serverCom.recordSimEvent("loop", nil, false)
+serverCom.recordSimEventEnd()
 serverCom.recordSceneryScriptResumed()
 serverCom.recordClientCommand("s SA 1")
 serverCom.recordSimVehicleName("veh0", "ROJ1")
@@ -121,8 +122,8 @@ _Obj:clear()
 status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
 check("older server (5.0) is accepted", clientCom.readData.step == "function" and status == "Połączono!")
-feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x05, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.5) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x06, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.6) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 

@@ -7,6 +7,10 @@
 -- one event at a time. What has happened in the code of the scenery (the events it has created, and that code going on after it
 -- has started the server) is replayed only as far as it has called the server, and not compared.
 --
+-- The events nest: the simulator calls some events while another one is handled, e.g. the events of the tracks while the server
+-- spawns a trainset. So when the server tells the stand-in something (an output), the events written right after the same output
+-- in the log file are replayed right there. The answers of the simulator are taken as they were between its calls, see `replayNode()`.
+--
 -- After the first event the server handles differently, the comparison loses its meaning: the trains of the log file still go
 -- the way they went in the session, not the way the server would send them now. So that first event matters most.
 local dsl = require("tools.lib.dsl")
@@ -37,6 +41,9 @@ function session.createSimulator()
 		logLines = {},
 		---The questions the log file has no answer for, which the server has asked.
 		unanswered = {},
+		---Called when the server tells the simulator something: the opcode of the message which writes it, and for a trainset, its entry.
+		---@type fun(op: integer, trainset: string?)
+		onOutput = function() end,
 	}
 	local function unanswered(question)
 		if not sim.unanswered[question] then
@@ -56,7 +63,7 @@ function session.createSimulator()
 			return sim.existing[name]
 		end,
 		event_dispatch = noop,
-		event_dispatch_n = noop,
+		event_dispatch_n = function() sim.onOutput(Op.DISPATCH_SIM_EVENT) end,
 		train_getname = function(vehicle)
 			local name = sim.names[tostring(vehicle)]
 			if name == nil then
@@ -71,9 +78,9 @@ function session.createSimulator()
 			end
 			return sim.memcells[name]
 		end,
-		dynobj_putvalues = noop,
-		spawn_trainset = noop,
-		memcell_update_n = noop,
+		dynobj_putvalues = function() sim.onOutput(Op.SEND_VEHICLE_COMMAND) end,
+		spawn_trainset = function(trainset) sim.onOutput(Op.SPAWN_TRAINSET, trainset) end,
+		memcell_update_n = function() sim.onOutput(Op.UPDATE_SIM_MEMCELL) end,
 		writelog = function(text) table.insert(sim.logLines, text) end,
 		writeerrorlog = function(text) table.insert(sim.logLines, "(error log) " .. text) end,
 	}
@@ -90,41 +97,81 @@ function session.createSimulator()
 	return sim
 end
 
----A part of a log file: the messages of one event, from its `SIM_EVENT` message to the next event, or the start of the server,
----or the code of the scenery going on after it (`SCENERY_SCRIPT_RESUMED`).
----@alias SessionSegment {first: integer, last: integer, kind: "init"|"event"|"scenery", event: string?, vehicle: string?}
+---An event written in a log file, with what happened while it was handled: the messages written then (`message`) and the events
+---called then (`node`), in their order. The root is the start of the server, followed by the code of the scenery going on after it.
+---`index` is the number of the event in the order of the file, `tick` and `time` are the tick and the time when it started,
+---and `sceneryFrom` (only the root) is the item from which the code of the scenery runs.
+---@alias SessionItem {message: DslMessage?, node: SessionNode?}
+---@alias SessionNode {kind: "root"|"event"|"scenery", event: string?, vehicle: string?, index: integer, tick: integer, time: integer?, items: SessionItem[], parent: SessionNode?, sceneryFrom: integer?}
 
----Splits the given messages into the segments of the events.
+---Builds the tree of the events of the given messages. Before protocol 5.5, the end of an event is not written,
+---so each event is taken to end where the next one starts, and the events nested in it are taken for the ones after it.
 ---@param messages DslMessage[] The messages.
----@return SessionSegment[]
-function session.split(messages)
-	local segments = {{first = 1, kind = "init"}}
+---@param nested boolean Whether the ends of the events are written (protocol 5.5 or newer).
+---@return SessionNode, SessionNode[] # The root, and all the events in the order of the file.
+function session.buildTree(messages, nested)
+	local root = {kind = "root", index = 0, tick = 0, items = {}}
+	local events = {}
+	local current = root
+	local tick, time = 0, nil
 	for i, message in ipairs(messages) do
-		local segment
 		if message.op == Op.SIM_EVENT then
-			segment = {first = i, kind = message[3] == 1 and "scenery" or "event", event = message[1], vehicle = message[2]}
-		elseif message.op == Op.SCENERY_SCRIPT_RESUMED then
-			segment = {first = i, kind = "scenery"}
-		end
-		if segment then
-			segments[#segments].last = i - 1
-			table.insert(segments, segment)
+			if not nested and current ~= root then
+				current = current.parent
+			end
+			local node = {kind = message[3] == 1 and "scenery" or "event", event = message[1], vehicle = message[2], index = #events + 1,
+				tick = tick, time = time, items = {{message = message}}, parent = current}
+			table.insert(current.items, {node = node})
+			table.insert(events, node)
+			current = node
+		elseif message.op == Op.SIM_EVENT_END then
+			-- The replay of a session of an older protocol writes the ends, which its log file has not got: they are left out of both.
+			if nested then
+				table.insert(current.items, {message = message})
+				current = current.parent or root
+			end
+		else
+			table.insert(current.items, {message = message})
+			if message.op == Op.SCENERY_SCRIPT_RESUMED and current == root then
+				root.sceneryFrom = #root.items
+			elseif message.op == Op.NEXT_TICK then
+				tick = tick + 1
+			elseif message.op == Op.SET_SIM_TIME then
+				time = message[1]
+			end
 		end
 	end
-	segments[#segments].last = #messages
-	return segments
+	return root, events
 end
 
----Returns the lines of the messages of the given segment which are compared: all except the registrations of the objects,
----as the objects are named in the other messages, and the numbers they get depend on everything before.
----@param messages DslMessage[] The messages.
----@param segment SessionSegment The segment.
+---Returns the event names from the root to the given event, e.g. `spawn_test > rem_it8:dec`.
+---@param node SessionNode The event.
+---@return string
+function session.getPath(node)
+	local names = {}
+	while node and node.kind ~= "root" do
+		table.insert(names, 1, node.event)
+		node = node.parent
+	end
+	return table.concat(names, " > ")
+end
+
+---Returns the lines of the messages of the given event which are compared: its own messages, not the ones of the events nested in it,
+---and not the registrations of the objects, as the objects are named in the other messages, and the numbers they get depend on everything before.
+---Nothing is compared for an event of the scenery, nor for the code of the scenery after the start of the server.
+---@param node SessionNode The event.
 ---@return string[]
-local function getComparedLines(messages, segment)
+local function getComparedLines(node)
 	local lines = {}
-	for i = segment.first, segment.last do
-		if not dsl.isInit(messages[i].op) then
-			table.insert(lines, dsl.render(messages[i]))
+	if node.kind == "scenery" then
+		return lines
+	end
+	for i, item in ipairs(node.items) do
+		if node.sceneryFrom and i > node.sceneryFrom then
+			break
+		end
+		if item.message and not dsl.isInit(item.message.op) then
+			table.insert(lines, dsl.render(item.message))
 		end
 	end
 	return lines
@@ -173,13 +220,14 @@ function session.diff(a, b)
 	return lines
 end
 
----A difference between the session and its replay: the segment of the session, its index, the tick and the time it happened at,
----and the differing lines (see `session.diff()`).
----@alias SessionDifference {index: integer, segment: SessionSegment, tick: integer, time: integer?, lines: string[]}
+---A difference between the session and its replay: the event of the session, the tick and the time it started at, the names of the events
+---it is nested in (see `session.getPath()`), and the differing lines (see `session.diff()`).
+---@alias SessionDifference {node: SessionNode, path: string, lines: string[]}
 
----The result of a replay: the differences, the events the server has no handler for, the questions the log file has no answer for,
----the errors thrown by the handlers, and the lines the server has written to the log.
----@alias SessionResult {differences: SessionDifference[], segments: integer, missingHandlers: string[], unanswered: string[], errors: string[], logLines: string[], output: DslMessage[]}
+---The result of a replay: the differences, the number of events, the events the server has no handler for, the questions the log file
+---has no answer for, the errors, the places where the replay has gone another way than the session, the lines the server has written
+---to the log, and the messages the replay has written.
+---@alias SessionResult {differences: SessionDifference[], events: integer, missingHandlers: string[], unanswered: string[], errors: string[], divergences: string[], logLines: string[], output: DslMessage[]}
 
 ---Loads the server with the given stand-in simulator, catching what it writes instead of saving it to a file.
 ---The commands come from the returned list instead of the command file: the server takes them all on its next `tick_com` event.
@@ -213,8 +261,9 @@ end
 ---@param projectPath string The path to the project file the session has been played with.
 ---@param messages DslMessage[] The messages of the log file of the session.
 ---@param scenario string The name of the scenario, as in the name of the log file.
+---@param version integer[] The version of the protocol of the log file.
 ---@return SessionResult
-function session.replay(projectPath, messages, scenario)
+function session.replay(projectPath, messages, scenario, version)
 	local sim = session.createSimulator()
 	-- The commands come from the log file.
 	local output, pending = loadServer(sim)
@@ -225,88 +274,180 @@ function session.replay(projectPath, messages, scenario)
 			break
 		end
 	end
+	local nested = not Protocol.isOlderThan(version, 5, 5)
+	local root, events = session.buildTree(messages, nested)
+	local result = {differences = {}, missingHandlers = {}, errors = {}, divergences = {}}
 
-	local result = {differences = {}, missingHandlers = {}, errors = {}}
-	local segments = session.split(messages)
-	---Sets the answers written while the given segment was handled. They were true already when it started,
-	---as the simulator stands while the server handles an event.
-	local function applyAnswers(segment)
-		for i = segment.first, segment.last do
-			local message = messages[i]
-			if message.op == Op.SIM_VEHICLE_NAME and message[1] then
-				sim.names[message[1]] = Protocol.decodeOptionalText(message[2]) or false
-			elseif message.op == Op.SIM_MEMCELL_VALUE then
-				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
-			elseif message.op == Op.SIM_EVENT_EXISTS then
-				sim.existing[message[1]] = message[2] == 1
-			elseif message.op == Op.CLIENT_COMMAND then
-				table.insert(pending, message[1])
-			end
-		end
-	end
 	local function try(what, fn, ...)
 		local ok, err = pcall(fn, ...)
 		if not ok then
 			table.insert(result.errors, what .. ": " .. tostring(err))
 		end
 	end
-	for i, segment in ipairs(segments) do
-		applyAnswers(segment)
-		if segment.kind == "init" then
-			try("start", _TryInit, scenario, projectPath)
-		elseif segment.kind == "scenery" then
-			if segment.event then
-				_Com.recordSimEvent(segment.event, sim.getVehicle(segment.vehicle), true)
+	---Sets the answers of the simulator written in the given event from the given item until the next nested event:
+	---the simulator stands between its calls, so these answers were true already from that item on.
+	local function applyAnswers(node, from)
+		for i = from, #node.items do
+			local message = node.items[i].message
+			if not message then
+				return
+			elseif message.op == Op.SIM_VEHICLE_NAME and message[1] then
+				sim.names[message[1]] = Protocol.decodeOptionalText(message[2]) or false
+			elseif message.op == Op.SIM_MEMCELL_VALUE then
+				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
+			elseif message.op == Op.SIM_EVENT_EXISTS then
+				sim.existing[message[1]] = message[2] == 1
 			end
-			-- The code of the scenery has called the server only by these commands, as far as the log file tells.
-			for j, command in ipairs(pending) do
-				try("command " .. command, _Com.doCommand, command)
-			end
-			_Utils.emptyTable(pending)
-		else
-			local handler = sim.handlers[segment.event]
-			if handler then
-				try("event " .. segment.event, handler, {name = segment.event}, sim.getVehicle(segment.vehicle))
-			else
-				if not result.missingHandlers[segment.event] then
-					result.missingHandlers[segment.event] = true
-					table.insert(result.missingHandlers, segment.event)
-				end
-				_Com.recordSimEvent(segment.event, sim.getVehicle(segment.vehicle), false)
-			end
-			_Utils.emptyTable(pending)
 		end
 	end
 
-	-- Compare the segments of the session and of the replay, one by one.
+	---The event being replayed and the item of it reached so far, by the outputs the server has sent.
+	---@type SessionNode?
+	local current = nil
+	local cursor = 1
+	local replayNode
+	---Replays the nested event of the current event at the given item, and the answers written after it.
+	local function replayNested(i)
+		local node = assert(current, "No event is being replayed")
+		local saved = cursor
+		replayNode(node.items[i].node)
+		current, cursor = node, math.max(saved, i + 1)
+		applyAnswers(node, i + 1)
+	end
+	-- An output of the server: the events which the simulator called right after it in the session are replayed now.
+	sim.onOutput = function(op)
+		local node = current
+		if not node then
+			return
+		end
+		local at = nil
+		for i = cursor, #node.items do
+			local message = node.items[i].message
+			if message and message.op == op then
+				at = i
+				break
+			end
+		end
+		if not at then
+			return
+		end
+		for i = cursor, at - 1 do
+			if node.items[i].node then
+				table.insert(result.divergences, string.format("Event %d (%s) replayed late, as the server has not sent what came before it", node.items[i].node.index, session.getPath(node.items[i].node)))
+				replayNested(i)
+			end
+		end
+		cursor = at + 1
+		-- The registrations of the event and of its vehicle are written right before the event.
+		while node.items[cursor] and (node.items[cursor].node or dsl.isInit(node.items[cursor].message.op)) do
+			if node.items[cursor].node then
+				replayNested(cursor)
+			else
+				cursor = cursor + 1
+			end
+		end
+	end
+	---Replays the items of the given event from the given one on in their order, as for the code of the scenery, which does not run here:
+	---the commands it has given the server are executed, the events nested in it are replayed.
+	local function replayItems(node, from)
+		current, cursor = node, from
+		while node.items[cursor] do
+			local item = node.items[cursor]
+			if item.node then
+				replayNested(cursor)
+			else
+				if item.message.op == Op.CLIENT_COMMAND then
+					try("command " .. item.message[1], _Com.doCommand, item.message[1])
+				end
+				applyAnswers(node, cursor)
+				cursor = cursor + 1
+			end
+		end
+	end
+	---Replays the given event of the session, with the events nested in it.
+	function replayNode(node)
+		applyAnswers(node, 1)
+		if node.kind == "scenery" then
+			_Com.recordSimEvent(node.event, sim.getVehicle(node.vehicle), true)
+			replayItems(node, 2)
+			_Com.recordSimEventEnd()
+			return
+		end
+		local handler = sim.handlers[node.event]
+		if not handler then
+			if not result.missingHandlers[node.event] then
+				result.missingHandlers[node.event] = true
+				table.insert(result.missingHandlers, node.event)
+			end
+			_Com.recordSimEvent(node.event, sim.getVehicle(node.vehicle), false)
+			replayItems(node, 2)
+			_Com.recordSimEventEnd()
+			return
+		end
+		_Utils.emptyTable(pending)
+		for i, item in ipairs(node.items) do
+			if item.message and item.message.op == Op.CLIENT_COMMAND then
+				table.insert(pending, item.message[1])
+			end
+		end
+		current, cursor = node, 2
+		try("event " .. node.event, handler, {name = node.event}, sim.getVehicle(node.vehicle))
+		current = node
+		-- The events the replayed handler has not come to.
+		local missed = cursor
+		for i = missed, #node.items do
+			if node.items[i].node then
+				table.insert(result.divergences, string.format("Event %d (%s) replayed after its parent, as the server has not sent what came before it", node.items[i].node.index, session.getPath(node.items[i].node)))
+				replayNested(i)
+			end
+		end
+		_Utils.emptyTable(pending)
+	end
+
+	-- The start of the server, and then the code of the scenery.
+	applyAnswers(root, 1)
+	current, cursor = root, 1
+	try("start", _TryInit, scenario, projectPath)
+	local sceneryFrom = root.sceneryFrom or #root.items + 1
+	for i = cursor, sceneryFrom - 1 do
+		if root.items[i].node then
+			table.insert(result.divergences, string.format("Event %d (%s) replayed after the start of the server", root.items[i].node.index, session.getPath(root.items[i].node)))
+			replayNested(i)
+		end
+	end
+	replayItems(root, sceneryFrom + 1)
+
+	-- Compare the events of the session and of the replay, one by one, also the nested ones.
 	local replayed = dsl.parse(table.concat(output), "the replay")
-	local replayedSegments = session.split(replayed)
-	local tick, time = 0, nil
-	for i, segment in ipairs(segments) do
-		local other = replayedSegments[i]
-		if segment.kind ~= "scenery" then
-			local a = getComparedLines(messages, segment)
-			local b = other and getComparedLines(replayed, other) or {}
-			local same = #a == #b
-			for j = 1, #a do
-				same = same and a[j] == b[j]
-			end
-			if not same then
-				table.insert(result.differences, {index = i, segment = segment, tick = tick, time = time, lines = session.diff(a, b)})
+	local replayedRoot = session.buildTree(replayed, nested)
+	local function compare(a, b)
+		local linesA, linesB = getComparedLines(a), b and getComparedLines(b) or {}
+		local same = #linesA == #linesB
+		for i = 1, #linesA do
+			same = same and linesA[i] == linesB[i]
+		end
+		if not same then
+			table.insert(result.differences, {node = a, path = session.getPath(a), lines = session.diff(linesA, linesB)})
+		end
+		local childrenB = {}
+		for i, item in ipairs(b and b.items or {}) do
+			if item.node then
+				table.insert(childrenB, item.node)
 			end
 		end
-		for j = segment.first, segment.last do
-			if messages[j].op == Op.NEXT_TICK then
-				tick = tick + 1
-			elseif messages[j].op == Op.SET_SIM_TIME then
-				time = messages[j][1]
+		local n = 0
+		for i, item in ipairs(a.items) do
+			if item.node then
+				n = n + 1
+				compare(item.node, childrenB[n])
 			end
 		end
+		if n ~= #childrenB then
+			table.insert(result.errors, string.format("%s has %d nested events in the session, %d in the replay", a.kind == "root" and "The start of the server" or ("Event " .. a.index), n, #childrenB))
+		end
 	end
-	if #replayedSegments ~= #segments then
-		table.insert(result.errors, string.format("The session has %d events, the replay %d", #segments, #replayedSegments))
-	end
-	result.segments = #segments
+	compare(root, replayedRoot)
+	result.events = #events
 	result.unanswered = sim.unanswered
 	result.logLines = sim.logLines
 	result.output = replayed
@@ -320,7 +461,9 @@ end
 ---@param scenario string The name of the scenario.
 ---@param seed integer The random seed.
 ---@return table # `sim` (see `session.createSimulator()`), `fire(event, vehicle)`, `setTime(h, m)`, `setName(vehicle, name)`,
----`command(text)` (read by the server on the next `tick_com` event), `tick()` (the events of one second), and `getLog()` (the bytes written).
+---`command(text)` (read by the server on the next `tick_com` event), `tick()` (the events of one second), `getLog()` (the bytes written),
+---and `onSpawn(trainset)`, which the script can set: called when the server spawns a trainset, e.g. to fire the events of its tracks
+---right there, as the simulator does.
 function session.startLive(projectPath, scenario, seed)
 	local sim = session.createSimulator()
 	sim.module.event_exists = function(name) return true end
@@ -328,6 +471,11 @@ function session.startLive(projectPath, scenario, seed)
 	local output, pending = loadServer(sim)
 	_Random = require("lua.core.Random")(seed)
 	local live = {sim = sim}
+	sim.onOutput = function(op, trainset)
+		if op == Op.SPAWN_TRAINSET and live.onSpawn then
+			live.onSpawn(trainset)
+		end
+	end
 	function live.fire(event, vehicle)
 		local handler = assert(sim.handlers[event], "No handler for the event " .. event)
 		handler({name = event}, sim.getVehicle(vehicle))
