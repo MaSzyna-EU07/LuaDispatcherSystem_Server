@@ -96,7 +96,6 @@ local function setup(fastSpeed, fastCategory)
 	_MapIndex:generate()
 	_Obj:addTimetable("TMS1", {stations = {{name = "Origin", speed = 70}, {name = "Fin", travelTime = 30}}}, "10:00")
 	_Obj:addTimetable("EIC1", {category = fastCategory or "EIC", stations = {{name = "Origin", speed = fastSpeed}, {name = "Fin", travelTime = 20}}}, "10:00")
-	Overtaking.random = function() return 0.5 end
 	notifications = {}
 end
 ---Puts the front of a train on a track, having come from another one.
@@ -217,14 +216,21 @@ end)
 
 T.test("an uncertain case is decided at random, more likely to wait the bigger the advantage", function()
 	-- With 100 km/h, the advantage is about 94 s: the train waits with the probability of about 0.76.
+	local random = _Random
 	for _, case in ipairs({{0.5, true}, {0.9, false}}) do
 		setup(100)
-		Overtaking.random = function() return case[1] end
+		local keys
+		_Random = {derive = function(_, ...)
+			keys = table.concat({...}, " ")
+			return {float = function() return case[1] end}
+		end}
 		place("TMS1", "L3", "L2")
 		place("EIC1", "L2", "L1")
 		local train = registerSlow()
 		assert((#train.steps == 3) == case[2], "random " .. case[1])
+		assert(keys == "overtaking TMS1 ST EIC1", keys)
 	end
+	_Random = random
 end)
 
 T.finish()

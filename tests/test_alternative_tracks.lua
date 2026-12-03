@@ -74,14 +74,23 @@ T.test("the free track drawn nearest to the planned one is tried first, the ones
 		train:dispatch()
 		assert(train.steps[2].tile == st3, "got track " .. train.steps[2].tile.stationTrack)
 	end
+	-- The order of the tracks as near as each other is the same for the train and the station each time, and it changes with the seed.
+	local Random = require("lua.core.Random")
 	local seen = {}
-	for _ = 1, 50 do
-		local train = newTrain()
-		rows = {st1 = 2, st2 = 1, st3 = 3}
-		taken.st1, occupant.st1 = "occupied", "R2"
-		train:dispatch()
-		seen[train.steps[2].tile] = true
+	for seed = 1, 50 do
+		local picked = {}
+		for _ = 1, 2 do
+			_Random = Random(seed)
+			local train = newTrain()
+			rows = {st1 = 2, st2 = 1, st3 = 3}
+			taken.st1, occupant.st1 = "occupied", "R2"
+			train:dispatch()
+			table.insert(picked, train.steps[2].tile)
+		end
+		assert(picked[1] == picked[2], "the same seed, but another track")
+		seen[picked[1]] = true
 	end
+	_Random = Random(1)
 	assert(seen[st2] and seen[st3])
 	-- A nearer track which is taken is skipped.
 	local train = newTrain()

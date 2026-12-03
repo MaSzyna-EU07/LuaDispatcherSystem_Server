@@ -17,9 +17,6 @@ Overtaking.KM_PER_SEMAPHORE = 1.3
 Overtaking.MARGIN = 180
 ---How long a train waits for a train which is late, in seconds after the time that train was expected at the station.
 Overtaking.WAIT_LIMIT = 900
--- TODO: Replace with a central source of randomness, which other features will need too (e.g. seeded, so that a session can be repeated).
----Returns a random number between 0 and 1. Replaced in the tests.
-Overtaking.random = math.random
 
 ---Returns how many seconds the given train needs to go the given number of semaphores.
 ---@param timetable Timetable The timetable of the train.
@@ -153,7 +150,8 @@ function Overtaking.decide(timetable, schematic, exitIn, exitOut, distance, excl
         wait = false
     else
         -- Uncertain: the bigger the advantage, the more likely the train waits.
-        wait = Overtaking.random() < (best.advantage + margin) / (2 * margin)
+        local random = _Random:derive("overtaking", timetable.id, schematic.shortcut, best.timetable.id)
+        wait = random:float() < (best.advantage + margin) / (2 * margin)
     end
     _Log.write(string.format("Overtaking at %s: %s has an advantage of %d s over %s, which %s", schematic.shortcut, best.timetable.id, best.advantage, timetable.id, wait and "waits" or "goes on"), Severity.INFO)
     if not wait then

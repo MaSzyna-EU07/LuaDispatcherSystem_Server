@@ -217,7 +217,7 @@ T.test("station tracks are picked in the direction of a standing train", functio
 	local onB, onA = schematic:getTile(5, 1), schematic:getTile(1, 1)
 	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}}}
 	local function pick(head, allowReverse)
-		local picker = StationTrackPicker(schematic, onB, {{name = "W"}}, nil)
+		local picker = StationTrackPicker(schematic, onB, {{name = "W"}}, nil, _Random)
 		picker:setStartDirection(head, allowReverse)
 		return picker:pick()[1]
 	end

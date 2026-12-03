@@ -11,7 +11,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---If even the exit cannot be reached, the tracks are picked as if there was no exit, and `exitReachable` is set to `false`.
 ---If the direction of the train is known, the first move from the start tile must respect it (see `:setStartDirection()`).
 ---@class StationTrackPicker : Class
----@overload fun(schematic: Schematic, startTile: Tile, entries: TimetableEntry[], exitTile: Tile?): StationTrackPicker
+---@overload fun(schematic: Schematic, startTile: Tile, entries: TimetableEntry[], exitTile: Tile?, random: Random): StationTrackPicker
 local StationTrackPicker = Class:derive("StationTrackPicker")
 
 ---Creates a new Station Track Picker.
@@ -19,11 +19,13 @@ local StationTrackPicker = Class:derive("StationTrackPicker")
 ---@param startTile Tile The tile the train is coming from (or currently at).
 ---@param entries TimetableEntry[] The timetable entries for the stations on this schematic, in order.
 ---@param exitTile Tile? The exit tile the train should leave the schematic through, or `nil` if it ends there.
-function StationTrackPicker:new(schematic, startTile, entries, exitTile)
+---@param random Random The generator the other tracks of each station are ordered with, derived for the train and the schematic.
+function StationTrackPicker:new(schematic, startTile, entries, exitTile, random)
     self.schematic = schematic
     self.startTile = startTile
     self.entries = entries
     self.exitTile = exitTile
+    self.random = random
 
     ---Results of the reachability checks between pairs of tiles.
     ---@type table<Tile, table<Tile, boolean>>
@@ -118,7 +120,7 @@ end
 
 ---Returns the track tiles of the given timetable entry's station that the train can stop on, in the order they should be tried.
 ---The track specified in the timetable comes first, then the track the train is already standing on (if it belongs to this station),
----and then all other tracks of that station in random order.
+---and then all other tracks of that station in random order, the same for this station each time.
 ---The train is standing on a station track if the previous tile is on that track, not necessarily the same tile.
 ---@private
 ---@param entry TimetableEntry The timetable entry.
@@ -141,7 +143,7 @@ function StationTrackPicker:getCandidates(entry, prevTile)
             table.insert(others, stationTile)
         end
     end
-    _Utils.tableShuffle(others)
+    self.random:derive(entry.name):shuffle(others)
     -- Aggregate the results.
     local candidates = {}
     if preferred then

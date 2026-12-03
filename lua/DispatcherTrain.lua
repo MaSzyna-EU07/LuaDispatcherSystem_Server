@@ -85,7 +85,8 @@ function DispatcherTrain:plan(tile)
     -- Add any stations in between that are there on this schematic.
     -- TODO: What about passing through the schematic multiple times?
     local entries = self:getStationEntries()
-    local picker = StationTrackPicker(self.schematic, tile, entries, exitTile)
+    local random = _Random:derive("station_track", timetable.id, self.schematic.shortcut)
+    local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
     picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
     local stationTiles = picker:pick()
     if exitTile and not picker.exitReachable then
@@ -679,7 +680,8 @@ end
 ---Looks for another track of the station of the given step, to which the route can be set now, and changes the step to that track.
 ---Returns the route to it, or `nil` if there is no such track.
 ---The track must lead to the next step. If the track of the step has a platform, the other track must have one too.
----The tracks drawn nearest to the track of the step are tried first, and the ones as near as each other in random order.
+---The tracks drawn nearest to the track of the step are tried first, and the ones as near as each other in random order,
+---which is the same for this train and station each time, so that the train does not go for another track on each try.
 ---@private
 ---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
 ---@param stepIndex integer The index of the step to be changed.
@@ -700,7 +702,7 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
             table.insert(candidates, tile)
         end
     end
-    _Utils.tableShuffle(candidates)
+    _Random:derive("alternative_track", self.timetable.id, step.entry.name):shuffle(candidates)
     local order = {}
     for i, tile in ipairs(candidates) do
         order[tile] = {distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}

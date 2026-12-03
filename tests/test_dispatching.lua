@@ -14,7 +14,7 @@ local function tile(name, stationTrack)
 end
 
 ---Builds a picker over a fake schematic. `stations`: name -> {trackName -> tile}, `edges`: reachable {from, to} pairs.
-local function picker(stations, edges, startTile, entries, exitTile)
+local function picker(stations, edges, startTile, entries, exitTile, seed)
 	local reachable = {}
 	for _, e in ipairs(edges) do
 		reachable[e[1]] = reachable[e[1]] or {}
@@ -28,7 +28,7 @@ local function picker(stations, edges, startTile, entries, exitTile)
 		shortcut = "TEST", index = index,
 		doesPathExist = function(_, tiles) return reachable[tiles[1]] ~= nil and reachable[tiles[1]][tiles[2]] == true end,
 	}
-	return StationTrackPicker(schematic, startTile, entries, exitTile):pick()
+	return StationTrackPicker(schematic, startTile, entries, exitTile, require("lua.core.Random")(seed or 1)):pick()
 end
 
 local start, exit = tile("start"), tile("exit")
@@ -50,8 +50,10 @@ end)
 T.test("random pick still varies among good tracks", function()
 	local A, B = tile("A", "1"), tile("B", "2")
 	local seen = {}
-	for _ = 1, 100 do
-		seen[picker({X = {["1"] = A, ["2"] = B}}, {{start, A}, {A, exit}, {start, B}, {B, exit}}, start, {{name = "X"}}, exit)[1]] = true
+	for seed = 1, 100 do
+		local picked = picker({X = {["1"] = A, ["2"] = B}}, {{start, A}, {A, exit}, {start, B}, {B, exit}}, start, {{name = "X"}}, exit, seed)[1]
+		assert(picked == picker({X = {["1"] = A, ["2"] = B}}, {{start, A}, {A, exit}, {start, B}, {B, exit}}, start, {{name = "X"}}, exit, seed)[1], "the same seed, but another track")
+		seen[picked] = true
 	end
 	assert(seen[A] and seen[B])
 end)

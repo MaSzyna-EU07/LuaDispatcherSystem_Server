@@ -102,6 +102,31 @@ T.test("the PLUS policy of the track follower", function()
 	assert(follower:getTile() ~= schematic:getTile(3, 1))
 end)
 
+T.test("the RANDOM policy of the track follower takes the ways from its generator", function()
+	switches.J1 = Switch("J1")
+	local schematic = build(line, {}, "J1")
+	local Random = require("lua.core.Random")
+	-- Through the switch from its common side: either straight on to (3, 1), or to the siding, which leaves this one row schematic.
+	local function scan(random)
+		local follower = TrackFollower(schematic:getTile(5, 1), 7)
+		follower:setSwitchPolicy(TrackFollowerSwitchPolicy.RANDOM)
+		if random then
+			follower:setRandom(random)
+		end
+		follower:step()
+		follower:step()
+		return follower:getTile() == schematic:getTile(3, 1)
+	end
+	local seen = {}
+	for seed = 1, 20 do
+		local straight = scan(Random(seed))
+		assert(scan(Random(seed)) == straight, "the same seed, but another way")
+		seen[straight] = true
+	end
+	assert(seen[true] and seen[false])
+	assert(not pcall(scan), "no generator")
+end)
+
 T.test("an exit leading to an exit joined with no track is reported once, and again after a reload", function()
 	-- Schematic A: a track and the exit E leading to the exit X of schematic B, which stands alone, joined with no track.
 	local schematics = {}

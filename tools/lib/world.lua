@@ -20,6 +20,9 @@ world.log = {}
 
 _CurrentTime = Time.hm(10, 0)
 _Ticks = 0
+-- A fixed seed, so that the tools give the same results each time. To replay the random decisions of a session,
+-- set `_Random = Random(<seed>)` with the seed from its log (`Random seed: <seed>`).
+_Random = require("lua.core.Random")(1)
 _Log = {write = function(text, severity)
 	table.insert(world.log, {text = tostring(text), severity = severity})
 end}

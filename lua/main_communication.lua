@@ -244,6 +244,19 @@ local COM_COMMANDS = {
 			end
 		end
 	},
+	seed = {
+		description = "Shows the seed of the random decisions of the session, or sets a new one, e.g. to repeat a session.",
+		parameters = {
+			{name = "seed", type = "integer", optional = true}
+		},
+		---@param seed integer? The new seed. If not specified, the current one is only shown.
+		execute = function(seed)
+			if seed then
+				_SetRandomSeed(seed)
+			end
+			com.notify("Random seed: " .. _Random:getSeed(), NotificationColor.GREEN)
+		end
+	},
 	ttd = {
 		description = "Generates a timetable and gives it to the train on the given track. Timetable data is in stringified JSON.",
 		parameters = {

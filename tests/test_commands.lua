@@ -24,6 +24,7 @@ local function getter(kind) return function(_, name) return assert(objects[kind]
 _Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end
+_SetRandomSeed = function(seed) record("setRandomSeed", seed) end
 objects.schematic.Sch.dispatchItineraries = function() record("dispatchItineraries") return true end
 objects.schematic.Sch.assertGetTile = function(_, x, y) return "tile" .. x .. "," .. y end
 
@@ -95,6 +96,9 @@ test("r NewSch", {{"loadSchematics", "NewSch"}})
 test("e some_event", {{"eventDispatch", "some_event"}})
 test("st trainset loco a b c 0 endtrainset", {{"spawnTrainset", "trainset loco a b c 0 endtrainset"}})
 _Obj.trainTracker = {getTrainsOnTrack = function(_, track) record("getTrainsOnTrack", track) return {} end}
+test("seed", {})
+test("seed 42", {{"setRandomSeed", 42}})
+test("seed abc", E)
 test("tt T1", {{"getTrainsOnTrack", objects.track.T1}})
 test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"track:setTimetable", "T1", "ROJ1", "table", "10:30"}})
 test("ttd T1 ROJ1 10:30 {broken", E)

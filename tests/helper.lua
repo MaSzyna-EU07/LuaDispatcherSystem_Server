@@ -6,6 +6,8 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _Dir = require("lua.core.Utils.DirUtils")
 _Log = {write = function() end}
+-- A fixed seed, so that the tests give the same results each time.
+_Random = require("lua.core.Random")(1)
 -- The simulator provides this module. The tests replace whatever they use of it.
 package.preload["eu07.events"] = function() return {} end
 

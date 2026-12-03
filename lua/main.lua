@@ -13,6 +13,7 @@ local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
 local Severity = require("lua.core.Utils.LogSeverity")
+local Random = require("lua.core.Random")
 
 _Ticks = 0
 _CurrentTime = Time.hm(11, 30)
@@ -22,6 +23,9 @@ _Callbacks = {}
 _Obj = Objects()
 _MapIndex = MapIndex()
 _TileDB = TileDatabase()
+---The source of the random decisions of the session: each decision takes a generator derived from it (see `Random:derive()`).
+---Its seed is written to the logs when the session starts, and the `seed` command changes it, so that a session can be repeated.
+_Random = Random(os.time())
 
 ---@type string?
 _Filename = nil
@@ -38,12 +42,22 @@ function _Init(scenario, filename)
 
 	_Com.init(scenario)
 	_Filename = filename
+	_SetRandomSeed(_Random:getSeed())
 
 	-- Create schematics and load their data.
 	_LoadSchematics()
 
 	_CreateLoopEvent("loop", _TryLoop, 1)
 	_API:eventCreate("onstart_lua", 0.1, 0, function() _DoCallback("start") end)
+end
+
+---Sets the seed of the random decisions of the session (see `_Random`) and writes it to the logs.
+---@param seed integer The seed.
+function _SetRandomSeed(seed)
+	_Random = Random(seed)
+	_Log.write("[RANDOM] Session seed: " .. seed, Severity.INFO)
+	-- TODO: Send the seed in a message of its own when the protocol is bumped next time, instead of printing it.
+	_Com.print("Random seed: " .. seed)
 end
 
 ---(Re)loads specified schematics or all schematics in the project.

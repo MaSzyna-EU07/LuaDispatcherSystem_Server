@@ -144,6 +144,8 @@ When something goes wrong in the simulator, the situation can often be built aga
 - `world.place(timetableID, trackID, fromID)` puts the front of a train on a track, as in `[TRAIN TRACKER] <id>: front on <track>, from <track>` lines;
 - `world.setTime(h, m)` sets the time, and `world.log` holds the lines the server has written.
 
+The random decisions (e.g. whether a train waits to be overtaken in an uncertain case) come from `_Random`, which the tools create with a fixed seed. A session writes its seed to both logs (`Random seed: <seed>`), and the `seed` command shows or changes it in the simulator. To make the same decisions as the session, set `_Random = Random(<seed>)` in the replay.
+
 The times in `log.txt` are real time, while the simulation may run faster. The actual times of the trains in their timetables tell the simulation time of a moment.
 
 `tools/replays/rembertow_swap.lua` is an example: it replays the moment when Rembertów chose the wrong train at an exit, and fails if the server chooses it again:
