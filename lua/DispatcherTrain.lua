@@ -17,7 +17,8 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore.
 ---`hold` is set when the train waits on this step to let a faster train pass, see `Overtaking`.
 ---`waitingSince` is set while the train waits for the best way out of this step to be cleared by a passing train, see `:mayTakeWorseWay()`.
----@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, hold: TrainHold?, waitingSince: number?}
+---`park` is set on the side track a train which cannot go on stays on, see `:planParking()`.
+---@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, hold: TrainHold?, waitingSince: number?, park: boolean?}
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
 ---@class TrainHold
@@ -85,8 +86,13 @@ function DispatcherTrain:plan(tile)
     -- The first step is always at the train.
     self.steps = {{tile = tile}}
     self.step = 1
+    -- Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
+    local problem = nil
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
-    local exitTile = self:getExitTile(tile)
+    local exitTile, finalHere = self:getExitTile(tile)
+    if not exitTile and not finalHere then
+        problem = "its way out of this schematic cannot be found"
+    end
     -- Add any stations in between that are there on this schematic.
     -- TODO: What about passing through the schematic multiple times?
     local entries = self:getStationEntries()
@@ -97,12 +103,16 @@ function DispatcherTrain:plan(tile)
     if exitTile and not picker.exitReachable then
         -- A step which can never be dispatched would hold the train on its last station forever.
         _Log.write(string.format("Exit %s cannot be reached through the picked station tracks, the train %s will not be dispatched out of this schematic", exitTile:getLocation(), timetable.id), Severity.ERROR)
+        problem = string.format("exit %s cannot be reached", exitTile:getLocation())
         exitTile = nil
     end
     for i, entry in ipairs(entries) do
         local stationTile = stationTiles[i]
         if not stationTile then
             _Log.write(string.format("No reachable track for station %s on schematic %s, station skipped", entry.name, self.schematic.shortcut), Severity.ERROR)
+            if finalHere and i == #entries then
+                problem = string.format("no track of its final station %s can be reached", entry.name)
+            end
         else
             if entry.track and stationTile.stationTrack ~= entry.track then
                 _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
@@ -123,16 +133,46 @@ function DispatcherTrain:plan(tile)
     for i, step in ipairs(self.steps) do
         if not step.tile.trackID then
             _Log.write(string.format("Tile %s has no track ID, the train %s will not be dispatched %s", step.tile:getLocation(), timetable.id, i == 1 and "from there" or "there"), Severity.ERROR)
+            problem = string.format("%s has no track ID", step.tile:getLocation())
             for j = #self.steps, math.max(i, 2), -1 do
                 table.remove(self.steps, j)
             end
             break
         end
     end
+    if problem then
+        self:planParking(problem)
+    end
     -- Whether the train waits to let a faster train pass is decided when its route into the station is to be set, see `:decideOvertaking()`.
     self.overtakingDecided = false
     _Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
     self:examineSteps()
+end
+
+---Makes this train, which cannot go on from this schematic, stay on a side track of a station instead of where its plan ends,
+---so that it does not block the trains behind it: e.g. in front of the station, when the exit it should leave through has no track ID.
+---A track which the trains going through the station use is not taken (see `:getSideTrackTile()`). A train whose plan ends on another
+---station track already, e.g. its stop, stays there. If no side track is free, the train stays where its plan ends.
+---The client is told why, as the cause is usually in the project, and the train goes on once it is fixed and the schematic loaded again.
+---@private
+---@param problem string Why the train cannot go on.
+function DispatcherTrain:planParking(problem)
+    local last = self.steps[#self.steps]
+    local throughTracks = self.schematic.index:getThroughTracks()
+    local onSideTrack = not last.tile.warpID and not throughTracks[last.tile.trackID or ""]
+    local sideTile = not onSideTrack and last.tile.trackID and self:getSideTrackTile(last.tile, nil)
+    local where
+    if onSideTrack then
+        where = "it stays where it is"
+    elseif sideTile then
+        table.insert(self.steps, {tile = sideTile, park = true})
+        where = string.format("it waits on track %s", tostring(sideTile.stationTrack))
+    else
+        where = string.format("no side track is free, it waits at %s", last.tile:getLocation())
+    end
+    local text = string.format("Train %s cannot go on from %s, as %s: %s", self.timetable.id, self.schematic.shortcut, problem, where)
+    _Log.write(text, Severity.ERROR)
+    _Com.notify(text, NotificationColor.RED)
 end
 
 ---Returns whether this train will go over the given track of this schematic by its plan: a step of the rest of its plan is on that track,
@@ -370,9 +410,9 @@ function DispatcherTrain:getStationEntries()
 end
 
 ---Returns the exit tile for this train to leave the schematic through.
----Returns `nil` if the tile cannot be found or the final station of the train is on this schematic.
+---Returns `nil` if the tile cannot be found or the final station of the train is on this schematic, and `true` as the second value in the latter case.
 ---@param tile Tile The tile the train is coming from (or currently at).
----@return Tile?
+---@return Tile?, boolean?
 function DispatcherTrain:getExitTile(tile)
     -- Find out the correct exit tile.
     local timetable = self.timetable
@@ -380,7 +420,7 @@ function DispatcherTrain:getExitTile(tile)
     local targetSchematic = _MapIndex:getSchematicForStation(destination)
     if targetSchematic == self.schematic then
         -- This is the final station! We're done!
-        return
+        return nil, true
     end
     if not targetSchematic then
         _Log.write(string.format("Could not find schematic for station %s, aborting", destination))
@@ -603,6 +643,10 @@ function DispatcherTrain:dispatchStep()
     end
     local itineraries
     local nextStep = self.steps[self.step + 1]
+    if nextStep.park and not resumeTile and self:isTrackTaken(nextStep.tile) then
+        -- The side track has been taken since the plan was made: another one may be free.
+        nextStep.tile = self:getSideTrackTile(step.tile, nil) or nextStep.tile
+    end
     if nextStep.entry and self:isTrackTaken(nextStep.tile) then
         -- The train is not held by another one standing on its track, if another track of that station is free.
         local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)

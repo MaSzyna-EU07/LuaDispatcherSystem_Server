@@ -152,6 +152,17 @@ function Dispatcher:isComingThrough(timetable, exitID)
     return TrainWays.getMapPath(timetable, self.schematic, exitID) ~= nil
 end
 
+---Forgets the plans of all trains, as they point at the tiles of the schematic from before it has been loaded again.
+---The trains are registered again on the next tick from where they are, coming through an exit or standing on a station track,
+---and get new plans, e.g. a train which could not go on can go on once the project is fixed. The routes set for them stay.
+function Dispatcher:forgetTrains()
+    local count = _Utils.tableCountKeys(self.trains)
+    if count > 0 then
+        _Log.write(string.format("%s: the plans of %d trains are made again", self.schematic.shortcut, count), Severity.INFO)
+    end
+    self.trains = {}
+end
+
 ---Registers the given train and makes its plan, unless it is registered already or its timetable is finished.
 ---@param tile Tile The tile the train is coming from (an exit) or standing on.
 ---@param timetable Timetable The timetable of the train.
@@ -212,8 +223,7 @@ function Dispatcher:tick()
     _Log.write("   Ticked schematic: " .. self.schematic.name)
     if not self.schematic.index.hasControllableSemaphores then
         -- Nothing can be dispatched here (e.g. on a line), so the trains are not followed either.
-        -- The list is empty unless the schematic had something to dispatch before it was reloaded: the dispatcher outlives reloads.
-        -- Such trains would never be dispatched nor removed, and their plans would point at the tiles from before the reload.
+        -- The list is empty anyway, as a reload forgets the trains (see `:forgetTrains()`), and is kept so.
         self.trains = {}
         return
     end

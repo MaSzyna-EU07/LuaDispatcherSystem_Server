@@ -80,7 +80,7 @@ T.test("a reload which removes the last semaphore to set routes from drops the t
 	end
 	mirrored.tiles["2,1"].semaphoreFake = true
 	station:reload(mirrored)
-	assert(station.dispatcher == dispatcher and dispatcher.trains.OLD, "the dispatcher and its list survive the reload")
+	assert(station.dispatcher == dispatcher and next(dispatcher.trains) == nil, "the dispatcher survives the reload, and forgets its trains")
 	dispatcher:tick()
 	assert(next(dispatcher.trains) == nil)
 end)

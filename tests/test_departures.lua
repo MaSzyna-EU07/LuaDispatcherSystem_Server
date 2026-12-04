@@ -21,6 +21,7 @@ local schematic = {
 	shortcut = "TEST",
 	index = {
 		getTrack = function(_, id) return {stationID = stationTracks[id]} end,
+		getThroughTracks = function() return {} end,
 		stations = {},
 	},
 	pathfind = function(_, from, to) return {{route = from .. "->" .. to, speed = 100, trackList = {}}} end,
@@ -28,6 +29,7 @@ local schematic = {
 	doesPathExist = function() return true end,
 }
 _Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end}
+_Com = T.noop()
 
 local function entry(name, arrival, departure)
 	return {name = name, arrival = arrival, departure = departure}
