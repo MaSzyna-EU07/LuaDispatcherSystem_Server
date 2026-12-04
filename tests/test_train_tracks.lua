@@ -179,6 +179,61 @@ T.test("a locomotive going back onto the track behind its front moves the front 
 	assert(head.track == "SA" and head.from == "TW1", head.track .. " from " .. tostring(head.from))
 end)
 
+T.test("a train pushed by its locomotive takes the tracks of its wagons in front of the locomotive", function()
+	setup()
+	local loco, car1, car2 = comeIn()
+	assert(tracks("R1") == "T1 T1W TW1", tracks("R1"))
+	-- The locomotive pushes its wagons back to the west: they go first, and it follows them onto T1W.
+	enter("SA", car2)
+	leave("TW1", car2)
+	enter("TW1", car1)
+	leave("T1W", car1)
+	_Ticks = _Ticks + 1
+	enter("T1W", loco)
+	leave("T1", loco)
+	free("T1")
+	local head = _Obj.trainTracker:getHead("R1")
+	assert(head.track == "T1W" and head.from == "T1", head.track .. " from " .. tostring(head.from))
+	assert(tracks("R1") == "SA TW1 T1W", tracks("R1"))
+	assert(_Obj.trainTracker:getRear("R1") == "T1W")
+	local names = _Obj.trainTracker:getTrainsOnTrack(track("SA"))
+	assert(#names == 1 and names[1] == "R1", table.concat(names, ","))
+end)
+
+T.test("wagons left behind by the locomotive are forgotten, and it takes them only once it hauls them again", function()
+	setup()
+	local loco = comeIn()
+	assert(tracks("R1") == "T1 T1W TW1", tracks("R1"))
+	-- The locomotive goes on to TW2 alone.
+	_Ticks = _Ticks + 1
+	enter("TW2", loco)
+	free("T1")
+	track("T1"):removeVehicle(loco)
+	assert(tracks("R1") == "TW2", tracks("R1"))
+	-- It comes back to the wagons, which are in front of it now.
+	_Ticks = _Ticks + 1
+	enter("T1", loco)
+	free("TW2")
+	track("TW2"):removeVehicle(loco)
+	assert(tracks("R1") == "T1", tracks("R1"))
+end)
+
+T.test("the vehicles further on the track of the locomotive are not taken for its consist", function()
+	setup()
+	local wagon = {}
+	enter("T1", wagon)
+	local loco = {timetable = "R5"}
+	setSwitch("W1", true)
+	setSwitch("W3", true)
+	for i, trackID in ipairs({"TW1", "T1W", "T1"}) do
+		_Ticks = i
+		enter(trackID, loco)
+	end
+	tracks("R5")
+	local consist = _Obj.trainTracker.consists.R5 or {}
+	assert(consist[wagon] == nil, "a wagon standing on the track the train has come onto is not its part")
+end)
+
 T.test("a train whose locomotive is between the track circuits keeps its tracks until the locomotive enters the next one", function()
 	setup()
 	local loco, car1 = comeIn()

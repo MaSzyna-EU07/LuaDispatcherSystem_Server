@@ -44,6 +44,9 @@ function TrainTracker:new()
     ---The number of the change when each track has been freed last, keyed by the track ID.
     ---@type table<string, integer>
     self.freedAt = {}
+    ---The vehicles without a driver known to be in the consist of each train, keyed by its timetable ID, see `:getTracks()`.
+    ---@type table<string, table<TDynamicObject*, true>>
+    self.consists = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -181,16 +184,20 @@ function TrainTracker:isCountedOn(timetableID, track)
     return false
 end
 
----Returns the tracks the given train takes, in order from its front to its rear, or an empty list if it is on no track.
----Only the vehicle with the driver tells which train it belongs to (see `API:trainGetName()`), so the other vehicles are found
----by the occupied tracks connected to it, as the vehicles of a train take an unbroken line of tracks. That line may go through
----the exits of the schematics, and it ends at a track which is free or has a vehicle of another train with a driver.
+---Returns the tracks the given train takes, in order along the train, from its end in front (in the direction it goes) to its end behind,
+---or an empty list if it is on no track. Only the vehicle with the driver tells which train it belongs to (see `API:trainGetName()`),
+---so the other vehicles are found by the occupied tracks connected to it, as the vehicles of a train take an unbroken line of tracks.
+---That line may go through the exits of the schematics, and it ends at a track which is free or has a vehicle of another train with a driver.
 ---
----If the direction of the train is known, the line goes backwards from its front the way the train has come, through the switches
----as they are set now: what stands in front of it or on the other branch of a switch is not its part, nor what has come to a track
----after the train has left it whole (it has been freed since), e.g. another train going the same way. So a train pushed by its locomotive
----has only the tracks from the locomotive backwards. If the direction is not known, the line goes through all the tracks next to each one,
----except from the track of the front, which the line leaves only to the tracks the locomotive is on too.
+---If the direction of the train is known, the line goes backwards from the track of the locomotive (the front, see `:getHead()`) the way
+---the train has come, through the switches as they are set now: what stands on the other branch of a switch is not its part, nor what
+---has come to a track after the train has left it whole (it has been freed since), e.g. another train going the same way.
+---What stands in front of the locomotive is not its part either, unless it is in its consist: the vehicles which have been seen on the tracks
+---behind the locomotive are remembered (`consists`), so the line also goes forwards from the locomotive while the tracks hold any of them,
+---as when the locomotive pushes its train. A vehicle of the consist on a track off the line has been uncoupled, and it is forgotten.
+---The vehicles on the track of the locomotive are not learned, as they may be standing further on that track, e.g. for the train to couple to.
+---If the direction is not known, the line goes through all the tracks next to each one, except from the track of the front,
+---which the line leaves only to the tracks the locomotive or a vehicle of its consist is on too. This updates the consist of the train.
 ---
 ---A locomotive which has left the track of the front and is counted on no track is between the track circuits, e.g. on a stretch
 ---of the scenery which is in no circuit: the line still starts from the track of the front as long as that track is occupied by nothing
@@ -214,7 +221,6 @@ function TrainTracker:getTracks(timetableID)
     if not boundary then
         return self:getTracksAround(timetableID, betweenCircuits)
     end
-    local tracks = {front.id}
     local visited = {[front.id] = true}
     local locomotives = {}
     for vehicle, _ in pairs(front.vehicles) do
@@ -222,20 +228,111 @@ function TrainTracker:getTracks(timetableID)
             table.insert(locomotives, vehicle)
         end
     end
-    -- The first tile of the track behind the front, entered by going backwards.
-    local follower = TrackFollower(boundary.tile, boundary.dir)
-    local trackID = boundary.tile.trackID
+    -- Backwards, from the first tile of the track behind the front, entered by going backwards.
+    local behind = self:followTracks(boundary.tile, boundary.dir, visited, function(track)
+        return self:isPartOfTrain(timetableID, track) and not self:isFreedSincePassed(locomotives, track.id)
+    end)
+    self:learnConsist(timetableID, behind)
+    -- Forwards, from the first tile of the track in front of the front, while the tracks hold any vehicle of the consist.
+    local ahead = {}
+    local entry = self:findBoundary(data.from, front.id)
+    if entry then
+        local follower = TrackFollower(entry.tile, entry.dir)
+        follower:stepUntil(function(tile) return tile.trackID ~= nil and tile.trackID ~= front.id end)
+        local tile = follower:getTile()
+        if tile.trackID ~= front.id then
+            ahead = self:followTracks(tile, follower.direction, visited, function(track)
+                return self:hasConsistVehicle(timetableID, track) and self:isPartOfTrain(timetableID, track)
+            end)
+        end
+    end
+    local tracks = {}
+    for i = #ahead, 1, -1 do
+        table.insert(tracks, ahead[i])
+    end
+    table.insert(tracks, front.id)
+    for i, trackID in ipairs(behind) do
+        table.insert(tracks, trackID)
+    end
+    self:forgetUncoupled(timetableID, visited)
+    return tracks
+end
+
+---Follows the tracks from the given tile in the given direction, through the switches as they are set now, while each next track
+---meets the given condition, and returns their IDs in order. The tracks met are marked as visited, and a visited one ends the line.
+---@private
+---@param tile Tile The tile to start from, the first one of the first track.
+---@param dir integer The direction of travel on that tile.
+---@param visited table<string, true> The tracks visited already.
+---@param condition fun(track: Track): boolean Whether a track is a part of the line.
+---@return string[]
+function TrainTracker:followTracks(tile, dir, visited, condition)
+    local tracks = {}
+    local follower = TrackFollower(tile, dir)
+    local trackID = tile.trackID
     while trackID and not visited[trackID] do
         local track = _Obj:getTrack(trackID)
-        if not track or not self:isPartOfTrain(timetableID, track) or self:isFreedSincePassed(locomotives, trackID) then
+        if not track or not condition(track) then
             break
         end
         visited[trackID] = true
         table.insert(tracks, trackID)
-        follower:stepUntil(function(tile) return tile.trackID ~= nil and tile.trackID ~= trackID end)
+        follower:stepUntil(function(t) return t.trackID ~= nil and t.trackID ~= trackID end)
         trackID = follower:getTile().trackID
     end
     return tracks
+end
+
+---Adds the vehicles without a driver on the given tracks, which are behind the locomotive of the given train, to its consist.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param trackIDs string[] The tracks.
+function TrainTracker:learnConsist(timetableID, trackIDs)
+    local consist = self.consists[timetableID] or {}
+    self.consists[timetableID] = consist
+    for i, trackID in ipairs(trackIDs) do
+        for vehicle, _ in pairs(_Obj:getTrack(trackID).vehicles) do
+            if _IsNoTimetableName(_API:trainGetName(vehicle)) then
+                consist[vehicle] = true
+            end
+        end
+    end
+end
+
+---Returns whether any vehicle of the consist of the given train is counted on the given track.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param track Track The track.
+---@return boolean
+function TrainTracker:hasConsistVehicle(timetableID, track)
+    local consist = self.consists[timetableID]
+    if not consist then
+        return false
+    end
+    for vehicle, _ in pairs(track.vehicles) do
+        if consist[vehicle] then
+            return true
+        end
+    end
+    return false
+end
+
+---Forgets the vehicles of the consist of the given train which are counted on a track off its line: they have been uncoupled.
+---A vehicle counted on no track is kept, as it may be between the track circuits.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param line table<string, true> The tracks of the train.
+function TrainTracker:forgetUncoupled(timetableID, line)
+    local consist = self.consists[timetableID]
+    for vehicle, _ in pairs(consist or {}) do
+        for i, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
+            local track = _Obj:getTrack(entry.track)
+            if track and track.vehicles[vehicle] and not line[entry.track] then
+                consist[vehicle] = nil
+                break
+            end
+        end
+    end
 end
 
 ---Returns whether the given track has been freed since any of the given vehicles has entered it last.
@@ -309,8 +406,10 @@ function TrainTracker:getTracksAround(timetableID, betweenCircuits)
             if not visited[neighborID] and neighbor then
                 local isPart
                 if atFront and not from then
-                    -- The train may be on either side of its front, so what stands there is not known to be its part.
+                    -- The train may be on either side of its front, so what stands there is not known to be its part,
+                    -- unless it is in its consist.
                     isPart = self:isCountedOn(timetableID, neighbor)
+                        or self:hasConsistVehicle(timetableID, neighbor) and self:isPartOfTrain(timetableID, neighbor)
                 else
                     isPart = self:isPartOfTrain(timetableID, neighbor)
                 end
@@ -451,6 +550,7 @@ end
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)
     self.heads[timetableID] = nil
+    self.consists[timetableID] = nil
 end
 
 return TrainTracker
