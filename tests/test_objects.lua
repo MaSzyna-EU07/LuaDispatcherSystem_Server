@@ -156,12 +156,15 @@ T.test("shape semaphore: one Sz-expiry handler both unreserves and stops", funct
 	assert(unreserved and s.speed == s:getStopSpeed())
 end)
 
-T.test("whether a semaphore can show only the substitute signal is asked of the simulator once, and again after it is loaded again", function()
+T.test("whether a semaphore can show only the substitute signal for a train going on is asked of the simulator once, and again after it is loaded again", function()
 	local asked = {}
+	-- F has only the substitute signal. H, like MMz_G4, can show s5 when the next semaphore shows a signal to stop, but Sz when it lets
+	-- the train on, or when there is no next one, so it shows only Sz too. I can show a signal to go on when the next one does too.
+	local supported = {f_s1 = true, f_sz1 = true, h_s1 = true, h_s5 = true, h_sz1 = true, i_s1 = true, i_s2 = true, i_s5 = true, i_sz1 = true}
 	local eventExists = _API.eventExists
 	_API.eventExists = function(_, name)
 		asked[#asked + 1] = name
-		return name == "f_s1" or name == "f_sz1"
+		return supported[name] == true
 	end
 	local s = Semaphore("F", {})
 	assert(s:showsOnlySubstitute() == true)
@@ -173,6 +176,8 @@ T.test("whether a semaphore can show only the substitute signal is asked of the 
 	local g = Semaphore("G", {})
 	asked = {}
 	assert(g:showsOnlySubstitute() == false and table.concat(asked, ",") == "g_sz1,g_sz", table.concat(asked, ","))
+	assert(Semaphore("H", {}):showsOnlySubstitute() == true, "s5 is shown only when the next semaphore shows a signal to stop")
+	assert(Semaphore("I", {}):showsOnlySubstitute() == false)
 	_API.eventExists = eventExists
 end)
 

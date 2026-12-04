@@ -132,16 +132,18 @@ function Semaphore:canSetImage(image)
 end
 
 ---Returns whether the only signal this semaphore can show for a train to go on is the substitute signal (Sz), e.g. as the scenery
----has no other events for it: it can show Sz, and shows it for a train going at any speed, whether the next semaphore shows a signal
----to go on or to stop. The events of the scenery do not change, so the simulator is asked only the first time, until the schematic is loaded again.
+---has no other events for it: it can show Sz, and shows it for a train going at any speed, when the next semaphore shows a signal
+---to go on, or when there is no next semaphore. It may still show another signal when the next semaphore shows a signal to stop,
+---e.g. s5, but the next semaphore of a route lets the train on, and so does the line behind the last semaphore of a schematic,
+---e.g. a line without block signals: such a semaphore shows Sz nearly always.
+---The events of the scenery do not change, so the simulator is asked only the first time, until the schematic is loaded again.
 ---@return boolean
 function Semaphore:showsOnlySubstitute()
 	if self.onlySubstitute == nil then
 		local onlySubstitute = false
 		if self.semaphoreType == SemaphoreType.SEM and self:getSupportedImage(Speed.SZ) then
 			local _, goingOn = self:findImage(math.huge, math.huge)
-			local _, stopping = self:findImage(math.huge, Speed.STOP)
-			onlySubstitute = goingOn == Speed.SZ and stopping == Speed.SZ
+			onlySubstitute = goingOn == Speed.SZ
 		end
 		self.onlySubstitute = onlySubstitute
 	end
