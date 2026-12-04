@@ -177,11 +177,11 @@ The log files older than protocol 5.6 do not hold the project file: give the one
 Sessions which the server has handled well can be kept and replayed after each change of its behavior, to see which decisions the change makes differently:
 
 ```
-tools/replays/keep.sh /path/to/logs/lk2dev@2026-12-04_10-00-00.dsl   # copies it into the set
-tools/replays/all.sh [-v]                                              # replays all sessions of the set
+tools/replays/keep.sh /path/to/logs/lk2dev@2026-12-04_10-00-00.dsl /path/to/log.txt   # copies them into the set
+tools/replays/all.sh [-v]                                                              # replays all sessions of the set
 ```
 
-The set is a folder outside this repository: `../DispatcherSessions` by default, or the one in the `DISPATCHER_SESSIONS` variable, or the one given to both scripts. Only the log files of protocol 5.6 or newer can be kept, as they hold the project file. `all.sh` prints `OK` or `DIFF` with the first difference for each session, the whole reports with `-v`, and exits with 1 if any session differs. A change which is meant to change the behavior makes its sessions differ, of course: check that the first difference is the one meant, and keep a new session played with it.
+The set is a folder outside this repository: `../DispatcherSessions` by default, or the one in the `DISPATCHER_SESSIONS` variable, or the one given to both scripts. Only the log files of protocol 5.6 or newer can be kept, as they hold the project file. The log of the simulator (`log.txt`) of the same session is optional, but worth keeping (packed with gzip, about 1 MB): a decision which changes nothing the server tells the simulator, e.g. removing a train which is coming in at its last station anyway, shows only in the lines the server writes there. The simulator writes a new `log.txt` each time it starts, so keep it before starting it again. `all.sh` prints `OK` or `DIFF` with the first difference for each session, the whole reports with `-v`, and exits with 1 if any session differs. A change which is meant to change the behavior makes its sessions differ, of course: check that the first difference is the one meant, and keep a new session played with it.
 
 ## Replaying the vehicles of a session
 
