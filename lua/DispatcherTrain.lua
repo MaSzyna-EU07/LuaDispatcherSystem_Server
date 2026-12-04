@@ -219,7 +219,7 @@ function DispatcherTrain:decideOvertaking()
     local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
     local distance = way and way.distance or (info and info.semaphores) or 1
     local near, reason = self:isNear()
-    if not near and Overtaking.mayWait(self.timetable, self.schematic, exitIn, exitOut, distance) then
+    if not near and Overtaking.mayWait(self.timetable, self.schematic, exitOut, distance) then
         return false, string.format("whether it lets a faster train pass is decided when it is near, and %s", reason)
     end
     self.overtakingDecided = true
@@ -236,7 +236,7 @@ end
 ---@param distance integer The number of semaphores the train has to go to leave the station.
 function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
     local exitStep = self.steps[#self.steps]
-    local decision = Overtaking.decide(self.timetable, self.schematic, exitIn, exitOut, distance)
+    local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance)
     if not decision.by then
         return
     end
@@ -383,7 +383,7 @@ function DispatcherTrain:isHeld(hold)
             hold.by = nil
         end
         -- The train stands on the station, a semaphore away from leaving it.
-        local decision = Overtaking.decide(self.timetable, self.schematic, nil, hold.exitOut, 1, hold.done)
+        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, 1, hold.done)
         if decision.by then
             hold.by, hold.expected = decision.by.id, decision.expected
             local text = string.format("Train %s waits at %s to let %s pass too", self.timetable.id, self.schematic.name, hold.by)

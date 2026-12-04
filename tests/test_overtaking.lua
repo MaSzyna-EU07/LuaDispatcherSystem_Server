@@ -268,6 +268,15 @@ T.test("a fast train late by more than the limit is not waited for any longer", 
 	assert(hold.finished and hold.done.EIC1)
 end)
 
+T.test("a faster train coming through another exit, which leaves through the same exit, is let through too", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	-- The fast train comes from the line LV, which joins the way of the slow train at the station.
+	place("EIC1", "K1")
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].hold and train.steps[2].hold.by == "EIC1", "no hold for the train from LV: " .. #train.steps)
+end)
+
 T.test("a train behind which cannot catch up, or is not more important, is not let through", function()
 	setup(50)
 	place("TMS1", "L3", "L2")

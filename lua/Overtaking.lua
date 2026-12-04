@@ -87,15 +87,16 @@ end
 ---@field expected number When it is expected to leave the station, as `Time:getInt()`.
 
 ---Returns the trains which could pass the given train at the given station, each one with its advantage.
----The train must be about to go through the station from `exitIn` to `exitOut`, `distance` semaphores away from leaving it.
+---The train must be about to leave the station through `exitOut`, `distance` semaphores away from leaving it.
+---A train coming to the station through any exit counts, if it leaves it through that exit too: e.g. a faster train coming
+---from another line, which joins the way of the slow train at the station, as at a junction.
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
----@param exitIn string? The exit the slow train enters the station through, or `nil` if it is on the station already.
 ---@param exitOut string The exit the slow train leaves the station through.
 ---@param distance integer The number of semaphores the slow train has to go to leave the station.
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingCandidate[]
-function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distance, exclude)
+function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)
     local exitTile = schematic.index:getExit(exitOut)
     local destination = exitTile and exitTile:getWarpDestination()
     local after = destination and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
@@ -107,7 +108,7 @@ function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distanc
     for i, id in ipairs(_Obj:getTimetableList()) do
         local other = _Obj:assertGetTimetable(id)
         if id ~= timetable.id and not (exclude and exclude[id]) and other:getPriority() > priority then
-            local way = TrainWays.getWayThrough(other, schematic, exitIn, exitOut)
+            local way = TrainWays.getWayThrough(other, schematic, nil, exitOut)
             if way then
                 local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
                 local slowTime = Overtaking.getRunningTime(timetable, distance + common)
@@ -125,12 +126,11 @@ end
 ---over `-MARGIN` seconds, so that `Overtaking.decide()` would make it wait at once or at random. See `Overtaking.getCandidates()` for the parameters.
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
----@param exitIn string? The exit the slow train enters the station through, or `nil` if it is on the station already.
 ---@param exitOut string The exit the slow train leaves the station through.
 ---@param distance integer The number of semaphores the slow train has to go to leave the station.
 ---@return boolean
-function Overtaking.mayWait(timetable, schematic, exitIn, exitOut, distance)
-    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distance)) do
+function Overtaking.mayWait(timetable, schematic, exitOut, distance)
+    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance)) do
         if candidate.advantage > -Overtaking.MARGIN then
             return true
         end
@@ -146,14 +146,13 @@ end
 ---The train with the biggest advantage is taken. See `Overtaking` for how the decision is made.
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
----@param exitIn string? The exit the slow train enters the station through, or `nil` if it is on the station already.
 ---@param exitOut string The exit the slow train leaves the station through.
 ---@param distance integer The number of semaphores the slow train has to go to leave the station.
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingDecision
-function Overtaking.decide(timetable, schematic, exitIn, exitOut, distance, exclude)
+function Overtaking.decide(timetable, schematic, exitOut, distance, exclude)
     local best = nil
-    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distance, exclude)) do
+    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)) do
         if not best or candidate.advantage > best.advantage then
             best = candidate
         end
