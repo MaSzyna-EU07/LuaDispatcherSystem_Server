@@ -179,6 +179,41 @@ T.test("a locomotive going back onto the track behind its front moves the front 
 	assert(head.track == "SA" and head.from == "TW1", head.track .. " from " .. tostring(head.from))
 end)
 
+T.test("a train whose locomotive is between the track circuits keeps its tracks until the locomotive enters the next one", function()
+	setup()
+	local loco, car1 = comeIn()
+	-- The first wagon comes onto track 1 behind the locomotive, which goes on onto a stretch in no track circuit.
+	enter("T1", car1)
+	leave("T1", loco)
+	assert(tracks("R1") == "T1 T1W TW1", tracks("R1"))
+	assert(_Obj.trainTracker:isOnSchematic("R1", _Obj:assertGetSchematic("ST")))
+	-- It enters the next track circuit, which is now the front.
+	_Ticks = _Ticks + 1
+	enter("TW2", loco)
+	local head = _Obj.trainTracker:getHead("R1")
+	assert(head.track == "TW2" and head.from == "T1", head.track .. " from " .. tostring(head.from))
+	assert(tracks("R1") == "TW2 T1 T1W TW1", tracks("R1"))
+end)
+
+T.test("a locomotive alone on the track of the front which goes between the track circuits takes no track until it enters one", function()
+	setup()
+	local loco = {timetable = "R4"}
+	setSwitch("W1", true)
+	_Ticks = 1
+	enter("SA", loco)
+	_Ticks = 2
+	enter("TW1", loco)
+	leave("SA", loco)
+	free("SA")
+	-- It leaves the track of the front, which is freed, as nothing else of it is there.
+	free("TW1")
+	track("TW1"):removeVehicle(loco)
+	assert(tracks("R4") == "", tracks("R4"))
+	-- It enters a track circuit again, and it is found there.
+	enter("T2", loco)
+	assert(tracks("R4") == "T2", tracks("R4"))
+end)
+
 T.test("a train whose direction is not known takes the occupied tracks around it, but not around its front", function()
 	setup()
 	local loco = {timetable = "R3"}

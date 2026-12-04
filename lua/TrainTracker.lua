@@ -191,17 +191,28 @@ end
 ---after the train has left it whole (it has been freed since), e.g. another train going the same way. So a train pushed by its locomotive
 ---has only the tracks from the locomotive backwards. If the direction is not known, the line goes through all the tracks next to each one,
 ---except from the track of the front, which the line leaves only to the tracks the locomotive is on too.
+---
+---A locomotive which has left the track of the front and is counted on no track is between the track circuits, e.g. on a stretch
+---of the scenery which is in no circuit: the line still starts from the track of the front as long as that track is occupied by nothing
+---of another train, so the train does not vanish there. Its front moves on when the locomotive enters the next track.
 ---@param timetableID string The timetable ID of the train.
 ---@return string[]
 function TrainTracker:getTracks(timetableID)
     local data = self.heads[timetableID]
     local front = data and _Obj:getTrack(data.track)
-    if not (data and data.from and front and self:isCountedOn(timetableID, front)) then
-        return self:getTracksAround(timetableID)
+    local betweenCircuits = false
+    if data and front and not self:isCountedOn(timetableID, front) then
+        betweenCircuits = front.occupied and self:isPartOfTrain(timetableID, front) and not self:findCountedTrack(timetableID)
+        if not betweenCircuits then
+            return self:getTracksAround(timetableID)
+        end
+    end
+    if not (data and data.from and front) then
+        return self:getTracksAround(timetableID, betweenCircuits)
     end
     local boundary = self:findBoundary(front.id, data.from)
     if not boundary then
-        return self:getTracksAround(timetableID)
+        return self:getTracksAround(timetableID, betweenCircuits)
     end
     local tracks = {front.id}
     local visited = {[front.id] = true}
@@ -250,27 +261,34 @@ function TrainTracker:isFreedSincePassed(vehicles, trackID)
     return entered ~= nil and freedAt > entered
 end
 
+---Returns the first track, in the order of their IDs, which a vehicle of the given train is counted on, or `nil` if there is none.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return Track?
+function TrainTracker:findCountedTrack(timetableID)
+    for i, trackID in ipairs(_MapIndex:getTrackIDs()) do
+        local track = _Obj:getTrack(trackID)
+        if track and self:isCountedOn(timetableID, track) then
+            return track
+        end
+    end
+end
+
 ---Returns the tracks the given train takes when its direction is not known, see `:getTracks()`.
 ---@private
 ---@param timetableID string The timetable ID of the train.
+---@param betweenCircuits boolean? Whether its locomotive is between the track circuits, so that the line starts from the track of the front anyway.
 ---@return string[]
-function TrainTracker:getTracksAround(timetableID)
+function TrainTracker:getTracksAround(timetableID, betweenCircuits)
     local data = self.heads[timetableID]
     local start = data and _Obj:getTrack(data.track)
     -- The front, if the line starts from it.
     local front = nil
-    if start and self:isCountedOn(timetableID, start) then
+    if start and (betweenCircuits or self:isCountedOn(timetableID, start)) then
         front = data
     else
         -- Not moved since its timetable has been issued, or the front is not known for another reason.
-        start = nil
-        for i, trackID in ipairs(_MapIndex:getTrackIDs()) do
-            local track = _Obj:getTrack(trackID)
-            if track and self:isCountedOn(timetableID, track) then
-                start = track
-                break
-            end
-        end
+        start = self:findCountedTrack(timetableID)
         if not start then
             return {}
         end
