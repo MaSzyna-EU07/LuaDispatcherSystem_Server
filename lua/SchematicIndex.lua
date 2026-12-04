@@ -197,10 +197,17 @@ function SchematicIndex:indexStation(tile)
     self.stations[tile.stationName] = stationData
 end
 
----Reports a schematic without semaphores to set routes from, whose dispatcher is inactive,
----and otherwise the exits without a track, as trains are dispatched from and to the tracks of the exits.
+---Reports the exits whose arrow does not continue the track they are on, as the trains coming through them are not seen and cannot be followed
+---across them, and a schematic without semaphores to set routes from, whose dispatcher is inactive, and otherwise the exits without a track,
+---as trains are dispatched from and to the tracks of the exits.
 ---@private
 function SchematicIndex:checkExits()
+    for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
+        local tile = self.exits[exitID]
+        if not tile:getWarpExitDirection() then
+            _Log.write(string.format("Exit %s at %s does not continue the track it is on (e.g. a horizontal arrow at the end of a vertical track): the trains coming through it are not seen, and are not followed across it", exitID, tile:getLocation()), Severity.ERROR)
+        end
+    end
     if not self.hasControllableSemaphores then
         _Log.write(string.format("Schematic %s has no semaphores to set routes from, its dispatcher is inactive", self.schematic.shortcut), Severity.INFO)
         return

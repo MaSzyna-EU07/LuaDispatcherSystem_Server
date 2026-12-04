@@ -56,7 +56,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
     end
     local dir = tile:getWarpExitDirection()
     if not dir then
-        _Log.write(string.format("WARNING: Exit `%s` not checked - illegal exit tile placement", tile.warpID or "nil"))
+        -- Reported once when the schematic is loaded, see `SchematicIndex:checkExits()`.
         return
     end
     -- Set up an expedition for the train.

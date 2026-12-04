@@ -126,6 +126,26 @@ T.test("a station track or an exit without a track ID is reported, and the stati
 	assert(text:find("Track 1 of station One") and text:find("Exit E"), text)
 end)
 
+T.test("an exit whose arrow does not continue the track it is on is reported once", function()
+	load()
+	local data = stationOne(true)
+	-- The exit E is moved below the end of the track, which turns down to it: its horizontal arrow does not continue the track.
+	local exit = data.tiles["3,1"]
+	data.tiles["3,1"] = {id = "curve2", trackID = exit.trackID}
+	data.h = 2
+	data.tiles["3,2"] = exit
+	project.stations.ST1 = data
+	errors = {}
+	_LoadSchematics("ST1")
+	local text = table.concat(errors, "\n")
+	assert(select(2, text:gsub("does not continue the track", "")) == 1 and text:find("Exit E at ST1(3, 2)", 1, true), text)
+	-- The arrow at the end of a straight track is not reported.
+	errors = {}
+	project.stations.ST1 = stationOne(true)
+	_LoadSchematics("ST1")
+	assert(not table.concat(errors, "\n"):find("does not continue the track", 1, true), table.concat(errors, "\n"))
+end)
+
 T.test("a blockade whose semaphores do not match its block sections is reported and not created", function()
 	load()
 	-- The second block section is split into two tracks, so the blockade has three tracks, but only one block semaphore.
