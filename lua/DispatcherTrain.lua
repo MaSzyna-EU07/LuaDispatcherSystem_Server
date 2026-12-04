@@ -166,7 +166,9 @@ function DispatcherTrain:planParking(problem)
         where = "it stays where it is"
     elseif sideTile then
         table.insert(self.steps, {tile = sideTile, park = true})
-        where = string.format("it waits on track %s", tostring(sideTile.stationTrack))
+        local station = self.schematic.index.stations[sideTile.stationName]
+        local platform = station and station.platforms[sideTile.stationTrack]
+        where = string.format("it waits on track %s%s", tostring(sideTile.stationTrack), platform and string.format(", at platform %s, as no side track without one is free", platform) or "")
     else
         where = string.format("no side track is free, it waits at %s", last.tile:getLocation())
     end
@@ -264,7 +266,8 @@ end
 ---A track on the best direct way between two exits (see `SchematicIndex:getThroughTracks()`), which the trains going through the station use,
 ---is taken only if no other train will need it within `MAIN_TRACK_FREE_TIME` seconds (see `:getTrainNeedingTrack()`),
 ---and never for a train which stays there (no second tile), as it would block those trains for good.
----The tracks drawn nearest to the way between the given tiles, or to the first tile, are preferred. Returns `nil` if there is no such track.
+---The tracks without a platform are preferred, as the train does not stop here and would keep a platform from the trains which do,
+---and then the tracks drawn nearest to the way between the given tiles, or to the first tile. Returns `nil` if there is no such track.
 ---@private
 ---@param fromTile Tile The tile the train comes from.
 ---@param toTile Tile? The tile the train goes to afterwards, or `nil` if it stays on the track.
@@ -286,7 +289,7 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
     end
     local throughTracks = index:getThroughTracks()
     -- The tracks which the trains going through the station use are checked only if no other track is free.
-    local candidates, throughCandidates, distances = {}, {}, {}
+    local candidates, throughCandidates, distances, platforms = {}, {}, {}, {}
     for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
         for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
             local tile = index.stations[station].tracks[trackName]
@@ -298,10 +301,14 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
                 end
                 table.insert(throughTracks[tile.trackID] and throughCandidates or candidates, tile)
                 distances[tile] = distance
+                platforms[tile] = index.stations[station].platforms[trackName] ~= nil
             end
         end
     end
     local function nearestFirst(a, b)
+        if platforms[a] ~= platforms[b] then
+            return platforms[b]
+        end
         if distances[a] ~= distances[b] then
             return distances[a] < distances[b]
         end

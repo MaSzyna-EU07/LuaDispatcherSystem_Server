@@ -1,6 +1,7 @@
 -- A train which cannot go on from a schematic, e.g. as the exit it should leave through has no track ID, waits on a side track
 -- of the station instead of in front of it, and goes on once the schematic is fixed and loaded again.
 local T = dofile("tests/helper.lua")
+-- This file stands in for parts of the index of the station to give it a second side track.
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
@@ -133,6 +134,28 @@ T.test("a train which cannot go on does not go to the through track when its sid
 	_Obj:assertGetTrack("T4").occupied = true
 	train:dispatch()
 	assert(train.step == 1 and not _Obj:assertGetTrack("T1").reserved, "the train waits rather than go to the through track")
+end)
+
+T.test("a side track without a platform is taken before a nearer one with a platform, which is taken only if no other is free", function()
+	setup(nil)
+	local st = _Obj:assertGetSchematic("ST")
+	-- Track 4 has a platform, and a farther side track 5 has none.
+	local station = st.index.stations.Station
+	local t5 = {trackID = "T5", stationName = "Station", stationTrack = "5", getTrack = function() return nil end, getLocation = function() return "T5" end}
+	station.tracks["5"] = t5
+	station.platforms["4"] = "1"
+	local doesPathExist, getTrackDistance = st.doesPathExist, st.index.getTrackDistance
+	st.doesPathExist = function(self, tiles, mode) return tiles[2] == t5 or doesPathExist(self, tiles, mode) end
+	st.index.getTrackDistance = function(self, a, b) return b == "T5" and 100 or getTrackDistance(self, a, b) end
+	local train = register()
+	assert(stepNames(train) == "W,5", stepNames(train))
+	-- With track 5 taken, the train takes the track with a platform, and the client is told so.
+	st.dispatcher.trains = {}
+	notifications = {}
+	t5.getTrack = function() return {reserved = true} end
+	train = register()
+	assert(stepNames(train) == "W,4", stepNames(train))
+	assert(notifications[1]:find("at platform 1", 1, true), notifications[1])
 end)
 
 T.test("a train which cannot reach any track of its final station waits on a side track", function()
