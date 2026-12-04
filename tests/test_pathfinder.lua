@@ -196,6 +196,40 @@ local function reverseSetup(middleCount)
 	return start, target
 end
 
+---The start schematic S has the exit W straight to the target T, and the exit E leading to T through the schematic M.
+---`sTrack` and `tTrack` are the tracks of the exit W and of the exit of T it leads to, and `controllable` tells which schematics set routes.
+local function exitTrackSetup(sTrack, tTrack, controllable)
+	local target = {shortcut = "T", index = {getExits = function() return {} end, hasControllableSemaphores = controllable.T}}
+	local function exitTile(id, trackID, destination)
+		return {warpID = id, trackID = trackID, getWarpDestination = function() return destination end}
+	end
+	local middle = {shortcut = "M"}
+	local middleExits = {out = exitTile("out", "m_out", {schematic = target, warpID = "T_E", trackID = "t_e"})}
+	middle.index = {
+		getExits = function() return middleExits end,
+		getExit = function(_, id) return id == "in" and {warpID = "in", trackID = "m_in"} or middleExits[id] end,
+		assertGetRoutingInfo = function() return {traversable = true} end,
+	}
+	local start = {shortcut = "S"}
+	local exits = {
+		W = exitTile("W", sTrack, {schematic = target, warpID = "T_W", trackID = tTrack}),
+		E = exitTile("E", "s_e", {schematic = middle, warpID = "in", trackID = "m_in"}),
+	}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, hasControllableSemaphores = controllable.S}
+	return start, target
+end
+
+T.test("MapPathfinder: a way does not lead through an exit without a track on a schematic where routes are set", function()
+	local function exitFor(sTrack, tTrack, controllable)
+		local start, target = exitTrackSetup(sTrack, tTrack, controllable)
+		return assert(MapPathfinder(start, target):findPath())[1].exitOut
+	end
+	assert(exitFor("s_w", "t_w", {S = true, T = true}) == "W", "the shorter way")
+	assert(exitFor(nil, "t_w", {S = true, T = true}) == "E", "no track on the exit of the start schematic")
+	assert(exitFor("s_w", nil, {S = true, T = true}) == "E", "no track on the exit of the target schematic it leads to")
+	assert(exitFor(nil, nil, {}) == "W", "no routes are set on either schematic, e.g. lines")
+end)
+
 T.test("MapPathfinder: a direction change at the start costs like 2 more schematics, or 10 for a train which is not bidirectional", function()
 	local head = {track = "st1"}
 	local function exitFor(middleCount, startHead, bidirectional)

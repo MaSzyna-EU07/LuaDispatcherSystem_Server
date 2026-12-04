@@ -7,6 +7,16 @@ local DIRECTION_CHANGE_COST = 2
 ---The cost of a direction change of a train which is not bidirectional, e.g. when the locomotive has to run around its train.
 local DIRECTION_CHANGE_COST_ONE_WAY = 10
 
+---Returns whether a way can lead through the given exit of the given schematic: an exit of a schematic where routes are set needs a track,
+---as the routes lead to it and the plans of the trains coming through it start from it (see `SchematicIndex:checkExits()`).
+---A way through an exit without one would end there, the train stopping in front of it.
+---@param tile Tile The exit tile.
+---@param schematic Schematic The schematic of that tile.
+---@return boolean
+local function isExitUsable(tile, schematic)
+    return tile.trackID ~= nil or not schematic.index.hasControllableSemaphores
+end
+
 ---@class MapPathfinder : Class
 ---@overload fun(start: Schematic, target: Schematic): MapPathfinder
 local MapPathfinder = Class:derive("MapPathfinder")
@@ -199,7 +209,7 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         local nextExit = nextTile and nextTile.warpID -- Inbound exit on the next schematic
         -- TODO: Fetch the list of tiles to be traversed on that schematic. It can be more than just the exits.
         local passable, reverses = false, false
-        if nextTile and nextSchematic and nextExit then
+        if nextTile and nextSchematic and nextExit and isExitUsable(tile, schematic) and isExitUsable(nextTile, nextSchematic) then
             passable, reverses = self:canPassSchematic(schematic, exitIn, exit)
         end
         if passable and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed

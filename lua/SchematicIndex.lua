@@ -215,7 +215,7 @@ function SchematicIndex:checkExits()
     for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
         local tile = self.exits[exitID]
         if not tile.trackID then
-            _Log.write(string.format("Exit %s at %s has no track ID, trains will not be dispatched through it", exitID, tile:getLocation()), Severity.ERROR)
+            _Log.write(string.format("Exit %s at %s has no track ID, trains will not be dispatched through it, and their ways do not lead through it", exitID, tile:getLocation()), Severity.ERROR)
         end
     end
 end
