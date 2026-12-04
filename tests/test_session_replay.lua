@@ -152,6 +152,16 @@ T.test("the replay of the session is the same as the session", function()
 	assert(text:find("The replay is the same as the session.", 1, true), text)
 end)
 
+T.test("a log file which ends while an event is handled is compared up to its end", function()
+	-- The server saves the file while it handles an event, so the end of the last event is never saved.
+	assert(data:byte(#data) == 0x46, "the session ends with the end of an event")
+	local path = os.tmpname() .. "-test@cut.dsl"
+	writeFile(path, data:sub(1, -2))
+	local text = replay(path)
+	os.remove(path)
+	assert(text:find("The replay is the same as the session.", 1, true), text)
+end)
+
 T.test("a difference is found, at the right event", function()
 	-- The session with the first signal set to another speed, as if the server had decided otherwise there.
 	local dsl = require("tools.lib.dsl")

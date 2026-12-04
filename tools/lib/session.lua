@@ -37,8 +37,10 @@ function session.createSimulator()
 		existing = {},
 		---The stand-ins for the vehicles, keyed by their names.
 		vehicles = {},
-		---The lines the server has written to the log of the simulator.
+		---The lines the server has written to the log of the simulator (`log.txt`).
 		logLines = {},
+		---The lines the server has written to the log of the errors of the simulator (`errors.txt`).
+		errorLines = {},
 		---The questions the log file has no answer for, which the server has asked.
 		unanswered = {},
 		---Called when the server tells the simulator something: the opcode of the message which writes it, and for a trainset, its entry.
@@ -82,7 +84,7 @@ function session.createSimulator()
 		spawn_trainset = function(trainset) sim.onOutput(Op.SPAWN_TRAINSET, trainset) end,
 		memcell_update_n = function() sim.onOutput(Op.UPDATE_SIM_MEMCELL) end,
 		writelog = function(text) table.insert(sim.logLines, text) end,
-		writeerrorlog = function(text) table.insert(sim.logLines, "(error log) " .. text) end,
+		writeerrorlog = function(text) table.insert(sim.errorLines, text) end,
 	}
 	---Returns the stand-in for the vehicle of the given name, which `tostring()` gives that name for, as for the vehicle in the session.
 	function sim.getVehicle(name)
@@ -100,9 +102,10 @@ end
 ---An event written in a log file, with what happened while it was handled: the messages written then (`message`) and the events
 ---called then (`node`), in their order. The root is the start of the server, followed by the code of the scenery going on after it.
 ---`index` is the number of the event in the order of the file, `tick` and `time` are the tick and the time when it started,
----and `sceneryFrom` (only the root) is the item from which the code of the scenery runs.
+---`sceneryFrom` (only the root) is the item from which the code of the scenery runs, and `cut` is set if the log file ends
+---while the event is handled: the server saves the file while it handles an event, so the rest of the last one is never saved.
 ---@alias SessionItem {message: DslMessage?, node: SessionNode?}
----@alias SessionNode {kind: "root"|"event"|"scenery", event: string?, vehicle: string?, index: integer, tick: integer, time: integer?, items: SessionItem[], parent: SessionNode?, sceneryFrom: integer?}
+---@alias SessionNode {kind: "root"|"event"|"scenery", event: string?, vehicle: string?, index: integer, tick: integer, time: integer?, items: SessionItem[], parent: SessionNode?, sceneryFrom: integer?, cut: boolean?}
 
 ---Builds the tree of the events of the given messages. Before protocol 5.5, the end of an event is not written,
 ---so each event is taken to end where the next one starts, and the events nested in it are taken for the ones after it.
@@ -139,6 +142,12 @@ function session.buildTree(messages, nested)
 			elseif message.op == Op.SET_SIM_TIME then
 				time = message[1]
 			end
+		end
+	end
+	if nested then
+		while current ~= root do
+			current.cut = true
+			current = current.parent or root
 		end
 	end
 	return root, events
@@ -227,7 +236,7 @@ end
 ---The result of a replay: the differences, the number of events, the events the server has no handler for, the questions the log file
 ---has no answer for, the errors, the places where the replay has gone another way than the session, the lines the server has written
 ---to the log, and the messages the replay has written.
----@alias SessionResult {differences: SessionDifference[], events: integer, missingHandlers: string[], unanswered: string[], errors: string[], divergences: string[], logLines: string[], output: DslMessage[]}
+---@alias SessionResult {differences: SessionDifference[], events: integer, missingHandlers: string[], unanswered: string[], errors: string[], divergences: string[], logLines: string[], errorLines: string[], output: DslMessage[]}
 
 ---Loads the server with the given stand-in simulator, catching what it writes instead of saving it to a file.
 ---The commands come from the returned list instead of the command file: the server takes them all on its next `tick_com` event.
@@ -422,6 +431,12 @@ function session.replay(projectPath, messages, scenario, version)
 	local replayedRoot = session.buildTree(replayed, nested)
 	local function compare(a, b)
 		local linesA, linesB = getComparedLines(a), b and getComparedLines(b) or {}
+		if a.cut then
+			-- The log file ends here: what the replay has written after that is not compared.
+			for i = #linesB, #linesA + 1, -1 do
+				linesB[i] = nil
+			end
+		end
 		local same = #linesA == #linesB
 		for i = 1, #linesA do
 			same = same and linesA[i] == linesB[i]
@@ -442,7 +457,7 @@ function session.replay(projectPath, messages, scenario, version)
 				compare(item.node, childrenB[n])
 			end
 		end
-		if n ~= #childrenB then
+		if n ~= #childrenB and not (a.cut and n < #childrenB) then
 			table.insert(result.errors, string.format("%s has %d nested events in the session, %d in the replay", a.kind == "root" and "The start of the server" or ("Event " .. a.index), n, #childrenB))
 		end
 	end
@@ -450,6 +465,7 @@ function session.replay(projectPath, messages, scenario, version)
 	result.events = #events
 	result.unanswered = sim.unanswered
 	result.logLines = sim.logLines
+	result.errorLines = sim.errorLines
 	result.output = replayed
 	return result
 end
