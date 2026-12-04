@@ -13,7 +13,8 @@ local TrainWays = {}
 ---@field distance integer The number of semaphores from the front of the train to the exit of the schematic it leaves it through.
 ---@field schematics Schematic[] The schematics the train goes through on that way, including that schematic.
 ---@field after MapPath The rest of its way after that schematic, through the schematics as a whole.
----@field exitIn string? The exit the train enters that schematic through.
+---@field exitIn string? The exit the train enters that schematic through, or `nil` if it is on that schematic already.
+---@field tracks table<string, true>? The tracks of its way through that schematic, known for a train on that schematic only (see `DispatcherTrain:getWayOut()`).
 
 ---Returns where the front of the given train may be and which way it may be going.
 ---If its front and direction are known, that is the only position. Otherwise, e.g. when the train has not moved since it got its timetable,

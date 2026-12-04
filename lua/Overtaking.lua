@@ -89,11 +89,14 @@ end
 ---@field timetable Timetable The timetable of the train behind.
 ---@field advantage number How many seconds sooner it would get to the place where it could pass next.
 ---@field expected number When it is expected to leave the station, as `Time:getInt()`.
+---@field way TrainWay Its way through the station, see `TrainWays.getWayThrough()` and `DispatcherTrain:getWayOut()`.
 
 ---Returns the trains which could pass the given train at the given station, each one with its advantage.
 ---The train must be about to leave the station through `exitOut`, `distance` semaphores away from leaving it.
 ---A train coming to the station through any exit counts, if it leaves it through that exit too: e.g. a faster train coming
----from another line, which joins the way of the slow train at the station, as at a junction.
+---from another line, which joins the way of the slow train at the station, as at a junction. So does a train standing on the station,
+---which leaves it through that exit (see `DispatcherTrain:getWayOut()`): it is let through if it leaves soon enough, e.g. a train
+---waiting for its departure time, which would go right after the slow one.
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
 ---@param exitOut string The exit the slow train leaves the station through.
@@ -113,6 +116,10 @@ function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclu
         local other = _Obj:assertGetTimetable(id)
         if id ~= timetable.id and not (exclude and exclude[id]) and other:getPriority() > priority then
             local way = TrainWays.getWayThrough(other, schematic, nil, exitOut)
+            if not way then
+                local train = schematic.dispatcher.trains[id]
+                way = train and train:getWayOut(exitOut)
+            end
             if way then
                 local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
                 local slowTime = Overtaking.getRunningTime(timetable, distance + common)
@@ -120,7 +127,7 @@ function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclu
                 local fastToStation = Overtaking.getRunningTime(other, way.distance) + Overtaking.getStoppingTime(other, way.schematics)
                 local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
                 local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES)
-                table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation})
+                table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation, way = way})
             end
         end
     end
@@ -146,6 +153,7 @@ end
 ---@class OvertakingDecision
 ---@field by Timetable? The train to be let through, or `nil` if the slow train goes on.
 ---@field expected number? When that train is expected to leave the station, as `Time:getInt()`.
+---@field way TrainWay? The way of that train through the station.
 
 ---Decides whether the given train waits at the given station to let a train behind it pass, and which one.
 ---The train with the biggest advantage is taken. See `Overtaking` for how the decision is made.
@@ -180,7 +188,7 @@ function Overtaking.decide(timetable, schematic, exitOut, distance, exclude)
     if not wait then
         return {}
     end
-    return {by = best.timetable, expected = best.expected}
+    return {by = best.timetable, expected = best.expected, way = best.way}
 end
 
 return Overtaking

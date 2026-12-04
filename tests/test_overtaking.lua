@@ -300,6 +300,62 @@ T.test("a slow train waits in front of the station if no side track is free, whe
 	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "EIC1", "steps: " .. #train.steps)
 end)
 
+---Creates the fast train ROJ5 (160 km/h) standing on track 2 of the station, where it stops for the given number of minutes
+---since 9:55, and registers it at the station.
+local function registerStanding(stopMinutes)
+	local timetable = _Obj:addTimetable("ROJ5", {category = "ROJ", stations = {
+		{name = "Origin", speed = 160}, {name = "Station", travelTime = 5, stopTime = stopMinutes, track = "2"}, {name = "Fin", travelTime = 10},
+	}}, "9:50")
+	timetable:setStopProgress(1, Time.hm(9, 50), Time.hm(9, 50))
+	timetable:setStopProgress(2, Time.hm(9, 55), nil)
+	timetable:setCurrentStation(2)
+	local track = _Obj:assertGetTrack("T2")
+	track.vehicles[{timetable = "ROJ5"}] = 1
+	track.occupied = true
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:registerTrain(assert(st.index:getTrack("T2")).tiles[1], timetable)
+	return st.dispatcher.trains.ROJ5
+end
+
+T.test("a faster train standing on the station is let through if it leaves soon enough, and is waited for until it has left", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	-- It leaves at 10:02: the slow train would hold it up.
+	local standing = registerStanding(7)
+	local way = assert(standing:getWayOut("E"), "no way out of the standing train")
+	assert(way.distance == 1 and way.tracks.T2 and way.tracks.TX and not way.tracks.TW1, "its way out goes over track 2")
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4" and train.steps[2].hold.by == "ROJ5", "steps: " .. #train.steps)
+	train:dispatch()
+	_Obj:assertGetTrack("T4"):busy()
+	train:dispatch()
+	assert(train.step == 2, "the standing train has not left yet")
+	-- It has left the station.
+	_Obj:assertGetTrack("T2").vehicles = {}
+	_Obj:assertGetTrack("T2").occupied = false
+	place("ROJ5", "M2", "M1")
+	train:dispatch()
+	assert(train.step == 3, "the route out is set")
+end)
+
+T.test("a faster train standing on the station is not let through if it leaves much later than the slow train could", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	-- It leaves at 10:25.
+	registerStanding(30)
+	local train = registerSlow()
+	assert(#train.steps == 2 and not train.steps[1].hold, "steps: " .. #train.steps)
+end)
+
+T.test("a slow train waits in front of the station for a faster train standing on it, if no side track is free", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	registerStanding(7)
+	_Obj:assertGetTrack("T4").occupied = true
+	local train = registerSlow()
+	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "ROJ5", "steps: " .. #train.steps)
+end)
+
 T.test("a train behind is let through if it would come within 2 block sections of the slow one, not only if it would catch up", function()
 	-- With 75 km/h, the fast train is only a little faster, and would not catch up before Fin, but it would come within 2 block sections.
 	setup(75)
