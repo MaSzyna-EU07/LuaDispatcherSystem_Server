@@ -1,5 +1,7 @@
 -- Overtaking: a slow train waits on a side track of a station to let a faster train behind it pass.
 local T = dofile("tests/helper.lua")
+-- This file checks private functions directly (the decision, before any route is set).
+---@diagnostic disable: invisible
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
@@ -21,7 +23,9 @@ local Overtaking = require("lua.Overtaking")
 local TrainWays = require("lua.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE (5 block sections), and the final station FIN.
+-- The line LV leads to the exit W2 of the station, whose trains go through track 2.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
+-- LV:  [W]  K1  [E]
 -- ST:   y=1: [W2] SB  SB  SB  W5  T2   T2   T2  S_E2> \
 --       y=2: [W]  SA  S_W>  W1  W3  T1   T1   T1   T1  S_E1>  W2  W4  TX  [E]
 --       y=3:                     \  T4   T4   T4  S_E4>  TW2  /
@@ -39,7 +43,7 @@ local lineWest = {name = "Line West", shortcut = "LW", w = 8, h = 1, tiles = {
 	["8,1"] = {id = "arrow3", trackID = "L3", warpID = "E", warp = "ST", warpTargetID = "W"},
 }}
 local station = {name = "Station", shortcut = "ST", w = 14, h = 3, tiles = {
-	["1,1"] = {id = "arrow7", trackID = "SB", warpID = "W2"},
+	["1,1"] = {id = "arrow7", trackID = "SB", warpID = "W2", warp = "LV", warpTargetID = "E"},
 	["2,1"] = {id = "track-", trackID = "SB"},
 	["3,1"] = {id = "track-", trackID = "SB"},
 	["4,1"] = {id = "track-", trackID = "SB"},
@@ -70,6 +74,11 @@ local station = {name = "Station", shortcut = "ST", w = 14, h = 3, tiles = {
 	["10,3"] = {id = "track-", trackID = "TW2"},
 	["11,3"] = {id = "curve2", trackID = "TW2"},
 }}
+local lineWest2 = {name = "Line West 2", shortcut = "LV", w = 3, h = 1, tiles = {
+	["1,1"] = {id = "arrow7", trackID = "K1", warpID = "W"},
+	["2,1"] = {id = "track-", trackID = "K1"},
+	["3,1"] = {id = "arrow3", trackID = "K1", warpID = "E", warp = "ST", warpTargetID = "W2"},
+}}
 local lineEast = {name = "Line East", shortcut = "LE", w = 12, h = 1, tiles = {
 	["1,1"] = {id = "arrow7", trackID = "M0", warpID = "W", warp = "ST", warpTargetID = "E"},
 	["12,1"] = {id = "arrow3", trackID = "M5", warpID = "E", warp = "FIN", warpTargetID = "W"},
@@ -90,7 +99,7 @@ local function setup(fastSpeed, fastCategory)
 	_CurrentTime = Time.hm(10, 0)
 	_Obj = Objects()
 	_MapIndex = MapIndex()
-	for _, data in ipairs({lineWest, station, lineEast, final}) do
+	for _, data in ipairs({lineWest, lineWest2, station, lineEast, final}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
 	_MapIndex:generate()
@@ -102,11 +111,13 @@ end
 local function place(timetableID, track, from)
 	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
 end
----Registers the slow train A at the station, approaching through its exit W, and returns it.
+---Registers the slow train A at the station, approaching through its exit W, and returns it, with the decision whether it waits made,
+---as it is made right before its route into the station is set. Returns also whether it has been made.
 local function registerSlow()
 	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:registerTrain(st.index:assertGetExit("W"), _Obj:assertGetTimetable("TMS1"))
-	return st.dispatcher.trains.TMS1
+	local train = st.dispatcher.trains.TMS1
+	return train, train:decideOvertaking()
 end
 
 T.test("the ways are measured in semaphores", function()
@@ -164,7 +175,7 @@ T.test("a slow train waits until the rear of the fast train has left the station
 	assert(hold.done.EIC1 and train.step == 3, "the route out is set")
 end)
 
-T.test("a train waits on a track which the trains going through the station do not use, unless it is the only one free", function()
+T.test("a train waits on a track which the trains going through the station do not use, unless it is the only one free and no other train needs it soon", function()
 	setup(160)
 	local through = _Obj:assertGetSchematic("ST").index:getThroughTracks()
 	assert(through.T1 and through.T2 and not through.T4, "track 2 is on the way between W2 and E")
@@ -173,6 +184,63 @@ T.test("a train waits on a track which the trains going through the station do n
 	_Obj:assertGetTrack("T4").occupied = true
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "2", "track 4 is occupied")
+end)
+
+T.test("the decision waits until the slow train is near, and so does its route into the station", function()
+	setup(160)
+	-- Three semaphores away: L_1, L_2 and the entrance semaphore S_W.
+	place("TMS1", "L1")
+	place("EIC1", "L1")
+	local train, decided = registerSlow()
+	assert(not decided and not train.overtakingDecided, "decided too early")
+	train:dispatch()
+	assert(train.step == 1 and #train.steps == 2 and not _Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("T4").reserved, "a route is set before the decision")
+	-- Near: the decision is made, and the route to the side track set.
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	train:dispatch()
+	assert(train.overtakingDecided and train.steps[2].tile.stationTrack == "4" and train.steps[2].hold.by == "EIC1")
+	assert(train.step == 2 and _Obj:assertGetTrack("T4").reserved)
+end)
+
+T.test("a train which certainly is not overtaken gets its route at once, however far it is", function()
+	setup(50)
+	place("TMS1", "L1")
+	place("EIC1", "L1")
+	local train, decided = registerSlow()
+	assert(decided and #train.steps == 2, "the fast train is too slow to catch up")
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("T1").reserved)
+end)
+
+T.test("a train does not wait on a main track which a train registered at the station will go over, and goes on", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	_Obj:assertGetTrack("T4").occupied = true
+	-- A train coming through W2 goes through track 2.
+	_Obj:addTimetable("ROJ2", {stations = {{name = "Origin", speed = 100}, {name = "Fin", travelTime = 10}}}, "10:00")
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:registerTrain(st.index:assertGetExit("W2"), _Obj:assertGetTimetable("ROJ2"))
+	local train = registerSlow()
+	assert(#train.steps == 2 and not train.steps[1].hold, "waits although track 4 is taken and track 2 is needed")
+end)
+
+T.test("a train does not wait on a main track which a coming train needs within 15 minutes", function()
+	for _, case in ipairs({{speed = 100, waits = false}, {speed = 5, waits = true}}) do
+		setup(160)
+		place("TMS1", "L3", "L2")
+		place("EIC1", "L2", "L1")
+		_Obj:assertGetTrack("T4").occupied = true
+		-- A train on the line LV goes through track 2: at 5 km/h, it needs more than 15 minutes to come.
+		_Obj:addTimetable("ROJ3", {stations = {{name = "Origin", speed = case.speed}, {name = "Fin", travelTime = 30}}}, "10:00")
+		place("ROJ3", "K1")
+		local way = TrainWays.getWayThrough(_Obj:assertGetTimetable("ROJ3"), _Obj:assertGetSchematic("ST"), "W2", "E")
+		assert(way, "the train on LV goes through the station from W2")
+		local train = registerSlow()
+		local waits = #train.steps == 3 and train.steps[2].tile.stationTrack == "2"
+		assert(waits == case.waits, string.format("%d km/h: waits on track 2: %s", case.speed, tostring(waits)))
+	end
 end)
 
 T.test("trains which have not moved since they got their timetables are found by their vehicles, and their way gives the direction", function()

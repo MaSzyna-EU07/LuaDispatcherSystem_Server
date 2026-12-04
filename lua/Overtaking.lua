@@ -9,6 +9,8 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---The difference of the times A and B need to get to N is B's advantage. If it is at least `MARGIN` seconds for any train behind A,
 ---A waits for it. If no train has an advantage over `-MARGIN`, A goes on. Otherwise, the decision is random, as different dispatchers
 ---could decide either way: the bigger the advantage, the more likely A waits.
+---It is decided once, when A is near S and its route into S is to be set (see `DispatcherTrain:decideOvertaking()`), and A waits
+---on a track the trains going through S do not use, or on one of those only if no other train needs it soon (see `DispatcherTrain:getSideTrackTile()`).
 local Overtaking = {}
 
 ---How long the line is on average for each semaphore on it, in kilometers.
@@ -117,6 +119,23 @@ function Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distanc
         end
     end
     return candidates
+end
+
+---Returns whether the given train may wait at the given station to let a train behind it pass: whether a train behind it has an advantage
+---over `-MARGIN` seconds, so that `Overtaking.decide()` would make it wait at once or at random. See `Overtaking.getCandidates()` for the parameters.
+---@param timetable Timetable The timetable of the slow train.
+---@param schematic Schematic The schematic of the station.
+---@param exitIn string? The exit the slow train enters the station through, or `nil` if it is on the station already.
+---@param exitOut string The exit the slow train leaves the station through.
+---@param distance integer The number of semaphores the slow train has to go to leave the station.
+---@return boolean
+function Overtaking.mayWait(timetable, schematic, exitIn, exitOut, distance)
+    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitIn, exitOut, distance)) do
+        if candidate.advantage > -Overtaking.MARGIN then
+            return true
+        end
+    end
+    return false
 end
 
 ---@class OvertakingDecision
