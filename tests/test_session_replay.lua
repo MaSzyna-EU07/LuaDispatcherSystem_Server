@@ -89,6 +89,11 @@ live.command("st trainset none t2 0 0 node -1 0 w1 dynamic pkp\\gags_v2 GAGS01 4
 live.command('ttd T2 TMS1 10:20 {"stations":[{"name":"Station","track":"2","speed":70},{"name":"Fin","travelTime":10}]}')
 live.tick()
 live.onSpawn = nil
+-- The project is changed during the session, a track added to the station, and the station is loaded again.
+project.stations.ST.tiles["1,1"] = {id = "track-", trackID = "SB"}
+writeFile(projectPath, json.encode(project))
+live.command("r ST")
+live.tick()
 local route = {"L1", "L2", "L3", "SA", "TW1", "T1", "TW2", "TX", "M1"}
 for i = 2, #route do
 	live.setTime(10, i)
@@ -102,9 +107,11 @@ for i = 2, #route do
 end
 local data = live.getLog()
 writeFile(dslPath, data)
+-- The project file lives on after the session, e.g. it is changed again: the replay takes it from the log file.
+writeFile(projectPath, "not the project any more")
 
 local function replay(path)
-	local pipe = assert(io.popen(string.format('luajit tools/replays/session.lua "%s" "%s" 2>&1', projectPath, path)))
+	local pipe = assert(io.popen(string.format('luajit tools/replays/session.lua "%s" 2>&1', path)))
 	local text = pipe:read("*a")
 	pipe:close()
 	return text
@@ -118,7 +125,8 @@ T.test("the recorded session has the inputs: events and their ends, answers of t
 		counts[message.op] = (counts[message.op] or 0) + 1
 	end
 	assert((counts[Op.SIM_EVENT] or 0) > 50 and counts[Op.SIM_EVENT_END] == counts[Op.SIM_EVENT], "events: " .. tostring(counts[Op.SIM_EVENT]))
-	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 3 and counts[Op.SET_RANDOM_SEED] == 1)
+	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 4 and counts[Op.SET_RANDOM_SEED] == 1)
+	assert(counts[Op.SIM_PROJECT_FILE] == 2, "the project file, when the server has started and when the station has been loaded again")
 	assert((counts[Op.SIM_VEHICLE_NAME] or 0) >= 3, "the names of the locomotive (none, then IC1) and of the wagon")
 	assert((counts[Op.SIM_MEMCELL_VALUE] or 0) >= #route - 1 and (counts[Op.SET_SIM_TIME] or 0) >= #route - 1)
 	assert((counts[Op.DISPATCH_SIM_EVENT] or 0) > 0, "the server has set signals")

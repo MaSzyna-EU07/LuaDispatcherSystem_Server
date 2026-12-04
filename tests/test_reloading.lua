@@ -1,5 +1,6 @@
 -- Reloading schematics: blockades and automatic next semaphores which go through several schematics, and tiles without tracks.
 local T = dofile("tests/helper.lua")
+local json = require("lua.core.json")
 -- `main.lua` sets up the real logger when loaded; keep the test output quiet.
 local realPrint = print
 print = function() end
@@ -54,7 +55,8 @@ end
 
 local project
 _Filename = "test.lua"
-_Utils.loadJson = function() return project end
+-- The project file is read as text and decoded, so that its text can be written to the log file of the session.
+_Utils.loadFile = function() return json.encode(project) end
 ---Loads all schematics of a new project.
 local function load()
 	_Obj = Objects()

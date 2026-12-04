@@ -824,6 +824,16 @@ function com.recordSimEventEnd()
 	com.sendBytes({Protocol.Op.SIM_EVENT_END})
 end
 
+---Writes the project file the server has loaded.
+---@param path string The path to the project file.
+---@param contents string? Its contents, or `nil` if it could not be read.
+function com.recordSimProjectFile(path, contents)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SIM_PROJECT_FILE})
+	com.sendText(path)
+	com.sendText(Protocol.encodeOptionalText(contents))
+end
+
 ---Writes that the code of the scenery goes on after it has started the server, until the next event.
 function com.recordSceneryScriptResumed()
 	if not com_initialized then return end

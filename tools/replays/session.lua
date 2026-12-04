@@ -1,32 +1,40 @@
 -- Replays a session of the server from its log file outside the simulator, and prints where the server does something else now
 -- than in the session, e.g. after a change (see "Tools" in README.md and `tools/lib/session.lua`).
 -- Usage, from the root of the repository:
---   luajit tools/replays/session.lua <project.json> <file.dsl> [log.txt] [--all]
+--   luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all]
 -- With `log.txt` of the same session, the lines the server has written to it are compared too. With `--all`, every differing event
--- is printed, not only the first ones. Exits with 1 if anything differs.
+-- is printed, not only the first ones. The project file is needed only for the log files older than protocol 5.6, which do not
+-- hold it. Exits with 1 if anything differs.
 local session = require("tools.lib.session")
 local dsl = require("tools.lib.dsl")
 
+-- The arguments are told apart by their extensions, so that their order does not matter.
 local projectPath, dslPath, logPath, all = nil, nil, nil, false
 for i, a in ipairs(arg) do
 	if a == "--all" then
 		all = true
-	elseif not projectPath then
-		projectPath = a
-	elseif not dslPath then
+	elseif a:match("%.dsl$") then
 		dslPath = a
+	elseif a:match("%.json$") then
+		projectPath = a
 	else
 		logPath = a
 	end
 end
-if not projectPath or not dslPath then
-	io.stderr:write("Usage: luajit tools/replays/session.lua <project.json> <file.dsl> [log.txt] [--all]\n")
+if not dslPath then
+	io.stderr:write("Usage: luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all]\n")
+	io.stderr:write("The project file is needed only for the log files older than protocol 5.6.\n")
 	os.exit(1)
 end
 local scenario = dslPath:match("([^/\\]+)@[^/\\]*$") or "replay"
 local messages, version = dsl.read(dslPath)
-if require("lua.core.Protocol").isOlderThan(version, 5, 4) then
+local Protocol = require("lua.core.Protocol")
+if Protocol.isOlderThan(version, 5, 4) then
 	io.stderr:write(string.format("The log file has the protocol %s.%s, but only the sessions of 5.4 or newer can be replayed: the older ones have no inputs.\n", version[1], version[2]))
+	os.exit(1)
+end
+if Protocol.isOlderThan(version, 5, 6) and not projectPath then
+	io.stderr:write("The log file is older than protocol 5.6 and does not hold the project file: give the one the session has been played with.\n")
 	os.exit(1)
 end
 
@@ -41,7 +49,7 @@ local function formatTime(n)
 	if not n then return "--:--" end
 	return string.format("%02d:%02d:%02d", math.floor(n / 3600) % 24, math.floor(n / 60) % 60, n % 60)
 end
-if require("lua.core.Protocol").isOlderThan(version, 5, 5) then
+if Protocol.isOlderThan(version, 5, 5) then
 	print("The log file has the protocol 5.4, which does not write where the handling of an event ends, so the events nested in another one are taken for the ones after it.")
 end
 print(string.format("Events: %d, differing: %d", result.events, #result.differences))

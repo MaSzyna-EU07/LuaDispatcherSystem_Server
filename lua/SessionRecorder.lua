@@ -111,6 +111,15 @@ function SessionRecorder:onMemcellValue(name, values)
     return values
 end
 
+---Writes the project file the server has loaded, as it can be changed during a session, and returns its contents.
+---@param path string The path to the project file.
+---@param contents string? Its contents, or `nil` if it could not be read.
+---@return string?
+function SessionRecorder:onProjectFile(path, contents)
+    _Com.recordSimProjectFile(path, contents)
+    return contents
+end
+
 ---Writes that the server dispatches an event of the simulator.
 ---@param name string The event name.
 ---@param activator TDynamicObject*? The vehicle it is dispatched as, if any.

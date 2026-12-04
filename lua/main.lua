@@ -70,7 +70,8 @@ end
 function _LoadSchematics(schematicID)
 	-- Reload the file.
 	local projFilename = _Filename:sub(1, _Filename:len() - 5) .. ".json"
-	local projData = _Utils.loadJson(projFilename)
+	local projText = _Recorder:onProjectFile(projFilename, _Utils.loadFile(projFilename))
+	local projData = projText and _Utils.decodeJson(projText, projFilename)
 	if projData then
 		ProjectMigration.migrate(projData)
 		_Log.write("Project file (re)loaded: " .. projFilename, Severity.SUCCESS)

@@ -33,6 +33,8 @@ function session.createSimulator()
 		names = {},
 		---The values of each memory cell, keyed by its name.
 		memcells = {},
+		---The contents of the files the server has read (the project file), keyed by their paths, `false` for a file which could not be read.
+		files = {},
 		---Whether each event exists, keyed by its name.
 		existing = {},
 		---The stand-ins for the vehicles, keyed by their names.
@@ -267,7 +269,8 @@ end
 
 ---Replays the given session. Must be called once in a fresh process, as the server lives in the global variables.
 ---Run from the root of the repository.
----@param projectPath string The path to the project file the session has been played with.
+---@param projectPath string? The path to the project file the session has been played with. Needed only before protocol 5.6:
+---since then, the log file holds the project file each time the server has loaded it.
 ---@param messages DslMessage[] The messages of the log file of the session.
 ---@param scenario string The name of the scenario, as in the name of the log file.
 ---@param version integer[] The version of the protocol of the log file.
@@ -276,6 +279,22 @@ function session.replay(projectPath, messages, scenario, version)
 	local sim = session.createSimulator()
 	-- The commands come from the log file.
 	local output, pending = loadServer(sim)
+	-- So does the project file, if it is written there.
+	local loadFile = _Utils.loadFile
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Utils.loadFile = function(path)
+		if sim.files[path] ~= nil then
+			return sim.files[path] or nil
+		end
+		return loadFile(path)
+	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_PROJECT_FILE then
+			projectPath = message[1]
+			break
+		end
+	end
+	assert(projectPath, "The log file does not hold the project file (it is older than protocol 5.6), so its path must be given")
 	local Random = require("lua.core.Random")
 	for i, message in ipairs(messages) do
 		if message.op == Op.SET_RANDOM_SEED then
@@ -306,6 +325,8 @@ function session.replay(projectPath, messages, scenario, version)
 				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
 			elseif message.op == Op.SIM_EVENT_EXISTS then
 				sim.existing[message[1]] = message[2] == 1
+			elseif message.op == Op.SIM_PROJECT_FILE then
+				sim.files[message[1]] = Protocol.decodeOptionalText(message[2]) or false
 			end
 		end
 	end
