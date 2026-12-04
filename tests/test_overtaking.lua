@@ -338,6 +338,21 @@ T.test("a faster train standing on the station is let through if it leaves soon 
 	assert(train.step == 3, "the route out is set")
 end)
 
+T.test("the semaphores a train on the station or in front of it has to pass to leave it are counted along its plan", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	local train = registerSlow()
+	assert(#train.steps == 2, "the slow train goes through")
+	-- In front of the station: the entrance semaphore S_W and the exit semaphore S_E1, as in the routing information.
+	assert(train:countSemaphoresAhead() == 2 and _Obj:assertGetSchematic("ST").index:getRoutingInfo("W", "E").semaphores == 2, tostring(train:countSemaphoresAhead()))
+	-- On track 2: only the exit semaphore S_E2.
+	local standing = registerStanding(7)
+	assert(standing:countSemaphoresAhead() == 1, tostring(standing:countSemaphoresAhead()))
+	-- A plan whose route cannot be found counts as one semaphore.
+	_Obj:assertGetSchematic("ST").pathfind = function() return nil end
+	assert(train:countSemaphoresAhead() == 1)
+end)
+
 T.test("a faster train standing on the station is not let through if it leaves much later than the slow train could", function()
 	setup(50)
 	place("TMS1", "L3", "L2")

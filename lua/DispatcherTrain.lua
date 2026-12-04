@@ -222,10 +222,36 @@ function DispatcherTrain:willGoOver(trackID)
     return self:getTracksAhead()[trackID] == true
 end
 
+---Returns the number of semaphores this train has to pass to leave this schematic by the rest of its plan, from the track of its
+---current step: the semaphores the best routes between its steps start from, without the mirrors of the semaphores of other schematics.
+---The shunting signals do not count, as a train route does not start from them. See `RoutingInfo.semaphores`.
+---Returns 1 if a route cannot be found, e.g. as the plan has a step without a track: the train is taken to be a semaphore away from leaving.
+---@return integer
+function DispatcherTrain:countSemaphoresAhead()
+    local count = 0
+    for i = self.step, #self.steps - 1 do
+        local tile, nextTile = self.steps[i].tile, self.steps[i + 1].tile
+        if not tile.trackID or not nextTile.trackID then
+            return 1
+        end
+        -- From the current step, the semaphore in front of the train is preferred, as when the route is set.
+        local itineraries = i == self.step and self:findRoute(nil, nextTile, true) or self.schematic:pathfind(tile.trackID, nextTile.trackID, PathMode.TRAIN, true)
+        if not itineraries then
+            return 1
+        end
+        for j, itinerary in ipairs(itineraries) do
+            if self.schematic.index:getSemaphore(itinerary.semaphore) then
+                count = count + 1
+            end
+        end
+    end
+    return math.max(count, 1)
+end
+
 ---Returns the way of this train out of this schematic, if it is on the schematic, e.g. standing on a station, and leaves it through
 ---the given exit, and its route out of the schematic has not been set yet: a train whose route out has been set leaves before
----any train coming now anyway. Returns `nil` otherwise. The train is taken to be a semaphore away from leaving the schematic,
----as in `:isHeld()`, and the time it still stands on the stations of the schematic is counted by `Overtaking.getStoppingTime()`.
+---any train coming now anyway. Returns `nil` otherwise. The length of the way is counted by `:countSemaphoresAhead()`,
+---and the time the train still stands on the stations of the schematic by `Overtaking.getStoppingTime()`.
 ---The tracks of the way are the tracks it will go over, see `:getTracksAhead()`.
 ---@param exitOut string The exit.
 ---@return TrainWay?
@@ -239,7 +265,7 @@ function DispatcherTrain:getWayOut(exitOut)
     if not after then
         return nil
     end
-    return {distance = 1, schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
+    return {distance = self:countSemaphoresAhead(), schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
 end
 
 ---Decides once whether this train waits on this station to let a faster train behind it pass, before its first route here is set
@@ -479,8 +505,8 @@ function DispatcherTrain:isHeld(hold)
             hold.done[hold.by] = true
             hold.by = nil
         end
-        -- The train stands on the station, a semaphore away from leaving it.
-        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, 1, hold.done)
+        -- The train stands on the station, or in front of it.
+        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, self:countSemaphoresAhead(), hold.done)
         if decision.by then
             hold.by, hold.expected = decision.by.id, decision.expected
             local text = string.format("Train %s waits at %s to let %s pass too", self.timetable.id, self.schematic.name, hold.by)
