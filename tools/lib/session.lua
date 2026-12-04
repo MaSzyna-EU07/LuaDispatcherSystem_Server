@@ -272,7 +272,8 @@ end
 ---The result of a replay: the differences, the number of events, the events the server has no handler for, the questions the log file
 ---has no answer for, the errors, the places where the replay has gone another way than the session, the lines the server has written
 ---to the log, and the messages the replay has written.
----@alias SessionResult {differences: SessionDifference[], events: integer, missingHandlers: string[], unanswered: string[], errors: string[], divergences: string[], logLines: string[], errorLines: string[], output: DslMessage[]}
+---`cut` is set if the log file ends while an event is handled, see `SessionNode.cut`.
+---@alias SessionResult {differences: SessionDifference[], events: integer, missingHandlers: string[], unanswered: string[], errors: string[], divergences: string[], logLines: string[], errorLines: string[], output: DslMessage[], cut: boolean}
 
 ---Loads the server with the given stand-in simulator, catching what it writes instead of saving it to a file.
 ---The commands come from the returned list instead of the command file: the server takes them all on its next `tick_com` event.
@@ -556,6 +557,11 @@ function session.replay(projectPath, messages, scenario, version)
 	end
 	compare(root, replayedRoot)
 	result.events = #events
+	-- The events open when the log file ends are the last one and the ones it is nested in.
+	result.cut = false
+	for i, node in ipairs(events) do
+		result.cut = result.cut or node.cut == true
+	end
 	result.unanswered = sim.unanswered
 	result.logLines = sim.logLines
 	result.errorLines = sim.errorLines
@@ -643,12 +649,16 @@ function session.readSimulatorLog(path)
 end
 
 ---Compares the lines of the server in the log of the simulator with the ones of the replay.
----Returns the index of the first line which differs, or `nil` if none does, and the number of lines compared.
+---Returns the index of the first line which differs, or `nil` if none does, the number of lines compared, and the number of lines
+---of the session at its end which are not compared.
 ---The lines which differ for a reason other than the behavior of the server (see `VOLATILE_LOG_LINES`) are compared only up to that text.
+---If the log file of the session ends while an event is handled, the log of the simulator goes on after it: the server saves the log file
+---while it handles an event, and the simulator writes its log at once. The lines after the end of the replay are not compared then.
 ---@param session_ string[] The lines of the session.
 ---@param replay string[] The lines of the replay.
----@return integer?, integer
-function session.compareLogs(session_, replay)
+---@param cut boolean? Whether the log file of the session ends while an event is handled (see `SessionResult.cut`).
+---@return integer?, integer, integer
+function session.compareLogs(session_, replay, cut)
 	local function normalize(line)
 		for i, text in ipairs(VOLATILE_LOG_LINES) do
 			local at = line and line:find(text, 1, true)
@@ -659,12 +669,15 @@ function session.compareLogs(session_, replay)
 		return line
 	end
 	local n = math.max(#session_, #replay)
+	if cut and #session_ > #replay then
+		n = #replay
+	end
 	for i = 1, n do
 		if normalize(session_[i]) ~= normalize(replay[i]) then
-			return i, n
+			return i, n, 0
 		end
 	end
-	return nil, n
+	return nil, n, #session_ - n
 end
 
 return session

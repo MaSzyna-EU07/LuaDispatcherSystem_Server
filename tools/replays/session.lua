@@ -80,7 +80,7 @@ end
 local logDiffers = false
 if logPath then
 	local logLines = session.readSimulatorLog(logPath)
-	local at, n = session.compareLogs(logLines, result.logLines)
+	local at, n, notCompared = session.compareLogs(logLines, result.logLines, result.cut)
 	if at then
 		logDiffers = true
 		print(string.format("The log of the server differs from line %d of %d:", at, n))
@@ -91,7 +91,7 @@ if logPath then
 			end
 		end
 	else
-		print(string.format("The log of the server is the same (%d lines)", n))
+		print(string.format("The log of the server is the same (%d lines)%s", n, notCompared > 0 and string.format(", and %d lines at its end, after the log file ends, are not compared", notCompared) or ""))
 	end
 end
 local same = #result.differences == 0 and #result.errors == 0 and #result.missingHandlers == 0 and #result.unanswered == 0 and not logDiffers

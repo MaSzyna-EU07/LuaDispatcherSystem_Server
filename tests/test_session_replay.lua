@@ -249,6 +249,24 @@ T.test("a log file which ends while an event is handled is compared up to its en
 	assert(text:find("The replay is the same as the session.", 1, true), text)
 end)
 
+T.test("the log of the simulator going on after a log file which ends while an event is handled is compared up to the end of the replay", function()
+	-- The simulator writes its log at once, so it has the lines of the events after the last save of the log file.
+	local longer = os.tmpname() .. "-log.txt"
+	local extra = {}
+	for i, line in ipairs(logLines) do extra[i] = line end
+	table.insert(extra, string.format("[ %8.3f ]\t\tlua: log: LuaDispatcher -> [INFO] after the end", 99))
+	writeFile(longer, table.concat(extra, "\n") .. "\n")
+	local path = os.tmpname() .. "-test@cut.dsl"
+	writeFile(path, data:sub(1, -2))
+	local text = replay(path, longer)
+	assert(text:find("1 lines at its end, after the log file ends, are not compared", 1, true) and text:find("The replay is the same as the session.", 1, true), text)
+	-- A log file which does not end while an event is handled has the whole log.
+	text = replay(dslPath, longer)
+	assert(text:find("The log of the server differs", 1, true), text)
+	os.remove(path)
+	os.remove(longer)
+end)
+
 T.test("a difference is found, at the right event", function()
 	-- The session with the first signal set to another speed, as if the server had decided otherwise there.
 	local dsl = require("tools.lib.dsl")
