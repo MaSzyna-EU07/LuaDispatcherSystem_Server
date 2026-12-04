@@ -168,7 +168,7 @@ T.test("leaving with unfinished steps is an error only if routes have been set f
 	assert(early == true)
 end)
 
-T.test("a train which does not come is removed with an error only if there has been something to dispatch for it", function()
+T.test("a train which does not come is removed with an error only if some of its routes have been set", function()
 	reset()
 	local t = timetable("R7", true)
 	local train = DispatcherTrain(schematic, t)
@@ -178,7 +178,11 @@ T.test("a train which does not come is removed with an error only if there has b
 	assert(reason == "it is no longer approaching exit W" and early == false, "a plan of one step has nothing to dispatch")
 	train.steps = {{tile = exitW}, {tile = exitE}}
 	reason, early = train:getRemovalReason()
-	assert(early == true)
+	assert(reason and early == false, "no route has been set for it, e.g. it has gone away for a while")
+	-- A route has been set for it, and its semaphore displays a stop signal again.
+	train.dispatchedSemaphores = {"S_GONE"}
+	reason, early = train:getRemovalReason()
+	assert(reason and early == true)
 end)
 
 T.test("a timetable issued again gets a new plan right away", function()
