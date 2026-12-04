@@ -19,7 +19,7 @@ _API = {
 	eventDispatchIfExists = function() end,
 	trainGetName = function(_, vehicle) return trainNames[vehicle] end,
 }
-_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
+_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, onSubstituteSignalGone = function() end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
 local Track = require("lua.Track")
 local Semaphore = require("lua.Semaphore")
 local Blockade = require("lua.Blockade")
@@ -154,6 +154,41 @@ T.test("shape semaphore: one Sz-expiry handler both unreserves and stops", funct
 	s.speed = 7
 	eventHandlers["d_sygsz_wyg90"][1]()
 	assert(unreserved and s.speed == s:getStopSpeed())
+end)
+
+T.test("whether a semaphore can show only the substitute signal is asked of the simulator once, and again after it is loaded again", function()
+	local asked = {}
+	local eventExists = _API.eventExists
+	_API.eventExists = function(_, name)
+		asked[#asked + 1] = name
+		return name == "f_s1" or name == "f_sz1"
+	end
+	local s = Semaphore("F", {})
+	assert(s:showsOnlySubstitute() == true)
+	local count = #asked
+	assert(s:showsOnlySubstitute() == true and #asked == count, "asked again")
+	s:setData({})
+	assert(s:showsOnlySubstitute() == true and #asked > count, "not asked again after loading")
+	-- For a semaphore without the substitute signal, only it is asked about.
+	local g = Semaphore("G", {})
+	asked = {}
+	assert(g:showsOnlySubstitute() == false and table.concat(asked, ",") == "g_sz1,g_sz", table.concat(asked, ","))
+	_API.eventExists = eventExists
+end)
+
+T.test("a substitute signal going out frees its tracks in the order of their IDs and tells the dispatchers which ones", function()
+	eventHandlers = {}
+	local s = Semaphore("E", {})
+	local freed, told = {}, nil
+	for _, id in ipairs({"T3", "T1", "T2"}) do
+		s:reserveTrack({id = id, unreserve = function() table.insert(freed, id) end})
+	end
+	local onGone = _Obj.onSubstituteSignalGone
+	_Obj.onSubstituteSignalGone = function(_, semaphoreID, trackIDs) told = semaphoreID .. ":" .. table.concat(trackIDs, ",") end
+	eventHandlers["e_wyg_sz"][1]()
+	_Obj.onSubstituteSignalGone = onGone
+	assert(table.concat(freed, ",") == "T1,T2,T3", table.concat(freed, ","))
+	assert(told == "E:T1,T2,T3", tostring(told))
 end)
 
 -------------------------------------------------- Blockades and reloading

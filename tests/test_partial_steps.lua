@@ -46,6 +46,7 @@ local function reset()
 		semaphores[id] = {
 			id = id, stop = true, cleared = 0,
 			isStop = function(self) return self.stop end,
+			showsOnlySubstitute = function() return false end,
 			setW24 = function() end,
 			setSpeed = function(self) self.stop = false; self.cleared = self.cleared + 1 end,
 		}

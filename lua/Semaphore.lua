@@ -51,6 +51,9 @@ function Semaphore:setData(data)
 	---The next semaphore or speed set in the editor, if any. Without it, `nextDefault` is filled in from the layout of the schematics.
 	---@type string|integer?
 	self.nextFromData = data.next
+	---Whether this semaphore can show only the substitute signal to go on, found the first time it is asked, see `:showsOnlySubstitute()`.
+	---@type boolean?
+	self.onlySubstitute = nil
 	---@type string|integer
 	self.nextDefault = data.next or math.huge
 	---IDs of the repeaters showing this semaphore's signal, set in the editor for sceneries which do not link them on their own.
@@ -74,11 +77,17 @@ function Semaphore:init()
 	if self.semaphoreType == SemaphoreType.SEM then
 		self:createEvent(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
 		self:createEvent(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
+			local trackIDs = {}
+			for i, track in ipairs(self:getReservedTracks()) do
+				table.insert(trackIDs, track.id)
+			end
 			self:unreserveAllTracks()
 			-- Shape signals don't explicitly set themselves to Sr1 when the Sz signal expires.
 			if self.shape then
 				self:stop()
 			end
+			-- The train it has been lit for may not have passed it yet: then it is lit again, see `DispatcherTrain:onSubstituteSignalGone()`.
+			_Obj:onSubstituteSignalGone(self.id, trackIDs)
 		end)
 	end
 	if self.semaphoreType == SemaphoreType.TM then
@@ -120,6 +129,23 @@ end
 ---@return boolean
 function Semaphore:canSetImage(image)
 	return _API:eventExists(string.lower(self.id) .. "_" .. image)
+end
+
+---Returns whether the only signal this semaphore can show for a train to go on is the substitute signal (Sz), e.g. as the scenery
+---has no other events for it: it can show Sz, and shows it for a train going at any speed, whether the next semaphore shows a signal
+---to go on or to stop. The events of the scenery do not change, so the simulator is asked only the first time, until the schematic is loaded again.
+---@return boolean
+function Semaphore:showsOnlySubstitute()
+	if self.onlySubstitute == nil then
+		local onlySubstitute = false
+		if self.semaphoreType == SemaphoreType.SEM and self:getSupportedImage(Speed.SZ) then
+			local _, goingOn = self:findImage(math.huge, math.huge)
+			local _, stopping = self:findImage(math.huge, Speed.STOP)
+			onlySubstitute = goingOn == Speed.SZ and stopping == Speed.SZ
+		end
+		self.onlySubstitute = onlySubstitute
+	end
+	return self.onlySubstitute
 end
 
 ---Returns the first supported image which can be set on this semaphore for the specified speeds, or `nil` if no matching image can be set.

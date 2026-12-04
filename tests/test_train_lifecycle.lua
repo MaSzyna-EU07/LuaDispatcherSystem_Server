@@ -53,7 +53,7 @@ local function reset()
 		tracks[id] = {id = id, vehicles = {}, getTimetable = function(self)
 			for vehicle in pairs(self.vehicles) do return vehicle.timetable end
 		end}
-		semaphores["S_" .. id] = {isStop = function(self) return self.stop end, stop = true}
+		semaphores["S_" .. id] = {isStop = function(self) return self.stop end, stop = true, showsOnlySubstitute = function() return false end}
 	end
 	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
 	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end

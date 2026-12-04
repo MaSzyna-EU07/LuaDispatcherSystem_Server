@@ -323,6 +323,15 @@ function Objects:stopRunAround(track)
 	end
 end
 
+---Tells the dispatchers that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackIDs string[] The tracks of the route which it has led to, now unreserved.
+function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
+	for i, name in ipairs(self:getSchematicList()) do
+		self:assertGetSchematic(name).dispatcher:onSubstituteSignalGone(semaphoreID, trackIDs)
+	end
+end
+
 ---Advances the run-arounds in progress and forgets the finished ones. Called every second.
 function Objects:updateRunArounds()
 	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.runArounds)) do

@@ -228,4 +228,58 @@ T.test("a train whose way into the station is taken is not let in", function()
 	assert(#notifications == 0, "the client is told about a route which is not even tried: " .. tostring(notifications[1]))
 end)
 
+---Makes the exit semaphore S_E1 able to show only stop and the substitute signal, as if the scenery had no other events for it.
+local function substituteOnly()
+	_API.eventExists = function(_, name)
+		if name:find("^s_e1_") then
+			return name == "s_e1_s1" or name == "s_e1_sz1"
+		end
+		return true
+	end
+end
+
+T.test("a route over a semaphore which can show only the substitute signal is set up to it, and the rest when the train is in front of it", function()
+	setup("TX")
+	substituteOnly()
+	local train = register()
+	train:dispatch()
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1", "resume from " .. tostring(train.steps[1].resumeSemaphore))
+	assert(_Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("TW2").reserved, "the substitute signal is lit before the train is in front of it")
+	-- The front of the train is on track 1, in front of S_E1.
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("TW2").reserved, "the rest of the route is not set")
+	local semaphore = _Obj:assertGetSemaphore("S_E1")
+	assert(semaphore.image == "sz1", tostring(semaphore.image))
+	_API.eventExists = function() return true end
+end)
+
+T.test("a substitute signal which goes out before the train has passed it is lit again, and not after", function()
+	setup("TX")
+	substituteOnly()
+	local train = register()
+	train:dispatch()
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	train:dispatch()
+	assert(train.step == 2)
+	-- The signal goes out: the simulator frees the route from it, and shows stop.
+	local semaphore = _Obj:assertGetSemaphore("S_E1")
+	semaphore:unreserveAllTracks()
+	semaphore:stop()
+	_Obj:onSubstituteSignalGone("S_E1", {"TW2", "TX"})
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1" and not _Obj:assertGetTrack("TW2").reserved)
+	assert(notifications[#notifications]:find("lit again", 1, true), notifications[#notifications])
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("TW2").reserved, "it is not lit again")
+	-- The train has passed it: nothing is set again.
+	local tw2 = _Obj:assertGetTrack("TW2")
+	tw2.vehicles[{timetable = "R1"}] = 1
+	tw2.occupied = true
+	semaphore:unreserveAllTracks()
+	semaphore:stop()
+	_Obj:onSubstituteSignalGone("S_E1", {"TW2", "TX"})
+	assert(train.step == 2, "lit again after the train has passed it")
+	_API.eventExists = function() return true end
+end)
+
 T.finish()

@@ -42,7 +42,7 @@ local schematic = {
 	end,
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[1].trackID] end,
 }
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getSemaphore = function() return nil end}
 _Com = {notify = function(text) table.insert(notifications, text) end}
 _CurrentTime = Time.hm(10, 0)
 
