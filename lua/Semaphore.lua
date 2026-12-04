@@ -356,9 +356,21 @@ function Semaphore:unreserveTrack(track)
 	self.reservedTracks[track] = nil
 end
 
+---Returns the tracks this Semaphore has reserved, in the order of their IDs, so that they are gone through the same way each time:
+---the order of the keys of `reservedTracks`, which are the tracks themselves, differs between the simulator and a replay.
+---@return Track[]
+function Semaphore:getReservedTracks()
+	local tracks = {}
+	for track, _ in pairs(self.reservedTracks) do
+		table.insert(tracks, track)
+	end
+	table.sort(tracks, function(a, b) return a.id < b.id end)
+	return tracks
+end
+
 ---Unreserves all tracks for this Semaphore and removes the reservation from Tracks themselves.
 function Semaphore:unreserveAllTracks()
-	for track, _ in pairs(self.reservedTracks) do
+	for i, track in ipairs(self:getReservedTracks()) do
 		track:unreserve()
 	end
 end
