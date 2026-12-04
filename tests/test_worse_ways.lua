@@ -86,15 +86,15 @@ local function place(timetableID, track, from)
 end
 ---Puts a vehicle of another train on a track, or a vehicle without a driver if no train is given.
 local function occupy(trackID, timetableID)
-	local track = _Obj:getTrack(trackID)
+	local track = _Obj:assertGetTrack(trackID)
 	track.vehicles[{timetable = timetableID}] = 1
 	track.occupied = true
 end
 ---Registers IC1 at the station, approaching through its exit W, dispatches it and returns it.
 local function dispatch()
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	if not st.dispatcher.trains.IC1 then
-		st.dispatcher:registerTrain(st.index:getExit("W"), _Obj:getTimetable("IC1"))
+		st.dispatcher:registerTrain(st.index:assertGetExit("W"), _Obj:assertGetTimetable("IC1"))
 	end
 	local train = st.dispatcher.trains.IC1
 	train:dispatch()
@@ -103,10 +103,10 @@ end
 
 T.test("the distance to the entrance semaphore is counted without it", function()
 	setup()
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	for _, case in ipairs({{"L1", 2}, {"L2", 1}, {"L3", 0}}) do
 		place("IC1", case[1], nil)
-		local distance = TrainWays.getDistanceToEntrance(_Obj:getTimetable("IC1"), st, "W")
+		local distance = TrainWays.getDistanceToEntrance(_Obj:assertGetTimetable("IC1"), st, "W")
 		assert(distance == case[2], case[1] .. ": " .. tostring(distance))
 	end
 end)
@@ -118,10 +118,10 @@ T.test("a passing train waits for the best route while a train passes through it
 	occupy("T1", "X1")
 	place("X1", "M1", "TX")
 	local train = dispatch()
-	assert(train.step == 1 and not _Obj:getTrack("T2").reserved, "waits for track 1")
+	assert(train.step == 1 and not _Obj:assertGetTrack("T2").reserved, "waits for track 1")
 	_CurrentTime = Time.hm(10, 1) + 1
 	train:dispatch()
-	assert(train.step == 2 and _Obj:getTrack("T2").reserved, "goes through track 2 after the limit")
+	assert(train.step == 2 and _Obj:assertGetTrack("T2").reserved, "goes through track 2 after the limit")
 end)
 
 T.test("a passing train takes a slower route at once if a train stands on the best one", function()
@@ -130,7 +130,7 @@ T.test("a passing train takes a slower route at once if a train stands on the be
 	occupy("T1", "X1")
 	place("X1", "T1", "TW1")
 	local train = dispatch()
-	assert(train.step == 2 and _Obj:getTrack("T2").reserved)
+	assert(train.step == 2 and _Obj:assertGetTrack("T2").reserved)
 end)
 
 T.test("a passing train waits while only the rear of another train is on the best route", function()
@@ -142,7 +142,7 @@ T.test("a passing train waits while only the rear of another train is on the bes
 	occupy("TX", "X1")
 	place("X1", "TX", "TW2")
 	local train = dispatch()
-	assert(train.step == 1 and not _Obj:getTrack("T2").reserved, "waits for track 1")
+	assert(train.step == 1 and not _Obj:assertGetTrack("T2").reserved, "waits for track 1")
 end)
 
 T.test("a passing train takes a slower route at once if wagons without a train stand on the best one", function()
@@ -150,7 +150,7 @@ T.test("a passing train takes a slower route at once if wagons without a train s
 	place("IC1", "L3", "L2")
 	occupy("T1", nil)
 	local train = dispatch()
-	assert(train.step == 2 and _Obj:getTrack("T2").reserved)
+	assert(train.step == 2 and _Obj:assertGetTrack("T2").reserved)
 end)
 
 T.test("a train far away waits for its station track, and takes another one when it is near", function()

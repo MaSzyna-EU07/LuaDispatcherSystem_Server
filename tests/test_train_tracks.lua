@@ -52,6 +52,12 @@ local function setup()
 	_MapIndex:generate()
 	_Ticks = 0
 end
+---Returns a stand-in for a vehicle of the simulator: a table where the server takes a vehicle, which it only keeps and passes on.
+---@param t table The fields of the vehicle, e.g. its timetable.
+---@return TDynamicObject*
+local function vehicle(t)
+	return t --[[@as TDynamicObject*]]
+end
 local function track(trackID)
 	return _Obj:assertGetTrack(trackID)
 end
@@ -79,7 +85,7 @@ end
 
 ---R1 comes in from the west towards track 1: its locomotive with two wagons behind it.
 local function comeIn()
-	local loco, car1, car2 = {timetable = "R1"}, {}, {}
+	local loco, car1, car2 = vehicle({timetable = "R1"}), vehicle({}), vehicle({})
 	setSwitch("W1", true)
 	setSwitch("W3", true)
 	for i, trackID in ipairs({"SA", "TW1", "T1W", "T1"}) do
@@ -157,25 +163,25 @@ end)
 
 T.test("a locomotive going back onto the track behind its front moves the front back", function()
 	setup()
-	local loco = {timetable = "R2"}
+	local loco = vehicle({timetable = "R2"})
 	setSwitch("W1", true)
 	_Ticks = 1
 	enter("SA", loco)
 	_Ticks = 2
 	enter("TW1", loco)
-	local head = _Obj.trainTracker:getHead("R2")
+	local head = assert(_Obj.trainTracker:getHead("R2"), "no front of " .. "R2")
 	assert(head.track == "TW1" and head.from == "SA")
 	-- It stops across both tracks and goes back: it leaves TW1, which is freed before its last axle leaves.
 	free("TW1")
 	track("TW1"):removeVehicle(loco)
-	head = _Obj.trainTracker:getHead("R2")
+	head = assert(_Obj.trainTracker:getHead("R2"), "no front of " .. "R2")
 	assert(head.track == "SA" and head.from == "TW1", head.track .. " from " .. tostring(head.from))
 	-- The same when another vehicle keeps the track occupied.
 	_Ticks = 3
 	enter("TW1", loco)
 	enter("TW1", {})
 	leave("TW1", loco)
-	head = _Obj.trainTracker:getHead("R2")
+	head = assert(_Obj.trainTracker:getHead("R2"), "no front of " .. "R2")
 	assert(head.track == "SA" and head.from == "TW1", head.track .. " from " .. tostring(head.from))
 end)
 
@@ -192,7 +198,7 @@ T.test("a train pushed by its locomotive takes the tracks of its wagons in front
 	enter("T1W", loco)
 	leave("T1", loco)
 	free("T1")
-	local head = _Obj.trainTracker:getHead("R1")
+	local head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
 	assert(head.track == "T1W" and head.from == "T1", head.track .. " from " .. tostring(head.from))
 	assert(tracks("R1") == "SA TW1 T1W", tracks("R1"))
 	assert(_Obj.trainTracker:getRear("R1") == "T1W")
@@ -222,7 +228,7 @@ T.test("the vehicles further on the track of the locomotive are not taken for it
 	setup()
 	local wagon = {}
 	enter("T1", wagon)
-	local loco = {timetable = "R5"}
+	local loco = vehicle({timetable = "R5"})
 	setSwitch("W1", true)
 	setSwitch("W3", true)
 	for i, trackID in ipairs({"TW1", "T1W", "T1"}) do
@@ -245,14 +251,14 @@ T.test("a train whose locomotive is between the track circuits keeps its tracks 
 	-- It enters the next track circuit, which is now the front.
 	_Ticks = _Ticks + 1
 	enter("TW2", loco)
-	local head = _Obj.trainTracker:getHead("R1")
+	local head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
 	assert(head.track == "TW2" and head.from == "T1", head.track .. " from " .. tostring(head.from))
 	assert(tracks("R1") == "TW2 T1 T1W TW1", tracks("R1"))
 end)
 
 T.test("a locomotive alone on the track of the front which goes between the track circuits takes no track until it enters one", function()
 	setup()
-	local loco = {timetable = "R4"}
+	local loco = vehicle({timetable = "R4"})
 	setSwitch("W1", true)
 	_Ticks = 1
 	enter("SA", loco)
@@ -271,13 +277,13 @@ end)
 
 T.test("a train whose direction is not known takes the occupied tracks around it, but not around its front", function()
 	setup()
-	local loco = {timetable = "R3"}
+	local loco = vehicle({timetable = "R3"})
 	-- Placed across T1W and T1 when the scenery starts, so its front is on T1, the last one, but its direction is not known.
 	enter("T1W", loco)
 	enter("T1", loco)
 	enter("TW1", {})
 	enter("TW2", {})
-	local head = _Obj.trainTracker:getHead("R3")
+	local head = assert(_Obj.trainTracker:getHead("R3"), "no front of " .. "R3")
 	assert(head.track == "T1" and head.from == nil)
 	-- The wagons on TW2 may be in front of it as well as behind it.
 	assert(tracks("R3") == "T1 T1W TW1", tracks("R3"))

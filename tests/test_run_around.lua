@@ -107,9 +107,9 @@ end
 
 T.test("the locomotive goes around its train step by step, with time before each route", function()
 	setUp()
-	_Obj:getSchematic("ST").dispatcher.trains.R1 = {} -- the plan made for the train arriving
+	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {} -- the plan made for the train arriving
 	_Obj:startRunAround(track("T1"))
-	local runAround = _Obj:getRunAround("R1")
+	local runAround = assert(_Obj:getRunAround("R1"))
 	-- No route while the locomotive is being uncoupled.
 	wait(19)
 	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
@@ -162,22 +162,22 @@ T.test("the locomotive goes around its train step by step, with time before each
 	free("TW1")
 	_Obj:updateRunArounds()
 	assert(_Obj:getRunAround("R1") == nil and notifications[#notifications]:find("done", 1, true), notifications[#notifications])
-	assert(_Obj:getSchematic("ST").dispatcher.trains.R1 == nil, "the train must get a new plan, from the track it stands on")
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.R1 == nil, "the train must get a new plan, from the track it stands on")
 	for _, id in ipairs(_Obj:getTrackList()) do
 		for _, listener in ipairs(track(id).monitoring.actions.busy or {}) do
 			assert(listener.params[1] ~= runAround, "the run-around still watches " .. id)
 		end
 	end
 	-- The locomotive has come back to T1 unnoticed by the train tracker, as it is still counted there. The train leaves to the west (7) now.
-	local head = _Obj.trainTracker:getHead("R1")
+	local head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
 	assert(head.track == "T1" and head.from == "TW2" and head.tile.x == 9 and head.dir == 7, string.format("%s from %s", head.track, head.from))
 	-- The locomotive has gone through T2, another track of the station: the timetable has taken leaving it for leaving the station.
-	local timetable = _Obj:getTimetable("R1")
+	local timetable = _Obj:assertGetTimetable("R1")
 	assert(timetable.departureCandidate == nil and timetable.stationTrackID == "T1", "the train has not departed yet")
 	-- And it is seen leaving that way, at its departure time.
 	wait(30)
 	enter("TW1", loco)
-	head = _Obj.trainTracker:getHead("R1")
+	head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
 	assert(head.track == "TW1" and head.from == "T1", string.format("%s from %s", head.track, head.from))
 	assert(timetable.departureCandidate and timetable.departureCandidate.trackID == "T1", "the departure is from T1, when the train leaves it")
 end)
@@ -212,11 +212,11 @@ end)
 
 T.test("the station of the run-around is marked with @ in the timetable for the simulator", function()
 	setUp()
-	local text = _Obj:getTimetable("R1"):generateSimText()
+	local text = _Obj:assertGetTimetable("R1"):generateSimText()
 	local _, marks = text:gsub("po,@", "")
 	assert(marks == 1, text)
 	setUp(false)
-	assert(not _Obj:getTimetable("R1"):generateSimText():find("@", 1, true))
+	assert(not _Obj:assertGetTimetable("R1"):generateSimText():find("@", 1, true))
 end)
 
 T.test("no run-around without a free way around the train", function()
@@ -248,7 +248,7 @@ T.test("a stopped run-around does nothing more, and the train is not dispatched 
 	setUp()
 	_Obj:startRunAround(track("T1"))
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	local train = DispatcherTrain(_Obj:getSchematic("ST"), {id = "R1", stations = {}})
+	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), {id = "R1", stations = {}})
 	local stepped = false
 	train.dispatchStep = function() stepped = true end
 	train:dispatch()

@@ -1,6 +1,8 @@
 -- Wagons, which do not tell their train (only a vehicle with a driver does, see `API:trainGetName()`):
 -- a train is found by them on the tracks of its stop, of a station it is to take, and of the schematic it leaves.
 local T = dofile("tests/helper.lua")
+-- This file checks private functions directly (DispatcherTrain:isTrackTaken()).
+---@diagnostic disable: invisible
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
@@ -86,19 +88,19 @@ local function place(timetableID, track, from)
 end
 ---Puts a vehicle on a track: of the given train if it has a driver, or a wagon if no train is given.
 local function occupy(trackID, timetableID)
-	local track = _Obj:getTrack(trackID)
+	local track = _Obj:assertGetTrack(trackID)
 	track.vehicles[{timetable = timetableID}] = 1
 	track.occupied = true
 end
 local function free(trackID)
-	local track = _Obj:getTrack(trackID)
+	local track = _Obj:assertGetTrack(trackID)
 	track.vehicles = {}
 	track.occupied = false
 end
 ---Registers IC1 at the station, approaching through its exit W, and returns it.
 local function register()
-	local st = _Obj:getSchematic("ST")
-	st.dispatcher:registerTrain(st.index:getExit("W"), _Obj:getTimetable("IC1"))
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:registerTrain(st.index:assertGetExit("W"), _Obj:assertGetTimetable("IC1"))
 	return st.dispatcher.trains.IC1
 end
 
@@ -131,13 +133,13 @@ end)
 T.test("a track with only the wagons of the train is not taken for it, a track with unknown wagons is", function()
 	setup(true)
 	local train = register()
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	occupy("T1", nil)
 	occupy("TW2", "IC1")
 	place("IC1", "TW2", "T1")
-	assert(not train:isTrackTaken(st:getTile(7, 2)), "the wagons of IC1 on track 1")
+	assert(not train:isTrackTaken(st:assertGetTile(7, 2)), "the wagons of IC1 on track 1")
 	occupy("T2", nil)
-	assert(train:isTrackTaken(st:getTile(7, 1)), "wagons of no known train on track 2")
+	assert(train:isTrackTaken(st:assertGetTile(7, 1)), "wagons of no known train on track 2")
 end)
 
 T.test("a train is on the schematic until its last wagon has left it", function()

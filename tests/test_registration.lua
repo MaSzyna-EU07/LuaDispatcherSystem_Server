@@ -82,7 +82,7 @@ local function setup(stops)
 end
 ---Puts a vehicle of the given train on a track, without its direction being known.
 local function occupy(trackID, timetableID)
-	local track = _Obj:getTrack(trackID)
+	local track = _Obj:assertGetTrack(trackID)
 	track.vehicles[{timetable = timetableID}] = 1
 	track.occupied = true
 end
@@ -91,7 +91,7 @@ T.test("a train whose way does not lead into the schematic through an exit is no
 	setup()
 	-- IC1 goes to Fin on the line east of the station: seen at the exit E, it is going away from the station.
 	occupy("M1", "IC1")
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:tick()
 	assert(st.dispatcher.trains.IC1 == nil)
 end)
@@ -99,7 +99,7 @@ end)
 T.test("a train whose way leads into the schematic through an exit is registered there", function()
 	setup()
 	occupy("L2", "IC1")
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:tick()
 	assert(st.dispatcher.trains.IC1 and st.dispatcher.trains.IC1.approachExit == "W")
 end)
@@ -108,7 +108,7 @@ T.test("a train which ends its run on the schematic is registered there", functi
 	setup()
 	_Obj:addTimetable("IC2", {category = "IC", stations = {{name = "Origin", speed = 160}, {name = "Station", track = "1", travelTime = 5}}}, "10:00")
 	occupy("M1", "IC2")
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:tick()
 	assert(st.dispatcher.trains.IC2 and st.dispatcher.trains.IC2.approachExit == "E")
 end)
@@ -118,7 +118,7 @@ local function place(timetableID, track, from)
 	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
 end
 local function free(trackID)
-	local track = _Obj:getTrack(trackID)
+	local track = _Obj:assertGetTrack(trackID)
 	track.vehicles = {}
 	track.occupied = false
 end
@@ -128,7 +128,7 @@ local function hideBehindAnotherTrain()
 	setup()
 	occupy("L2", "IC1")
 	place("IC1", "L2", "L1")
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:tick()
 	assert(st.dispatcher.trains.IC1, "registered while seen")
 	-- No route is held for it, so only being out of sight matters here: a train with a route set stays anyway.
@@ -170,7 +170,7 @@ T.test("a train behind another one gets the route from the exit only once it is 
 	place("IC1", "L2", "L1")
 	occupy("T1", nil)
 	occupy("T2", nil)
-	local dispatcher = _Obj:getSchematic("ST").dispatcher
+	local dispatcher = _Obj:assertGetSchematic("ST").dispatcher
 	dispatcher:tick()
 	local train = assert(dispatcher.trains.IC1)
 	assert(train.step == 1)
@@ -180,7 +180,7 @@ T.test("a train behind another one gets the route from the exit only once it is 
 	free("T1")
 	free("T2")
 	dispatcher:tick()
-	assert(train.step == 1 and not _Obj:getTrack("T1").reserved and not _Obj:getTrack("T2").reserved, "X1 is in front of IC1")
+	assert(train.step == 1 and not _Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("T2").reserved, "X1 is in front of IC1")
 	-- X1 has gone in, and IC1 is the first train at the exit.
 	free("L3")
 	dispatcher:tick()

@@ -80,6 +80,8 @@ T.test("every axle leaving a track is counted, and the last one leaves after the
 	-- A delayed event waits in the queue of the simulator, which drops the calls of an event already waiting there.
 	local delays = {}
 	local eventCreate = _API.eventCreate
+	-- Stands in for the queue of the simulator, and is put back below.
+	---@diagnostic disable-next-line: duplicate-set-field
 	_API.eventCreate = function(_, name, delay, randomDelay, handler)
 		delays[name] = delay
 		eventCreate(_, name, delay, randomDelay, handler)

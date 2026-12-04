@@ -1,5 +1,7 @@
 -- Approaching trains: track boundaries through exits, and trains leaving through an exit not taken for approaching ones.
 local T = dofile("tests/helper.lua")
+-- This file checks private functions directly (SchematicIndex:generateBoundaries()).
+---@diagnostic disable: invisible
 _TileDB = require("lua.core.TileDatabase")()
 require("lua.main_utils")
 local Tile = require("lua.core.Tile")
@@ -27,7 +29,7 @@ local function build(shortcut, ids, trackIDs)
 end
 local ST = build("ST", {"track-", "track-", "track-", "arrow3"}, {"S", "S", "X", "X"})
 local LN = build("LN", {"arrow7", "track-", "track-", "track-", "track-", "track-"}, {"L1", "L1", "L1", "L2", "L2", "L2"})
-local exitE, exitW = ST:getTile(4, 1), LN:getTile(1, 1)
+local exitE, exitW = ST:assertGetTile(4, 1), LN:assertGetTile(1, 1)
 exitE.warpID, exitE.warp, exitE.warpTargetID = "E", "LN", "W"
 exitW.warpID, exitW.warp, exitW.warpTargetID = "W", "ST", "E"
 ST.index.exits = {E = exitE}
@@ -77,7 +79,7 @@ T.test("a train leaving through the exit is not approaching it", function()
 	_Ticks = 1
 	enter("L1", v)
 	leave("X")
-	local head = _Obj.trainTracker:getHead("OUT")
+	local head = assert(_Obj.trainTracker:getHead("OUT"), "no front of " .. "OUT")
 	assert(head.track == "L1" and head.from == "X" and head.tile == exitW and head.dir == 3, "the direction is known across the exit")
 	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == nil)
 	leave("L1")
@@ -93,7 +95,7 @@ T.test("a fast train whose front is already further away is not approaching", fu
 	enter("L2", v)
 	leave("X")
 	-- The scan stops on L1, where the rear of the train still is.
-	local head = _Obj.trainTracker:getHead("FAST")
+	local head = assert(_Obj.trainTracker:getHead("FAST"), "no front of " .. "FAST")
 	assert(head.track == "L2")
 	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == nil)
 	leave("L1"); leave("L2")
@@ -194,7 +196,7 @@ T.test("an axle moving between the parts of a track the vehicle has left does no
 	enter("L1", v)
 	-- The rear axles of the vehicle are still on L2, and one of them moves to another part of it.
 	enter("L2", v)
-	local head = _Obj.trainTracker:getHead("FLICKER")
+	local head = assert(_Obj.trainTracker:getHead("FLICKER"), "no front of " .. "FLICKER")
 	assert(head.track == "L1" and head.from == "L2", head.track .. " from " .. tostring(head.from))
 end)
 

@@ -1,5 +1,7 @@
 -- Pathfinder: per-direction entries, path tracing safety, real tiles.
 local T = dofile("tests/helper.lua")
+-- This file checks private functions directly (the entries of the pathfinders).
+---@diagnostic disable: invisible
 _TileDB = require("lua.core.TileDatabase")()
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
@@ -73,7 +75,7 @@ T.test("triangle: path found and acyclic", function()
 	local path = assert(Pathfinder(S, X):findPath(), "no path")
 	local seen = {}
 	for _, node in ipairs(path) do
-		assert(not seen[node.tile], "tile repeated: " .. node.tile.name)
+		assert(not seen[node.tile], "tile repeated: " .. node.tile:getLocation())
 		seen[node.tile] = true
 	end
 end)
@@ -84,7 +86,7 @@ T.test("costs never decrease along the path", function()
 	local path = assert(pf:findPath())
 	for i = 2, #path do
 		local prev, cur = pf.tiles[path[i - 1].tile][path[i - 1].dir1], pf.tiles[path[i].tile][path[i].dir1]
-		assert(cur.cost.base > prev.cost.base, "cost decreased at " .. path[i].tile.name)
+		assert(cur.cost.base > prev.cost.base, "cost decreased at " .. path[i].tile:getLocation())
 	end
 end)
 
@@ -100,6 +102,8 @@ T.test("getPath without direction (client step-by-step mode)", function()
 	local pf = Pathfinder(S, N)
 	local path = assert(pf:findPath())
 	assert(names(assert(pf:getPath(N))) == names(path))
+	-- No tile gives no path.
+	---@diagnostic disable-next-line: param-type-mismatch
 	assert(pf:getPath(nil) == nil)
 end)
 
@@ -304,7 +308,7 @@ T.test("the map pathfinder explores the schematics with the same cost in the ord
 	for i = 1, 50 do
 		local schematic, exit = pathfinder:getNextUnexploredSchematic()
 		assert(schematic == schematics[i] and exit == "E", "schematic " .. i)
-		pathfinder:getEntry(schematic, exit).explored = true
+		pathfinder:getEntry(assert(schematic), exit).explored = true
 	end
 end)
 

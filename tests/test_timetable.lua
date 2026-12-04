@@ -80,6 +80,8 @@ T.test("stopping time counts the stations not left yet, and only the time left a
 end)
 
 T.test("ServerTimetable builds the stops and inherits the core methods", function()
+	-- Before the time is first read from the simulator.
+	---@diagnostic disable-next-line: assign-type-mismatch
 	_CurrentTime = nil
 	local st = ServerTimetable("ROJ1", {category = "ROJ", stations = {{name = "Siedlce", stopTime = 1}, {name = "Kotuń", travelTime = 5}}}, "10:30")
 	assert(getmetatable(ServerTimetable) == Timetable and st.getStopState == Timetable.getStopState)

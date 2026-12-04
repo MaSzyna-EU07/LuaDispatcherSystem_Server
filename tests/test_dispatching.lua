@@ -106,9 +106,9 @@ local function buildSchematic(semaphoreType)
 			schematic.tiles[x][y] = t
 		end
 	end
-	local sem = schematic:getTile(1, 6)
+	local sem = schematic:assertGetTile(1, 6)
 	sem.semaphoreID, sem.semaphoreType, sem.semaphoreAllowTrain, sem.semaphoreAllowShunt = "S1", semaphoreType, true, true
-	local target = schematic:getTile(3, 8)
+	local target = schematic:assertGetTile(3, 8)
 	schematic.index = {
 		getTrack = function(_, id)
 			if id == "t1" then return {semaphores = {{id = "S1"}}} end
@@ -131,8 +131,8 @@ T.test("shunting semaphore cannot start a train path, but can start a shunting o
 	assert(s:canReach("t1", "t2", PathMode.TRAIN) == false)
 	assert(s:canReach("t1", "t2", PathMode.SHUNT) == true)
 	assert(s:pathfind("t1", "t2", PathMode.TRAIN) == nil)
-	assert(s:pathfindTiles(s:getTile(1, 6), s:getTile(3, 8), PathMode.TRAIN) == nil, "pm from Tm in train mode")
-	assert(s:pathfindTiles(s:getTile(1, 6), s:getTile(3, 8), PathMode.SHUNT) ~= nil, "pm from Tm in shunting mode")
+	assert(s:pathfindTiles(s:assertGetTile(1, 6), s:assertGetTile(3, 8), PathMode.TRAIN) == nil, "pm from Tm in train mode")
+	assert(s:pathfindTiles(s:assertGetTile(1, 6), s:assertGetTile(3, 8), PathMode.SHUNT) ~= nil, "pm from Tm in shunting mode")
 end)
 
 T.test("itineraries are built and doesPathExist uses canReach", function()

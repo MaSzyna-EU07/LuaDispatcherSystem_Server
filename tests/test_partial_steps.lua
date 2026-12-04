@@ -20,14 +20,14 @@ for x = 1, 12 do
 	t.id, t.trackID = layout[x], trackIDs[x]
 	schematic.tiles[x] = {t}
 end
-local semaphoreTiles = {S1 = schematic:getTile(3, 1), S2 = schematic:getTile(6, 1), S3 = schematic:getTile(11, 1)}
+local semaphoreTiles = {S1 = schematic:assertGetTile(3, 1), S2 = schematic:assertGetTile(6, 1), S3 = schematic:assertGetTile(11, 1)}
 for id, t in pairs(semaphoreTiles) do
 	t.semaphoreID, t.semaphoreAllowTrain = id, true
 end
 local index = SchematicIndex(schematic)
 index.tracks = {
 	A = {semaphores = {{id = "S1"}}},
-	D = {semaphores = {}, trainTarget = schematic:getTile(9, 1)},
+	D = {semaphores = {}, trainTarget = schematic:assertGetTile(9, 1)},
 }
 index.semaphores = {S1 = semaphoreTiles.S1, S2 = semaphoreTiles.S2, S3 = semaphoreTiles.S3}
 schematic.index = index
@@ -65,7 +65,7 @@ _Com = {notify = function(text) table.insert(notifications, text) end}
 local timetable = {id = "R1", stations = {}}
 local function newTrain()
 	local train = DispatcherTrain(schematic, timetable)
-	train.steps = {{tile = schematic:getTile(1, 1)}, {tile = schematic:getTile(9, 1)}}
+	train.steps = {{tile = schematic:assertGetTile(1, 1)}, {tile = schematic:assertGetTile(9, 1)}}
 	return train
 end
 

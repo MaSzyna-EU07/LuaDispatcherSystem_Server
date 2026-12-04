@@ -30,7 +30,7 @@ local SCENARIO = "test_communication_files_dir/scenario"
 local function logFiles()
 	local files = {}
 	local windows = package.config:sub(1, 1) == "\\"
-	local list = io.popen(windows and 'dir /b "logs\\test_communication_files_dir" 2>nul' or "ls logs/test_communication_files_dir 2>/dev/null")
+	local list = assert(io.popen(windows and 'dir /b "logs\\test_communication_files_dir" 2>nul' or "ls logs/test_communication_files_dir 2>/dev/null"))
 	for line in list:lines() do table.insert(files, line) end
 	list:close()
 	return files
@@ -47,7 +47,7 @@ T.test("the log buffer is kept while the file cannot be opened and saved afterwa
 	com.saveBuffer()
 	local files = logFiles()
 	assert(#files == 1, "expected one log file, got " .. #files)
-	local data = _Utils.loadFile("logs/test_communication_files_dir/" .. files[1])
+	local data = assert(_Utils.loadFile("logs/test_communication_files_dir/" .. files[1]))
 	assert(data:sub(1, 4) == string.char(0x70, 0xA0, 0xE0, 0x07), "header missing")
 	assert(data:find("first", 1, true) and data:find("second", 1, true), "buffered contents missing")
 	T.rmdir("logs/test_communication_files_dir")

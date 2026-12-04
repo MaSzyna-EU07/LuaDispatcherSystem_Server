@@ -104,8 +104,8 @@ local function place(timetableID, track, from)
 end
 ---Registers the slow train A at the station, approaching through its exit W, and returns it.
 local function registerSlow()
-	local st = _Obj:getSchematic("ST")
-	st.dispatcher:registerTrain(st.index:getExit("W"), _Obj:getTimetable("TMS1"))
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:registerTrain(st.index:assertGetExit("W"), _Obj:assertGetTimetable("TMS1"))
 	return st.dispatcher.trains.TMS1
 end
 
@@ -113,10 +113,10 @@ T.test("the ways are measured in semaphores", function()
 	setup(160)
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
-	local st = _Obj:getSchematic("ST")
+	local st = _Obj:assertGetSchematic("ST")
 	assert(st.index:getRoutingInfo("W", "E").semaphores == 2, "S_W and S_E1")
-	local slow = TrainWays.getWayThrough(_Obj:getTimetable("TMS1"), st, "W", "E")
-	local fast = TrainWays.getWayThrough(_Obj:getTimetable("EIC1"), st, "W", "E")
+	local slow = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("TMS1"), st, "W", "E"))
+	local fast = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("EIC1"), st, "W", "E"))
 	assert(slow.distance == 2 and fast.distance == 3, slow.distance .. ", " .. fast.distance)
 	assert(Overtaking.getCommonWay(slow.after, fast.after) == 5, "the five block sections of LE, up to Fin which has one track")
 end)
@@ -131,14 +131,14 @@ T.test("a slow train waits on a side track for a fast train behind it, and goes 
 	assert(#notifications == 1 and notifications[1]:find("EIC1"), tostring(notifications[1]))
 	train:dispatch()
 	assert(train.step == 2, "the route to the side track is set, the route out of it is not")
-	assert(_Obj:getTrack("T4").reserved and not _Obj:getTrack("TX").reserved)
+	assert(_Obj:assertGetTrack("T4").reserved and not _Obj:assertGetTrack("TX").reserved)
 	-- The fast train is on the station.
 	place("EIC1", "T1", "TW1")
 	train:dispatch()
 	assert(train.step == 2, "still on the station")
 	-- The fast train has left the station: the slow one goes on.
 	place("EIC1", "M2", "M1")
-	_Obj:getTrack("T4"):busy()
+	_Obj:assertGetTrack("T4"):busy()
 	train:dispatch()
 	assert(train.step == 3, "the route out is set")
 end)
@@ -149,28 +149,28 @@ T.test("a slow train waits until the rear of the fast train has left the station
 	place("EIC1", "L2", "L1")
 	local train = registerSlow()
 	train:dispatch()
-	_Obj:getTrack("T4"):busy()
+	_Obj:assertGetTrack("T4"):busy()
 	-- The front of the fast train is on the line behind the station, and its wagons are still on the last track of the station.
-	_Obj:getTrack("M1").vehicles[{timetable = "EIC1"}] = 1
-	_Obj:getTrack("M1").occupied = true
-	_Obj:getTrack("M0").occupied = true
-	_Obj:getTrack("TX").occupied = true
+	_Obj:assertGetTrack("M1").vehicles[{timetable = "EIC1"}] = 1
+	_Obj:assertGetTrack("M1").occupied = true
+	_Obj:assertGetTrack("M0").occupied = true
+	_Obj:assertGetTrack("TX").occupied = true
 	place("EIC1", "M1", "M0")
 	train:dispatch()
-	local hold = train.steps[2].hold
+	local hold = assert(train.steps[2].hold, "no hold for the fast train")
 	assert(train.step == 2 and hold.by == "EIC1" and not hold.done.EIC1, "the rear of the fast train is still on the station")
-	_Obj:getTrack("TX").occupied = false
+	_Obj:assertGetTrack("TX").occupied = false
 	train:dispatch()
 	assert(hold.done.EIC1 and train.step == 3, "the route out is set")
 end)
 
 T.test("a train waits on a track which the trains going through the station do not use, unless it is the only one free", function()
 	setup(160)
-	local through = _Obj:getSchematic("ST").index:getThroughTracks()
+	local through = _Obj:assertGetSchematic("ST").index:getThroughTracks()
 	assert(through.T1 and through.T2 and not through.T4, "track 2 is on the way between W2 and E")
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
-	_Obj:getTrack("T4").occupied = true
+	_Obj:assertGetTrack("T4").occupied = true
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "2", "track 4 is occupied")
 end)
@@ -178,10 +178,10 @@ end)
 T.test("trains which have not moved since they got their timetables are found by their vehicles, and their way gives the direction", function()
 	setup(160)
 	-- No front is known: the vehicles were on the tracks before the trains got their timetables.
-	_Obj:getTrack("L3").vehicles[{timetable = "TMS1"}] = 1
-	_Obj:getTrack("L2").vehicles[{timetable = "EIC1"}] = 1
+	_Obj:assertGetTrack("L3").vehicles[{timetable = "TMS1"}] = 1
+	_Obj:assertGetTrack("L2").vehicles[{timetable = "EIC1"}] = 1
 	assert(_Obj.trainTracker:getHead("EIC1") == nil)
-	local way = TrainWays.getWayThrough(_Obj:getTimetable("EIC1"), _Obj:getSchematic("ST"), "W", "E")
+	local way = TrainWays.getWayThrough(_Obj:assertGetTimetable("EIC1"), _Obj:assertGetSchematic("ST"), "W", "E")
 	assert(way and way.distance == 3, "going east, as its way leads through the station: " .. tostring(way and way.distance))
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")
@@ -192,7 +192,7 @@ T.test("a fast train late by more than the limit is not waited for any longer", 
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
 	local train = registerSlow()
-	local hold = train.steps[2].hold
+	local hold = assert(train.steps[2].hold, "no hold for the fast train")
 	-- A minute after the limit, counted from when the fast train was expected to leave the station.
 	_CurrentTime = Time.hm(0, 0) + (hold.expected + Overtaking.WAIT_LIMIT + 60)
 	train.step = 2
@@ -208,7 +208,7 @@ T.test("a train behind which cannot catch up, or is not more important, is not l
 	assert(#train.steps == 2 and not train.steps[1].hold, "the fast train is too slow")
 	-- A train of the same priority is not let through.
 	setup(160)
-	_Obj:getTimetable("TMS1").category = "EIC"
+	_Obj:assertGetTimetable("TMS1").category = "EIC"
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
 	assert(#registerSlow().steps == 2, "same priority")

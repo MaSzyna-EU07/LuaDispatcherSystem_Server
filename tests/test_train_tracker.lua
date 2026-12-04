@@ -1,5 +1,7 @@
 -- Train direction: track boundaries, the front of a train from the order of entered tracks, and picking the semaphore in front of it.
 local T = dofile("tests/helper.lua")
+-- This file checks private functions directly (the boundaries of the index and the start tiles of a path).
+---@diagnostic disable: invisible
 _TileDB = require("lua.core.TileDatabase")()
 require("lua.main_utils")
 local Tile = require("lua.core.Tile")
@@ -21,15 +23,15 @@ for x = 1, 9 do
 	t.id, t.trackID = layout[x], tracks[x]
 	schematic.tiles[x] = {t}
 end
-local sW, sE = schematic:getTile(3, 1), schematic:getTile(7, 1)
+local sW, sE = schematic:assertGetTile(3, 1), schematic:assertGetTile(7, 1)
 sW.semaphoreID, sW.semaphoreAllowTrain = "S_W", true
 sE.semaphoreID, sE.semaphoreAllowTrain = "S_E", true
 local index = SchematicIndex(schematic)
 index:generateBoundaries()
 index.tracks = {
-	A = {semaphores = {}, trainTarget = schematic:getTile(1, 1), stationID = "X"},
+	A = {semaphores = {}, trainTarget = schematic:assertGetTile(1, 1), stationID = "X"},
 	B = {semaphores = {{id = "S_W"}, {id = "S_E"}}, stationID = "X"},
-	C = {semaphores = {}, trainTarget = schematic:getTile(9, 1)},
+	C = {semaphores = {}, trainTarget = schematic:assertGetTile(9, 1)},
 }
 index.semaphores = {S_W = sW, S_E = sE}
 schematic.index = index
@@ -46,9 +48,9 @@ _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
 
 -------------------------------------------------- Boundaries
 T.test("boundaries between neighboring tracks, both ways", function()
-	local ab, ba = index:getBoundary("A", "B"), index:getBoundary("B", "A")
-	assert(ab.tile == schematic:getTile(4, 1) and ab.dir == 3)
-	assert(ba.tile == schematic:getTile(3, 1) and ba.dir == 7)
+	local ab, ba = assert(index:getBoundary("A", "B")), assert(index:getBoundary("B", "A"))
+	assert(ab.tile == schematic:assertGetTile(4, 1) and ab.dir == 3)
+	assert(ba.tile == schematic:assertGetTile(3, 1) and ba.dir == 7)
 	assert(index:getBoundary("B", "C").tile == sE and index:getBoundary("C", "B").dir == 7)
 	assert(index:getBoundary("A", "C") == nil and index:getBoundary("A", "A") == nil)
 end)
@@ -158,6 +160,8 @@ end)
 T.test("Track:addVehicle feeds the tracker before counting the vehicle", function()
 	reset()
 	_Com = setmetatable({}, {__index = function() return function() end end})
+	-- No events are created for the tracks of this test.
+	---@diagnostic disable-next-line: duplicate-set-field
 	_API.eventCreate = function() end
 	local Track = require("lua.Track")
 	local t1, t2 = Track("A"), Track("B")
@@ -179,13 +183,13 @@ local function startIDs(head, allowReverse)
 	end
 	return table.concat(ids, ",")
 end
-local movingRight = {track = "B", tile = schematic:getTile(4, 1), dir = 3}
-local movingLeft = {track = "B", tile = schematic:getTile(6, 1), dir = 7}
+local movingRight = {track = "B", tile = schematic:assertGetTile(4, 1), dir = 3}
+local movingLeft = {track = "B", tile = schematic:assertGetTile(6, 1), dir = 7}
 
 T.test("unknown direction: all semaphores in the index order", function()
 	assert(startIDs(nil, false) == "S_W,S_E")
 	assert(startIDs({track = "B"}, false) == "S_W,S_E")
-	assert(startIDs({track = "A", tile = schematic:getTile(3, 1), dir = 7}, false) == "S_W,S_E", "front on another track")
+	assert(startIDs({track = "A", tile = schematic:assertGetTile(3, 1), dir = 7}, false) == "S_W,S_E", "front on another track")
 end)
 
 T.test("known direction: the semaphore in front first, the ones behind only if reversing is allowed", function()
@@ -207,14 +211,14 @@ T.test("reachability checks for planning respect the direction of a standing tra
 	assert(schematic:canReach("B", "A", PathMode.TRAIN, true, movingRight, false) == false)
 	assert(schematic:canReach("B", "A", PathMode.TRAIN, true, movingRight, true) == true)
 	assert(schematic:canReach("B", "C", PathMode.TRAIN, true, movingRight, false) == true)
-	local onB, onA = schematic:getTile(5, 1), schematic:getTile(1, 1)
+	local onB, onA = schematic:assertGetTile(5, 1), schematic:assertGetTile(1, 1)
 	assert(schematic:doesPathExist({onB, onA}, PathMode.TRAIN, movingRight, false) == false)
 	assert(schematic:doesPathExist({onB, onA}, PathMode.TRAIN, movingRight, true) == true)
 end)
 
 T.test("station tracks are picked in the direction of a standing train", function()
 	local StationTrackPicker = require("lua.StationTrackPicker")
-	local onB, onA = schematic:getTile(5, 1), schematic:getTile(1, 1)
+	local onB, onA = schematic:assertGetTile(5, 1), schematic:assertGetTile(1, 1)
 	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}}}
 	local function pick(head, allowReverse)
 		local picker = StationTrackPicker(schematic, onB, {{name = "W"}}, nil, _Random)
@@ -241,14 +245,14 @@ end)
 
 T.test("dispatching starts from the front of the train when its direction is known", function()
 	reset()
-	local stationTile = schematic:getTile(5, 1)
+	local stationTile = schematic:assertGetTile(5, 1)
 	local v = {timetable = "R8"}
 	assert(DispatcherTrain(schematic, {id = "R8"}):getFrontTile(stationTile) == stationTile)
 	enter("A", v)
 	_Ticks = 1
 	enter("B", v)
-	assert(DispatcherTrain(schematic, {id = "R8"}):getFrontTile(stationTile) == schematic:getTile(4, 1))
-	assert(_IsSameTrack(stationTile, schematic:getTile(4, 1)) and not _IsSameTrack(stationTile, sE))
+	assert(DispatcherTrain(schematic, {id = "R8"}):getFrontTile(stationTile) == schematic:assertGetTile(4, 1))
+	assert(_IsSameTrack(stationTile, schematic:assertGetTile(4, 1)) and not _IsSameTrack(stationTile, sE))
 end)
 
 T.finish()

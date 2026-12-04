@@ -13,6 +13,8 @@ local Protocol = require("lua.core.Protocol")
 
 local serverCom = dofile(SERVER .. "/lua/main_communication.lua")
 local clientCom = dofile(CLIENT .. "/communication.lua")
+-- The client's `Objects`, which LuaLS takes for the server's, as both are called so.
+---@diagnostic disable-next-line: different-requires
 local Objects = require("Objects")
 local State = require("lua.core.Enums.TimetableStopState")
 
@@ -27,7 +29,8 @@ local serverObj = {
 	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
 	getRunAround = function() return nil end,
 }
-local clientObj = Objects()
+-- Typed as a table, so that LuaLS does not check it against the server's `Objects`.
+local clientObj = Objects() --[[@as table]]
 _Obj = serverObj
 -- The line tracks are not on the schematic of the stations.
 _MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}
@@ -92,9 +95,9 @@ feed(stream)
 vehicles = clientObj.vehicles:getItems()
 check("stream fully parsed (back in the function step)", clientCom.readData.step == "function")
 check("the seed and the time of day 1", clientCom.randomSeed == "12345" and clientCom.time == Time.dhms(1, 9, 5, 0))
-check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", _Obj:getSemaphore("SA").speed == math.huge and _Obj:getSemaphore("SA").next == nil and _Obj:getSemaphore("SB"):isDim() and _Obj:getSemaphore("SB").next == 40)
-check("switch states: J1 in \"+\", J2 forced in \"-\"", _Obj:getSwitch("J1").state == true and not _Obj:getSwitch("J1").forced and _Obj:getSwitch("J2").state == false and _Obj:getSwitch("J2").forced)
-local train = _Obj:getTimetable("ROJ1")
+check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", clientObj:getSemaphore("SA").speed == math.huge and clientObj:getSemaphore("SA").next == nil and clientObj:getSemaphore("SB"):isDim() and clientObj:getSemaphore("SB").next == 40)
+check("switch states: J1 in \"+\", J2 forced in \"-\"", clientObj:getSwitch("J1").state == true and not clientObj:getSwitch("J1").forced and clientObj:getSwitch("J2").state == false and clientObj:getSwitch("J2").forced)
+local train = clientObj:getTimetable("ROJ1")
 check("timetable ROJ1 exists and is a core Timetable", train ~= nil and train.getStopState ~= nil)
 check("header", train.category == "ROJ" and train.name == nil and train.line == nil)
 check("re-issued timetable has 2 stations, not 4", #train.stations == 2)
@@ -106,10 +109,10 @@ check("stop 2 progress: arrived at 10:37", s2.arrivalAct == Time.hm(10, 37) and 
 check("current stop is 2", train.currentStation == 2)
 check("first/final station", train:getFirstStationName() == "Siedlce" and train:getFinalStationName() == "Kotuń")
 check("stop states: served, current (final station)", train:getStopState(1) == State.SERVED and train:getStopState(2) == State.CURRENT)
-check("timetables for a station", #_Obj:getTimetablesForStation("Kotuń") == 1 and #_Obj:getTimetablesForStation("Mrozy") == 0)
+check("timetables for a station", #clientObj:getTimetablesForStation("Kotuń") == 1 and #clientObj:getTimetablesForStation("Mrozy") == 0)
 check("vehicle 1 has timetable ROJ1", vehicles.veh1.timetableID == "ROJ1" and vehicles.veh1:getTimetable() == train)
 check("vehicle 2 has a name-only timetable", vehicles.veh2.timetableID == "SCN7" and not vehicles.veh2:getTimetable():hasStations())
-check("name-only timetable is not listed for any station", #_Obj:getTimetablesForStation("Siedlce") == 1)
+check("name-only timetable is not listed for any station", #clientObj:getTimetablesForStation("Siedlce") == 1)
 
 -- Times past midnight and on later days survive the round trip.
 stream = ""
@@ -119,13 +122,13 @@ for i = 1, #stream do clientCom.readByte(stream:sub(i, i)) end
 check("time on day 1 survives the round trip", train.stations[1].arrivalAct == Time.dhms(1, 0, 15, 30))
 
 -------------------------------------------------- Versions
-_Obj:clear()
+clientObj:clear()
 status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
 -- The status of a connection is shown by `com.updateStatus()` once a portion of the file has been read, which `feed()` does not do.
 check("older server (5.0) is accepted", clientCom.readData.step == "function" and status ~= "Błąd! (Wersja)")
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x08, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.8) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and _Obj:getTimetable("A") == nil)
+check("newer server (5.8) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and clientObj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 
