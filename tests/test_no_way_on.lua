@@ -166,6 +166,21 @@ T.test("a train which cannot reach any track of its final station waits on a sid
 	assert(notifications[1] and notifications[1]:find("final station Dead", 1, true), tostring(notifications[1]))
 end)
 
+T.test("a train which could go on only the other way is told it can run around its train", function()
+	setup("TX")
+	-- The train stands on track 4 heading west, back towards the exit W, while its way to Fin leads east.
+	local t4 = _Obj:assertGetTrack("T4")
+	t4.vehicles[{timetable = "R1"}] = 1
+	t4.occupied = true
+	_Obj.trainTracker.heads.R1 = {track = "T4", from = "TW2"}
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:tick()
+	local train = assert(st.dispatcher.trains.R1, "the train standing on track 4 is not registered")
+	assert(#train.steps == 1, stepNames(train))
+	local text = notifications[#notifications]
+	assert(text and text:find("has to change direction here", 1, true) and text:find("`ob T4`", 1, true), tostring(text))
+end)
+
 T.test("a train standing on a side track goes on once the schematic is fixed and loaded again", function()
 	setup(nil)
 	local train = register()

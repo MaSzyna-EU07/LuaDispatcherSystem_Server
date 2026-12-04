@@ -16,8 +16,11 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 ---of a station from its timetable turns any shunting order back into driving as a train, unless the station has that mark.
 ---With it, the driver uncouples the locomotive on their own after stopping (with the cars behind it), goes on shunting and no longer
 ---looks at that W4. That is why no command is sent to uncouple: sent to an uncoupled locomotive, `Shunt 0 0` would hold it in place.
+---At a station which is not in the timetable of the train, the driver has no W4 of its own station, so no mark is needed there,
+---and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`). Either way, the driver drives as a train again once it has coupled
+---to the other end of the train (`Shunt -3 3`).
 ---@class RunAround : Class
----@overload fun(schematic: Schematic, trackID: string, timetableID: string): RunAround
+---@overload fun(schematic: Schematic, trackID: string, timetableID: string, uncouple: boolean?): RunAround
 local RunAround = Class:derive("RunAround")
 
 ---How many seconds to wait before setting each route: after the start, so that the driver has uncoupled the locomotive,
@@ -37,10 +40,12 @@ local STOP_DELAY = 10
 ---@param schematic Schematic The schematic the train is on.
 ---@param trackID string The track the train is standing on.
 ---@param timetableID string The timetable of the train.
-function RunAround:new(schematic, trackID, timetableID)
+---@param uncouple boolean? Whether the locomotive is uncoupled by a command, at a station which is not in the timetable of the train.
+function RunAround:new(schematic, trackID, timetableID, uncouple)
     self.schematic = schematic
     self.trackID = trackID
     self.timetableID = timetableID
+    self.uncouple = uncouple == true
     ---The three moves of the locomotive.
     ---@type RunAroundMove[]
     self.moves = {}
@@ -253,11 +258,14 @@ function RunAround:plan()
     return false, "no free way around the train"
 end
 
----Starts the run-around. The driver uncouples the locomotive on their own, see the class description.
+---Starts the run-around. The driver uncouples the locomotive on their own, or is told to, see the class description.
 function RunAround:start()
     assert(#self.moves == 3, "Plan the run-around first")
     self.state = "moving"
     self.move = 1
+    if self.uncouple then
+        _Obj:assertGetTrack(self.trackID):sendCommand("Shunt", 0, 0)
+    end
     self.routeAllowedAt = _Ticks + ROUTE_DELAY
     self:say(string.format("started, going through %s and %s", self.moves[1].target, self.moves[2].target), NotificationColor.GREEN)
 end

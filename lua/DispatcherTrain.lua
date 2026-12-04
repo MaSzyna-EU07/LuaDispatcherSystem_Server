@@ -91,7 +91,11 @@ function DispatcherTrain:plan(tile)
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
     local exitTile, finalHere = self:getExitTile(tile)
     if not exitTile and not finalHere then
-        problem = "its way out of this schematic cannot be found"
+        if self:wouldGoOnReversed(tile) then
+            problem = string.format("it has to change direction here: its locomotive can be run around it (`ob %s`)", tostring(tile.trackID))
+        else
+            problem = "its way out of this schematic cannot be found"
+        end
     end
     -- Add any stations in between that are there on this schematic.
     -- TODO: What about passing through the schematic multiple times?
@@ -500,6 +504,22 @@ function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile)
     local path = pathfinder:findPath()
     pathfinder:examine()
     return path
+end
+
+---Returns whether this train, standing on the given tile, could go on from this schematic towards its final station if it went the other way:
+---its way out cannot be found as it may not change its direction here (see `:canReverseOn()`), but leads the other way.
+---@private
+---@param tile Tile The tile the train is standing on.
+---@return boolean
+function DispatcherTrain:wouldGoOnReversed(tile)
+    local targetSchematic = _MapIndex:getSchematicForStation(self.timetable:getFinalStationName())
+    if tile.warpID or not targetSchematic or not self:getHeadOnTile(tile) then
+        return false
+    end
+    local pathfinder = MapPathfinder(self.schematic, targetSchematic)
+    pathfinder:setStartTile(tile, nil, true)
+    local path = pathfinder:findPath()
+    return path ~= nil
 end
 
 ---Returns where the front of this train is, or `nil` if it is not known.

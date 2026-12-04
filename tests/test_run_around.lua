@@ -210,6 +210,21 @@ T.test("no run-around if the train does not stop at the station, as its departur
 	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 end)
 
+T.test("a run-around at a station which is not in the timetable needs no mark there, and the locomotive is uncoupled by a command", function()
+	createStation(false)
+	-- The train goes from Start to Far, and waits at Station, e.g. as it cannot go on from there.
+	_Obj:addTimetable("R1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
+	enter("TW1", loco)
+	enter("T1", loco)
+	free("TW1")
+	enter("T1", car1)
+	enter("T1", car2)
+	commands, notifications = {}, {}
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("R1"), notifications[1])
+	assert(runAround.uncouple and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+end)
+
 T.test("the station of the run-around is marked with @ in the timetable for the simulator", function()
 	setUp()
 	local text = _Obj:assertGetTimetable("R1"):generateSimText()

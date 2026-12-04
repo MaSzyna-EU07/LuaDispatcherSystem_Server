@@ -284,11 +284,14 @@ function Objects:startRunAround(track)
 	if not problem and not schematic then
 		problem = "the track has no shunting target on any schematic"
 	end
-	-- See `RunAround` for why the timetable must say so.
+	-- See `RunAround` for why the timetable must say so. At a station which is not in its timetable, e.g. where the train waits
+	-- as it cannot go on, the driver has no W4 of its own station there: the locomotive is uncoupled by a command instead.
 	local timetable = self:getTimetable(timetableID)
-	if not problem and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
+	local station = _MapIndex:getStationForTrack(track.id)
+	local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
+	if not problem and not offTimetable and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
 		problem = "the timetable of the train has no run-around (`runAround`) at its current station"
-	elseif not problem and timetable and not timetable:hasStopAt(timetable.currentStation) then
+	elseif not problem and not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
 		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
 		problem = "the train has no stop at its current station"
 	end
@@ -298,7 +301,7 @@ function Objects:startRunAround(track)
 	end
 	---@cast timetableID string
 	---@cast schematic Schematic
-	local runAround = RunAround(schematic, track.id, timetableID)
+	local runAround = RunAround(schematic, track.id, timetableID, offTimetable)
 	local planned, reason = runAround:plan()
 	if not planned then
 		_Com.notify(string.format("Run-around of %s on %s not started: %s", timetableID, track.id, reason), NotificationColor.RED)
