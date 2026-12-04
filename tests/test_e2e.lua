@@ -89,7 +89,7 @@ serverCom.nextTick()
 -------------------------------------------------- Client side
 _Obj = clientObj
 feed(stream)
-vehicles = clientObj.vehicles.items
+vehicles = clientObj.vehicles:getItems()
 check("stream fully parsed (back in the function step)", clientCom.readData.step == "function")
 check("the seed and the time of day 1", clientCom.randomSeed == "12345" and clientCom.time == Time.dhms(1, 9, 5, 0))
 check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", _Obj:getSemaphore("SA").speed == math.huge and _Obj:getSemaphore("SA").next == nil and _Obj:getSemaphore("SB"):isDim() and _Obj:getSemaphore("SB").next == 40)

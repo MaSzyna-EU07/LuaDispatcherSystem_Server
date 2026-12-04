@@ -80,7 +80,7 @@ for i, blockadeID in ipairs(_Obj:getBlockadeList()) do
 	w("BLOCKADE", blockadeID, tostring(b.bidirectional), table.concat(blocks, ","))
 end
 for i, semaphoreID in ipairs(_Obj.semaphores:getList()) do
-	local s = _Obj.semaphores:get(semaphoreID)
+	local s = _Obj:assertGetSemaphore(semaphoreID)
 	w("SEMAPHORE", semaphoreID, tostring(s.nextDefault), tostring(s.nextFromData))
 end
 w("ORDER")

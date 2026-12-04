@@ -17,12 +17,19 @@ local Objects = Class:derive("Objects")
 
 function Objects:new()
     -- The objects of each kind, see the typed functions below. The IDs of the tracks, the switches and the semaphores are case-insensitive.
+    ---@type Registry<Schematic>
     self.schematics = Registry("schematic")
+    ---@type Registry<Blockade>
     self.blockades = Registry("blockade")
+    ---@type Registry<Station>
     self.stations = Registry("station")
+    ---@type Registry<ServerTimetable>
     self.timetables = Registry("timetable")
+    ---@type Registry<Track>
     self.tracks = Registry("track", true)
+    ---@type Registry<Switch>
     self.switches = Registry("switch", true)
+    ---@type Registry<Semaphore>
     self.semaphores = Registry("semaphore", true)
     ---Knows where the trains are and which way they are going.
     self.trainTracker = TrainTracker()
