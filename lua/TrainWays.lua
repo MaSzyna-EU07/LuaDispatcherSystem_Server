@@ -175,6 +175,7 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
             for j = index + 1, #path do
                 table.insert(after, path[j])
             end
+            ---@cast node MapPathNode
             return {distance = distance + semaphores, schematics = schematics, after = after, exitIn = node.exitIn}
         end
     end
