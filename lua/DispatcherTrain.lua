@@ -674,6 +674,22 @@ function DispatcherTrain:dispatchStep()
             _Log.write(string.format("Train %s takes a slower route to %s, as the best one is taken", id, nextStep.tile:getLocation()), Severity.INFO)
         end
     end
+    if not itineraries and nextStep.tile.warpID then
+        -- Only the way out of the schematic may be taken, e.g. the block section behind the exit semaphore by the train in front:
+        -- the train comes in up to that semaphore and waits there, rather than in front of the station.
+        local partial = self:findRouteUpToLastSemaphore(resumeTile, nextStep.tile)
+        if partial then
+            local success, dispatched = self.schematic:dispatchItineraries(partial)
+            for i = 1, dispatched do
+                table.insert(self.dispatchedSemaphores, partial[i].semaphore)
+            end
+            if dispatched > 0 then
+                step.resumeSemaphore = success and partial.rest or partial[dispatched + 1].semaphore
+                _Log.write(string.format("Route of train %s set up to semaphore %s, as the way on from there is taken; the rest will be set from there", id, step.resumeSemaphore), Severity.INFO)
+            end
+            return false
+        end
+    end
     if not itineraries then
         _Log.write("Could not find the path!")
         return false
@@ -690,6 +706,29 @@ function DispatcherTrain:dispatchStep()
         _Log.write(string.format("Route of train %s set up to semaphore %s, the rest will be set from there", id, step.resumeSemaphore), Severity.INFO)
     end
     return success
+end
+
+---Returns the part of the best route from the current step to the given tile (see `:findRoute()`) up to its last semaphore,
+---if only the last part of it, from that semaphore on, cannot be set now, e.g. as the train in front is in the block section behind it.
+---The semaphore where the rest starts is returned as the `rest` field of the list. Returns `nil` otherwise, e.g. if the way into the station
+---is taken too: a train is not let in to wait in the middle of the station.
+---@private
+---@param resumeTile Tile? The semaphore where the part of the route which has been set already ends, if any.
+---@param tile Tile The tile to find the route to.
+---@return (Itinerary[] | {rest: string})?
+function DispatcherTrain:findRouteUpToLastSemaphore(resumeTile, tile)
+    local best = self:findRoute(resumeTile, tile, true)
+    if not best or #best < 2 or best[#best]:canBeDispatched() then
+        return nil
+    end
+    local part = {rest = best[#best].semaphore}
+    for i = 1, #best - 1 do
+        if not best[i]:canBeDispatched() then
+            return nil
+        end
+        table.insert(part, best[i])
+    end
+    return part
 end
 
 ---Returns the route from the current step to the given tile, or `nil` if it cannot be set now.

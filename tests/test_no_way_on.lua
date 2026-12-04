@@ -1,5 +1,6 @@
 -- A train which cannot go on from a schematic, e.g. as the exit it should leave through has no track ID, waits on a side track
 -- of the station instead of in front of it, and goes on once the schematic is fixed and loaded again.
+-- A train whose way out of the station is taken for now comes in up to the exit semaphore and waits there.
 local T = dofile("tests/helper.lua")
 -- This file stands in for parts of the index of the station to give it a second side track.
 require("lua.main_utils")
@@ -186,6 +187,30 @@ T.test("a train standing on a side track goes on once the schematic is fixed and
 	-- The plan starts from the front of the train on track 4.
 	assert(stepNames(again) == "T4,E", stepNames(again))
 	assert(_Obj:assertGetTrack("TX").reserved, "the route out is set")
+end)
+
+T.test("a train whose way out of the station is taken comes in up to the exit semaphore, and goes on once it is free", function()
+	setup("TX")
+	local train = register()
+	-- The train in front is behind the exit semaphore.
+	_Obj:assertGetTrack("TX").occupied = true
+	train:dispatch()
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1", "resume from " .. tostring(train.steps[1].resumeSemaphore))
+	assert(_Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("TW2").reserved, "the route into the station is set, the one out is not")
+	_Obj:assertGetTrack("TX").occupied = false
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("TW2").reserved, "the rest of the route is set")
+end)
+
+T.test("a train whose way into the station is taken is not let in", function()
+	setup("TX")
+	local train = register()
+	_Obj:assertGetTrack("TW1").occupied = true
+	_Obj:assertGetTrack("TX").occupied = true
+	notifications = {}
+	train:dispatch()
+	assert(train.step == 1 and not train.steps[1].resumeSemaphore and not _Obj:assertGetTrack("SA").reserved, "a route is set")
+	assert(#notifications == 0, "the client is told about a route which is not even tried: " .. tostring(notifications[1]))
 end)
 
 T.finish()
