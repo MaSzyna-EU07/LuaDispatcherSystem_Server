@@ -12,7 +12,7 @@ end
 world.loadProject(path)
 
 local count, planned = 0, 0
-for i, name in ipairs(_Utils.tableGetSortedKeys(_Obj.schematics)) do
+for i, name in ipairs(_Obj:getSchematicList()) do
 	local schematic = _Obj:assertGetSchematic(name)
 	local index = schematic.index
 	for j, trackID in ipairs(_Utils.tableGetSortedKeys(index.tracks)) do

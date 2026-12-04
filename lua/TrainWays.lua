@@ -30,7 +30,7 @@ function TrainWays.getPositions(timetable)
     if head then
         table.insert(trackIDs, head.track)
     else
-        for key, track in pairs(_Obj.tracks) do
+        for key, track in pairs(_Obj.tracks.items) do
             for i, id in ipairs(track:getTimetables()) do
                 if id == timetable.id then
                     table.insert(trackIDs, track.id)

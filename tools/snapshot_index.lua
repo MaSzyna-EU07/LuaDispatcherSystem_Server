@@ -28,7 +28,7 @@ local function ids(list, f) local r = {} for i, v in ipairs(list or {}) do r[i] 
 local function keys(t) return table.concat(_Utils.tableGetSortedKeys(t or {}), ",") end
 local function id(o) return o.id end
 
-for i, name in ipairs(_Utils.tableGetSortedKeys(_Obj.schematics)) do
+for i, name in ipairs(_Obj:getSchematicList()) do
 	local index = _Obj:assertGetSchematic(name).index
 	w("SCHEMATIC", name, tostring(index.hasControllableSemaphores))
 	for j, trackID in ipairs(_Utils.tableGetSortedKeys(index.tracks)) do
@@ -79,8 +79,8 @@ for i, blockadeID in ipairs(_Obj:getBlockadeList()) do
 	end
 	w("BLOCKADE", blockadeID, tostring(b.bidirectional), table.concat(blocks, ","))
 end
-for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(_Obj.semaphores)) do
-	local s = _Obj.semaphores[semaphoreID]
+for i, semaphoreID in ipairs(_Obj.semaphores:getList()) do
+	local s = _Obj.semaphores:get(semaphoreID)
 	w("SEMAPHORE", semaphoreID, tostring(s.nextDefault), tostring(s.nextFromData))
 end
 w("ORDER")

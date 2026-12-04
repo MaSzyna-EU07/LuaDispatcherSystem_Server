@@ -1,4 +1,5 @@
 local Class = require("lua.core.class")
+local Registry = require("lua.core.Registry")
 local Schematic = require("lua.Schematic")
 local Blockade = require("lua.Blockade")
 local Station = require("lua.Station")
@@ -15,21 +16,14 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Objects = Class:derive("Objects")
 
 function Objects:new()
-    ---@type table<string, Schematic>
-    self.schematics = {}
-    ---@type table<string, Blockade>
-    self.blockades = {}
-    ---@type table<string, Station>
-    self.stations = {}
-    ---@type table<string, ServerTimetable>
-    self.timetables = {}
-    -- Keys for `tracks`, `switches` and `semaphores` are guaranteed to be lowercase.
-    ---@type table<string, Track>
-    self.tracks = {}
-    ---@type table<string, Switch>
-    self.switches = {}
-    ---@type table<string, Semaphore>
-    self.semaphores = {}
+    -- The objects of each kind, see the typed functions below. The IDs of the tracks, the switches and the semaphores are case-insensitive.
+    self.schematics = Registry("schematic")
+    self.blockades = Registry("blockade")
+    self.stations = Registry("station")
+    self.timetables = Registry("timetable")
+    self.tracks = Registry("track", true)
+    self.switches = Registry("switch", true)
+    self.semaphores = Registry("semaphore", true)
     ---Knows where the trains are and which way they are going.
     self.trainTracker = TrainTracker()
     ---The run-arounds in progress, keyed by the timetable IDs of their trains.
@@ -42,8 +36,7 @@ end
 ---@param id string The schematic ID (shortcut).
 ---@return Schematic
 function Objects:addSchematic(id)
-    self.schematics[id] = Schematic(id)
-    return self.schematics[id]
+    return self.schematics:set(id, Schematic(id))
 end
 
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
@@ -55,7 +48,7 @@ end
 ---@param data table The blockade data.
 ---@return Blockade
 function Objects:addBlockade(id, data)
-    local oldBlockade = self.blockades[id]
+    local oldBlockade = self.blockades:get(id)
     if oldBlockade then
         oldBlockade:destroy()
     end
@@ -63,17 +56,16 @@ function Objects:addBlockade(id, data)
     if oldBlockade and blockade.bidirectional then
         blockade.direction = oldBlockade.direction
     end
-    self.blockades[id] = blockade
-    return blockade
+    return self.blockades:set(id, blockade)
 end
 
 ---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.
 ---@param id string The blockade ID (shortcut).
 function Objects:removeBlockade(id)
-    local blockade = self.blockades[id]
+    local blockade = self.blockades:get(id)
     if blockade then
         blockade:destroy()
-        self.blockades[id] = nil
+        self.blockades:remove(id)
     end
 end
 
@@ -82,8 +74,7 @@ end
 ---@param id string The station ID (its full name).
 ---@return Station
 function Objects:addStation(id)
-    self.stations[id] = Station(id)
-    return self.stations[id]
+    return self.stations:set(id, Station(id))
 end
 
 ---Adds a timetable to the timetable list. The index is the timetable name, e.g. "ROJ55101".
@@ -93,10 +84,10 @@ end
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
-    self.timetables[id] = ServerTimetable(id, data, startTime)
+    local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
     -- The train may go the other way with its new timetable.
     self.trainTracker:forgetTrain(id)
-    return self.timetables[id]
+    return timetable
 end
 
 ---Adds a track to the track list. The index is the track ID, converted to lowercase, e.g. "Eb_It2" -> "eb_it2".
@@ -104,8 +95,7 @@ end
 ---@param id string The track ID.
 ---@return Track
 function Objects:addTrack(id)
-    self.tracks[string.lower(id)] = Track(id)
-    return self.tracks[string.lower(id)]
+    return self.tracks:set(id, Track(id))
 end
 
 ---Adds a switch to the switch list. The index is the switch ID, converted to lowercase, e.g. "Eb_25ab" -> "eb_25ab".
@@ -113,8 +103,7 @@ end
 ---@param id string The switch ID.
 ---@return Switch
 function Objects:addSwitch(id)
-    self.switches[string.lower(id)] = Switch(id)
-    return self.switches[string.lower(id)]
+    return self.switches:set(id, Switch(id))
 end
 
 ---Adds a semaphore to the semaphore list. The index is the semaphore ID, converted to lowercase, e.g. "Eb_A" -> "eb_a".
@@ -123,155 +112,147 @@ end
 ---@param data table The semaphore data.
 ---@return Semaphore
 function Objects:addSemaphore(id, data)
-    self.semaphores[string.lower(id)] = Semaphore(id, data)
-    return self.semaphores[string.lower(id)]
+    return self.semaphores:set(id, Semaphore(id, data))
 end
 
 ---Returns a Schematic based on its simulation name (shortcut), or `nil` if it's not found.
----@param name string Schematic shortcut.
+---@param name string? Schematic shortcut.
 ---@return Schematic?
 function Objects:getSchematic(name)
-	return self.schematics[name]
+	return self.schematics:get(name)
 end
 
 ---Returns a Schematic based on its simulation name (shortcut), or throws an error if it's not found.
 ---@param name string Schematic shortcut.
 ---@return Schematic
 function Objects:assertGetSchematic(name)
-    local schematic = assert(self:getSchematic(name), "Tried to access a nonexistent schematic: " .. tostring(name))
-    return schematic
+	return self.schematics:assertGet(name)
 end
 
 ---Returns a Blockade based on its simulation name, or `nil` if it's not found.
----@param name string Blockade ID.
+---@param name string? Blockade ID.
 ---@return Blockade?
 function Objects:getBlockade(name)
-	return self.blockades[name]
+	return self.blockades:get(name)
 end
 
 ---Returns a Blockade based on its simulation name, or throws an error if it's not found.
 ---@param name string Blockade ID.
 ---@return Blockade
 function Objects:assertGetBlockade(name)
-	local blockade = assert(self:getBlockade(name), "Tried to access a nonexistent blockade: " .. tostring(name))
-    return blockade
+	return self.blockades:assertGet(name)
 end
 
 ---Returns a Station based on its simulation name, or `nil` if it's not found.
----@param name string Station ID.
+---@param name string? Station ID.
 ---@return Station?
 function Objects:getStation(name)
-	return self.stations[name]
+	return self.stations:get(name)
 end
 
 ---Returns a Station based on its simulation name, or throws an error if it's not found.
 ---@param name string Station ID.
 ---@return Station
 function Objects:assertGetStation(name)
-	local station = assert(self:getStation(name), "Tried to access a nonexistent station: " .. tostring(name))
-    return station
+	return self.stations:assertGet(name)
 end
 
 ---Returns a Timetable based on its name (number), or `nil` if it's not found.
----@param name string Timetable shortcut.
+---@param name string? Timetable shortcut.
 ---@return ServerTimetable?
 function Objects:getTimetable(name)
-	return self.timetables[name]
+	return self.timetables:get(name)
 end
 
 ---Returns a Timetable based on its name (number), or throws an error if it's not found.
 ---@param name string Timetable shortcut.
 ---@return ServerTimetable
 function Objects:assertGetTimetable(name)
-    local timetable = assert(self:getTimetable(name), "Tried to access a nonexistent timetable: " .. tostring(name))
-    return timetable
+	return self.timetables:assertGet(name)
 end
 
 ---Returns a Track based on its simulation name, or `nil` if it is not found.
----@param name string For example: `"Eb_It2"`. Case-insensitive.
+---@param name string? For example: `"Eb_It2"`. Case-insensitive.
 ---@return Track?
 function Objects:getTrack(name)
-	return self.tracks[string.lower(name)]
+	return self.tracks:get(name)
 end
 
 ---Returns a Track based on its simulation name, or throws an error if it is not found.
 ---@param name string For example: `"Eb_It2"`. Case-insensitive.
 ---@return Track
 function Objects:assertGetTrack(name)
-	local track = assert(self:getTrack(name), "Tried to access an invalid track: " .. tostring(name):lower())
-    return track
+	return self.tracks:assertGet(name)
 end
 
 ---Returns a Switch based on its simulation name, or `nil` if it is not found.
----@param name string For example: `"Eb_39"`. Case-insensitive.
+---@param name string? For example: `"Eb_39"`. Case-insensitive.
 ---@return Switch?
 function Objects:getSwitch(name)
-	return self.switches[string.lower(name)]
+	return self.switches:get(name)
 end
 
 ---Returns a Switch based on its simulation name, or throws an error if it is not found.
 ---@param name string For example: `"Eb_39"`. Case-insensitive.
 ---@return Switch
 function Objects:assertGetSwitch(name)
-	local switch = assert(self:getSwitch(name), "Tried to access an invalid switch: " .. tostring(name):lower())
-    return switch
+	return self.switches:assertGet(name)
 end
 
 ---Returns a Semaphore based on its simulation name, or `nil` if it is not found.
----@param name string For example: `"Eb_A"`. Case-insensitive.
+---@param name string? For example: `"Eb_A"`. Case-insensitive.
 ---@return Semaphore?
 function Objects:getSemaphore(name)
-	return self.semaphores[string.lower(name)]
+	return self.semaphores:get(name)
 end
 
 ---Returns a Semaphore based on its simulation name, or throws an error if it is not found.
 ---@param name string For example: `"Eb_A"`. Case-insensitive.
 ---@return Semaphore
 function Objects:assertGetSemaphore(name)
-	local semaphore = assert(self:getSemaphore(name), "Tried to access an invalid semaphore: " .. tostring(name):lower())
-    return semaphore
+	return self.semaphores:assertGet(name)
 end
 
 ---Returns a list of schematic IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getSchematicList()
-	return _Utils.tableGetSortedKeys(self.schematics)
+	return self.schematics:getList()
 end
 
 ---Returns a list of blockade IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getBlockadeList()
-	return _Utils.tableGetSortedKeys(self.blockades)
+	return self.blockades:getList()
 end
 
 ---Returns a list of station IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getStationList()
-	return _Utils.tableGetSortedKeys(self.stations)
+	return self.stations:getList()
 end
 
 ---Returns a list of timetable IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getTimetableList()
-	return _Utils.tableGetSortedKeys(self.timetables)
+	return self.timetables:getList()
 end
 
 ---Returns a list of track IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getTrackList()
-	return _Utils.tableGetSortedKeys(self.tracks)
+	return self.tracks:getList()
 end
 
 ---Returns a list of switch IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getSwitchList()
-	return _Utils.tableGetSortedKeys(self.switches)
+	return self.switches:getList()
 end
 
 ---Returns a list of semaphore IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getSemaphoreList()
-	return _Utils.tableGetSortedKeys(self.semaphores)
+	return self.semaphores:getList()
 end
 
 ---Returns the run-around in progress of the train with the given timetable, if any.
@@ -297,7 +278,7 @@ function Objects:startRunAround(track)
 		problem = "the track has no shunting target on any schematic"
 	end
 	-- See `RunAround` for why the timetable must say so.
-	local timetable = timetableID and self.timetables[timetableID]
+	local timetable = self:getTimetable(timetableID)
 	if not problem and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
 		problem = "the timetable of the train has no run-around (`runAround`) at its current station"
 	elseif not problem and timetable and not timetable:hasStopAt(timetable.currentStation) then
