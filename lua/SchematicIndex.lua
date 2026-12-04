@@ -66,17 +66,6 @@ function SchematicIndex:registerSwitch(id, tile)
     end
 end
 
----Calls the given function for each tile of the schematic, column by column.
----@private
----@param f fun(tile: Tile)
-function SchematicIndex:forEachTile(f)
-    for x = 1, self.schematic.w do
-        for y = 1, self.schematic.h do
-            f(self.schematic:assertGetTile(x, y))
-        end
-    end
-end
-
 ---Returns the data of the given track in this index, adding it if it is not there yet.
 ---@private
 ---@param trackID string The track ID.
@@ -89,7 +78,7 @@ end
 
 ---Indexes the schematic and registers any found objects, if the simulator still accepts that.
 function SchematicIndex:generateIndex()
-    self:forEachTile(function(tile)
+    self.schematic:forEachTile(function(tile)
         self:indexTrack(tile)
         self:indexSwitch(tile)
         self:indexSemaphore(tile)
@@ -412,7 +401,7 @@ end
 ---Generates blockades which start on this schematic.
 function SchematicIndex:generateBlockades()
     _Log.write("Generating blockades...")
-    self:forEachTile(function(tile)
+    self.schematic:forEachTile(function(tile)
         if tile.blockadeID and tile:isBlockadeGenerator() then
             _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
             local blockadeData = self:scanBlockade(tile)
@@ -496,7 +485,7 @@ end
 ---If two tracks meet in more than one place, only the first one found is kept.
 ---@private
 function SchematicIndex:generateBoundaries()
-    self:forEachTile(function(tile)
+    self.schematic:forEachTile(function(tile)
         if not tile.trackID then
             return
         end

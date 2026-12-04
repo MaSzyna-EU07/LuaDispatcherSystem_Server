@@ -13,6 +13,7 @@ _Log = {write = function(text) table.insert(logged, tostring(text)) end}
 _Com = T.noop()
 _API = setmetatable({eventExists = function() return true end}, {__index = function() return function() end end})
 local Switch = require("lua.Switch")
+local TileGrid = require("lua.core.TileGrid")
 local Semaphore = require("lua.Semaphore")
 
 local switches, semaphores = {}, {}
@@ -24,9 +25,7 @@ _Obj = {
 
 ---Builds a one row schematic from the given tile IDs, with the given semaphore IDs on the semaphore tiles (x -> ID).
 local function build(ids, semaphoreIDs, switchID)
-	local schematic = {shortcut = "TEST", tiles = {}, w = #ids, h = 1}
-	function schematic:getTile(x, y) return self.tiles[x] and self.tiles[x][y] end
-	function schematic:assertGetTile(x, y) return assert(self:getTile(x, y)) end
+	local schematic = setmetatable({shortcut = "TEST", tiles = {}, w = #ids, h = 1}, {__index = TileGrid}) --[[@as Schematic]]
 	for x = 1, #ids do
 		local t = Tile(schematic, x, 1)
 		t.id, t.trackID = ids[x], "T" .. x
@@ -90,13 +89,13 @@ T.test("the PLUS policy of the track follower", function()
 	switches.J1.state = false
 	local schematic = build(line, {}, "J1")
 	-- Through the switch from its common side: the "+" way.
-	local follower = TrackFollower(schematic:getTile(5, 1), 7)
+	local follower = TrackFollower(schematic:assertGetTile(5, 1), 7)
 	follower:setSwitchPolicy(TrackFollowerSwitchPolicy.PLUS)
 	follower:step()
 	follower:step()
 	assert(follower:getTile() == schematic:getTile(3, 1), follower:getTile():getLocation())
 	-- The current position is followed by the normal policy instead.
-	follower = TrackFollower(schematic:getTile(5, 1), 7)
+	follower = TrackFollower(schematic:assertGetTile(5, 1), 7)
 	follower:step()
 	follower:step()
 	assert(follower:getTile() ~= schematic:getTile(3, 1))
@@ -108,7 +107,7 @@ T.test("the RANDOM policy of the track follower takes the ways from its generato
 	local Random = require("lua.core.Random")
 	-- Through the switch from its common side: either straight on to (3, 1), or to the siding, which leaves this one row schematic.
 	local function scan(random)
-		local follower = TrackFollower(schematic:getTile(5, 1), 7)
+		local follower = TrackFollower(schematic:assertGetTile(5, 1), 7)
 		follower:setSwitchPolicy(TrackFollowerSwitchPolicy.RANDOM)
 		if random then
 			follower:setRandom(random)

@@ -1,5 +1,4 @@
-local Class = require("lua.core.class")
-local Tile = require("lua.core.Tile")
+local TileGrid = require("lua.core.TileGrid")
 local SchematicIndex = require("lua.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
@@ -9,22 +8,17 @@ local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 
----Represents a station schematic, comprised of tiles.
----@class Schematic : Class
+---Represents a station schematic, comprised of tiles (see `TileGrid`).
+---@class Schematic : TileGrid
 ---@overload fun(shortcut): Schematic
-local Schematic = Class:derive("Schematic")
+local Schematic = TileGrid:derive("Schematic")
 
 ---Creates a new empty schematic.
 ---To load data from it, call `:reload()` on the created schematic.
 ---@param shortcut string The schematic shortcut.
 function Schematic:new(shortcut)
 	_Com.initSchematic(shortcut)
-	self.shortcut = shortcut
-
-    self.name = ""
-    self.w, self.h = 25, 10
-    ---@type Tile[][]
-    self.tiles = {}
+	TileGrid.new(self, shortcut)
 
     self.index = nil
 	self.dispatcher = Dispatcher(self)
@@ -40,22 +34,6 @@ function Schematic:reload(data)
 	self.index:print()
 	self:say("Schematic reloaded!", Severity.SUCCESS)
 	_Com.notify(self.shortcut .. ": Schematic reloaded!")
-end
-
----Returns a tile from this schematic based on coordinates, or `nil` if no tile lies at that location.
----@param x integer X coordinate of the tile.
----@param y integer Y coordinate of the tile.
----@return Tile?
-function Schematic:getTile(x, y)
-	return self.tiles[x] and self.tiles[x][y]
-end
-
----Returns a tile from this schematic based on coordinates, or throws an error if no tile lies at that location.
----@param x integer X coordinate of the tile.
----@param y integer Y coordinate of the tile.
----@return Tile
-function Schematic:assertGetTile(x, y)
-	return assert(self:getTile(x, y), string.format("There is no tile at %s:%s,%s", self.shortcut, x, y))
 end
 
 ---Returns another schematic of this project, or `nil` if there is none with that shortcut.
@@ -335,23 +313,6 @@ end
 ---@param severity LogSeverity? The message severity.
 function Schematic:say(text, severity)
 	_Log.write(string.format("%s: %s", self.shortcut, text), severity)
-end
-
----Deserializes the schematic data loaded from a file.
----@param t table The saved data.
-function Schematic:deserialize(t)
-	self.name = t.name
-	-- The shortcut is deliberately omitted as it could cause desynchronization and other bad things! It's constant anyway lol
-	self.w, self.h = t.w, t.h
-	self.tiles = {}
-	for x = 1, self.w do
-		self.tiles[x] = {}
-		for y = 1, self.h do
-			local tile = Tile(self, x, y)
-			tile:deserialize(t.tiles[tostring(x) .. "," .. tostring(y)])
-			self.tiles[x][y] = tile
-		end
-	end
 end
 
 return Schematic
