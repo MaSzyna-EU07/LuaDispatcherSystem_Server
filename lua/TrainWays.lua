@@ -13,6 +13,7 @@ local TrainWays = {}
 ---@field distance integer The number of semaphores from the front of the train to the exit of the schematic it leaves it through.
 ---@field schematics Schematic[] The schematics the train goes through on that way, including that schematic.
 ---@field after MapPath The rest of its way after that schematic, through the schematics as a whole.
+---@field exitIn string? The exit the train enters that schematic through.
 
 ---Returns where the front of the given train may be and which way it may be going.
 ---If its front and direction are known, that is the only position. Otherwise, e.g. when the train has not moved since it got its timetable,
@@ -174,7 +175,7 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
             for j = index + 1, #path do
                 table.insert(after, path[j])
             end
-            return {distance = distance + semaphores, schematics = schematics, after = after}
+            return {distance = distance + semaphores, schematics = schematics, after = after, exitIn = node.exitIn}
         end
     end
     return nil

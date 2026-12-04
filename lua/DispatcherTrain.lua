@@ -235,6 +235,8 @@ end
 
 ---Decides whether this train waits on this station to let a faster train behind it pass, and if so, makes it wait in its plan.
 ---The train waits on its last stop on this station, or on a side track if it does not stop here. See `Overtaking`.
+---A faster train coming through another exit is not behind this one, so this one can wait in front of its entrance semaphore instead,
+---and it does, if its way to the track it would wait on crosses the way of the faster train (see `:crossesWayOf()`), or if no side track is free.
 ---The decision is made once: a train which goes on is not stopped later, even if a faster train comes after all.
 ---@private
 ---@param exitIn string? The exit the train enters the station through, or `nil` if it is on the station already.
@@ -249,13 +251,29 @@ function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
     local hold = {exitOut = exitOut, by = decision.by.id, expected = decision.expected, done = {}}
     local stepIndex = #self.steps - 1
     local step = self.steps[stepIndex]
+    local fastWay = exitIn and TrainWays.getWayThrough(decision.by, self.schematic, nil, exitOut)
+    local fastExitIn = fastWay and fastWay.exitIn
+    -- Waiting in front of the entrance is considered for the way to the first track of the plan on this station only.
+    local mayWaitOutside = fastExitIn ~= nil and fastExitIn ~= exitIn and stepIndex <= 2
+    local sideTile = nil
     if stepIndex == 1 and exitIn then
         -- The train does not stop here: it waits on a side track.
-        local sideTile = self:getSideTrackTile(step.tile, exitStep.tile)
-        if not sideTile then
+        sideTile = self:getSideTrackTile(step.tile, exitStep.tile)
+        if not sideTile and not mayWaitOutside then
             _Log.write(string.format("Train %s could let %s pass at %s, but no side track is free", self.timetable.id, decision.by.id, self.schematic.shortcut), Severity.INFO)
             return
         end
+    end
+    local waitTile = sideTile or (stepIndex > 1 and step.tile) or nil
+    ---@cast fastExitIn string
+    if mayWaitOutside and (not waitTile or self:crossesWayOf(waitTile, fastExitIn, exitOut)) then
+        self.steps[1].hold = hold
+        local text = string.format("Train %s waits in front of %s to let %s pass", self.timetable.id, self.schematic.name, decision.by.id)
+        _Log.write(text, Severity.INFO)
+        _Com.notify(text)
+        return
+    end
+    if sideTile then
         step = {tile = sideTile}
         table.insert(self.steps, #self.steps, step)
     end
@@ -263,6 +281,29 @@ function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
     local text = string.format("Train %s waits on track %s of %s to let %s pass", self.timetable.id, tostring(step.tile.stationTrack or step.tile.trackID), self.schematic.name, decision.by.id)
     _Log.write(text, Severity.INFO)
     _Com.notify(text)
+end
+
+---Returns whether the way of this train from where its plan starts to the given track would cross the best direct way of a train
+---going through this schematic between the given exits (see `RoutingInfo.tracks`): they have a track in common, e.g. a switch.
+---@private
+---@param tile Tile The tile of the track this train would go to.
+---@param exitIn string The exit the other train enters this schematic through.
+---@param exitOut string The exit it leaves this schematic through.
+---@return boolean
+function DispatcherTrain:crossesWayOf(tile, exitIn, exitOut)
+    local info = self.schematic.index:getRoutingInfo(exitIn, exitOut)
+    local fromID = self.steps[1].tile.trackID
+    if not info or not info.tracks or not fromID then
+        return false
+    end
+    for i, itinerary in ipairs(self.schematic:pathfind(fromID, tile.trackID, PathMode.TRAIN, true) or {}) do
+        for trackID, _ in pairs(itinerary.tracks) do
+            if info.tracks[trackID] then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 ---Returns a free track of a station on this schematic, other than the tracks of the way between the given tiles,

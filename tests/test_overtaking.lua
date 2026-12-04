@@ -268,13 +268,36 @@ T.test("a fast train late by more than the limit is not waited for any longer", 
 	assert(hold.finished and hold.done.EIC1)
 end)
 
-T.test("a faster train coming through another exit, which leaves through the same exit, is let through too", function()
+T.test("a faster train coming through another exit is let through too, the slow one waiting in front of the station if its way to the side track crosses the way of the fast one", function()
 	setup(160)
 	place("TMS1", "L3", "L2")
-	-- The fast train comes from the line LV, which joins the way of the slow train at the station.
+	-- The fast train comes from the line LV, which joins the way of the slow train at the station: the way to track 4 goes over TW1 as its way does.
 	place("EIC1", "K1")
 	local train = registerSlow()
-	assert(#train.steps == 3 and train.steps[2].hold and train.steps[2].hold.by == "EIC1", "no hold for the train from LV: " .. #train.steps)
+	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "EIC1", "no hold in front of the station: " .. #train.steps)
+	assert(notifications[#notifications]:find("waits in front of Station", 1, true), notifications[#notifications])
+	train:dispatch()
+	assert(train.step == 1 and not _Obj:assertGetTrack("SA").reserved, "a route is set before the fast train has passed")
+end)
+
+T.test("a slow train goes to the side track if its way there does not cross the way of the fast train coming through another exit", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "K1")
+	-- As if the way from W2 did not go over the switches of the way to track 4.
+	_Obj:assertGetSchematic("ST").index.routingInfo.W2.E.tracks = {SB = true, T2 = true}
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4" and train.steps[2].hold.by == "EIC1", "steps: " .. #train.steps)
+end)
+
+T.test("a slow train waits in front of the station if no side track is free, when the fast train comes through another exit", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "K1")
+	_Obj:assertGetTrack("T4").occupied = true
+	_Obj:assertGetTrack("T2").occupied = true
+	local train = registerSlow()
+	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "EIC1", "steps: " .. #train.steps)
 end)
 
 T.test("a train behind is let through if it would come within 2 block sections of the slow one, not only if it would catch up", function()
