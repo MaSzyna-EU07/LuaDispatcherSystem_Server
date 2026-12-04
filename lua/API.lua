@@ -22,6 +22,12 @@ function API:log(message)
     api.writelog(message)
 end
 
+---Prints a message to the error log. The message still appears in the main log file.
+---@param message string The message to be printed to the error log.
+function API:errorLog(message)
+    api.writeerrorlog(message)
+end
+
 ---Creates a new event.
 ---@param name string The event name.
 ---@param delay number The delay before this event is executed.
@@ -51,7 +57,7 @@ end
 ---@param delay number? The delay between calling this function and dispatching the event.
 function API:eventDispatch(event, activator, delay)
     if not self:eventExists(event) then
-        api.writeerrorlog("Failed to find event: " .. tostring(event))
+        _Log.writeError("Failed to find event: " .. tostring(event))
         return
     end
     _Recorder:onEventDispatch(event, activator, delay)
@@ -105,6 +111,14 @@ end
 function API:memcellUpdate(name, values)
     _Recorder:onMemcellUpdate(name, values)
     api.memcell_update_n(name, values)
+end
+
+---Writes a file for the simulator to read, e.g. a timetable.
+---@param path string The path to the file, starting from the root folder of the simulator.
+---@param contents string The contents of the file.
+function API:writeSimFile(path, contents)
+    _Recorder:onSimFileWrite(path, contents)
+    _Utils.saveFile(path, contents)
 end
 
 ---Returns the current simulation time: hours, minutes.

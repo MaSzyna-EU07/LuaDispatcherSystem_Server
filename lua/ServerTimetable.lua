@@ -363,7 +363,7 @@ end
 
 ---Saves the timetable text to a temporary file that can be loaded by the simulator.
 function ServerTimetable:exportSim()
-    _Utils.saveFile("scenery/luascript/rj_tmp.txt", self:generateSimText())
+    _API:writeSimFile("scenery/luascript/rj_tmp.txt", self:generateSimText())
 end
 
 return ServerTimetable

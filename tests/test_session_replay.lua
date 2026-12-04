@@ -1,5 +1,5 @@
 -- Replaying a session: a session recorded without the simulator, with a train going through a station, is replayed
--- by tools/replays/session.lua in another process, which must find no difference.
+-- by tools/replays/session.lua in another process, which must find no difference, also in the log of the simulator.
 local T = dofile("tests/helper.lua")
 local json = require("lua.core.json")
 local session = require("tools.lib.session")
@@ -61,6 +61,17 @@ writeFile(projectPath, json.encode(project))
 
 -- Record: the locomotive of IC1 with a wagon comes along the line, gets its timetable, and goes through the station.
 local live = session.startLive(projectPath, "test", 42)
+-- The scenery has no events for switch W1, so the server writes an error each time it sets it.
+live.sim.module.event_exists = function(name) return name ~= "w1+" and name ~= "w1-" end
+-- The code of the scenery sets a callback for the ticks of the station: it rings a bell each time, and once changes the random seed.
+local bells = 0
+require("lua.main").setCallback("station_ST", function()
+	bells = bells + 1
+	_API:eventDispatch("scenery_bell")
+	if bells == 3 then
+		_Com.doCommand("seed 7")
+	end
+end)
 local function enter(trackID, vehicle, first)
 	live.fire(trackID:lower() .. ":inc", vehicle)
 	if first then
@@ -107,11 +118,18 @@ for i = 2, #route do
 end
 local data = live.getLog()
 writeFile(dslPath, data)
+-- The log of the simulator, as it writes the lines of the server, the ones of the log of the errors too.
+local logPath = os.tmpname() .. "-log.txt"
+local logLines = {}
+for i, line in ipairs(live.sim.logLines) do
+	table.insert(logLines, string.format("[ %8.3f ]\t\tlua: log: %s", i / 1000, line))
+end
+writeFile(logPath, table.concat(logLines, "\n") .. "\n")
 -- The project file lives on after the session, e.g. it is changed again: the replay takes it from the log file.
 writeFile(projectPath, "not the project any more")
 
-local function replay(path)
-	local pipe = assert(io.popen(string.format('luajit tools/replays/session.lua "%s" 2>&1', path)))
+local function replay(path, log)
+	local pipe = assert(io.popen(string.format('luajit tools/replays/session.lua "%s" %s 2>&1', path, log and ('"' .. log .. '"') or "")))
 	local text = pipe:read("*a")
 	pipe:close()
 	return text
@@ -125,7 +143,9 @@ T.test("the recorded session has the inputs: events and their ends, answers of t
 		counts[message.op] = (counts[message.op] or 0) + 1
 	end
 	assert((counts[Op.SIM_EVENT] or 0) > 50 and counts[Op.SIM_EVENT_END] == counts[Op.SIM_EVENT], "events: " .. tostring(counts[Op.SIM_EVENT]))
-	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 4 and counts[Op.SET_RANDOM_SEED] == 1)
+	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 5 and counts[Op.SET_RANDOM_SEED] == 2)
+	assert(counts[Op.SCENERY_CALLBACK] == bells and counts[Op.SCENERY_CALLBACK_END] == bells, "the callbacks of the scenery: " .. tostring(counts[Op.SCENERY_CALLBACK]))
+	assert(counts[Op.WRITE_SIM_FILE] == 2, "the timetables of IC1 and TMS1")
 	assert(counts[Op.SIM_PROJECT_FILE] == 2, "the project file, when the server has started and when the station has been loaded again")
 	assert((counts[Op.SIM_VEHICLE_NAME] or 0) >= 3, "the names of the locomotive (none, then IC1) and of the wagon")
 	assert((counts[Op.SIM_MEMCELL_VALUE] or 0) >= #route - 1 and (counts[Op.SET_SIM_TIME] or 0) >= #route - 1)
@@ -155,9 +175,68 @@ T.test("the events fired while a trainset is spawned nest in the event of the co
 	assert(found, "no event has both commands")
 end)
 
-T.test("the replay of the session is the same as the session", function()
-	local text = replay(dslPath)
+T.test("the callbacks of the scenery are written as the code of the scenery, with what they have done, in the ticks of the station", function()
+	local dsl = require("tools.lib.dsl")
+	local Op = require("lua.core.Protocol").Op
+	local root, events = session.buildTree(dsl.parse(data), true)
+	local callbacks, seeded = 0, false
+	for i, node in ipairs(events) do
+		if node.kind == "callback" then
+			callbacks = callbacks + 1
+			assert(node.event == "station_ST" and node.parent.event == "s_ST", session.getPath(node))
+			local rung = false
+			for j, item in ipairs(node.items) do
+				local message = item.message
+				if message and message.op == Op.DISPATCH_SIM_EVENT and message[1] == "scenery_bell" then
+					rung = true
+				elseif message and message.op == Op.CLIENT_COMMAND and message[1] == "seed 7" then
+					seeded = true
+				end
+			end
+			assert(rung, "the bell is rung in the callback")
+		end
+	end
+	assert(callbacks == bells and bells > 3, "callbacks: " .. callbacks .. ", bells: " .. bells)
+	assert(seeded, "the command of the callback is written in it")
+end)
+
+T.test("the errors of the server are written to the log of the simulator as its own lines", function()
+	local found = false
+	for i, line in ipairs(live.sim.logLines) do
+		found = found or line == "LuaDispatcher -> [ERROR] Failed to find event: w1+" or line == "LuaDispatcher -> [ERROR] Failed to find event: w1-"
+	end
+	assert(found, "no error for switch W1 in the log")
+	assert(#live.sim.errorLines > 0 and live.sim.errorLines[1]:find("^LuaDispatcher %-> %[ERROR%] Failed to find event: w1"), tostring(live.sim.errorLines[1]))
+end)
+
+T.test("the replay of the session is the same as the session, also in the log of the simulator", function()
+	local text = replay(dslPath, logPath)
+	assert(text:find("The log of the server is the same", 1, true), text)
 	assert(text:find("The replay is the same as the session.", 1, true), text)
+end)
+
+T.test("a difference in a timetable written for the simulator is shown at its line", function()
+	local dsl = require("tools.lib.dsl")
+	local Op = require("lua.core.Protocol").Op
+	local written = nil
+	for i, message in ipairs(dsl.parse(data)) do
+		if message.op == Op.WRITE_SIM_FILE then
+			written = message
+			break
+		end
+	end
+	assert(written, "no timetable has been written")
+	-- WRITE_SIM_FILE: the opcode, the path, and then the contents.
+	local from = written.pos + 1 + #written[1] + 1
+	local at = assert(data:find("Origin", from, true), "the timetable of IC1 has no station Origin")
+	local tampered = data:sub(1, at - 1) .. "Orygin" .. data:sub(at + 6)
+	local path = os.tmpname() .. "-test@timetable.dsl"
+	writeFile(path, tampered)
+	local text = replay(path)
+	os.remove(path)
+	assert(text:find("First difference at", 1, true), text)
+	-- The lines of the file differing: the session (-) has the changed one, the replay (+) writes the right one.
+	assert(text:find("\n  %-  | [^\n]*Orygin") and text:find("\n  %+  | [^\n]*Origin"), text)
 end)
 
 T.test("a log file which ends while an event is handled is compared up to its end", function()
@@ -206,5 +285,6 @@ end)
 
 os.remove(projectPath)
 os.remove(dslPath)
+os.remove(logPath)
 
 T.finish()

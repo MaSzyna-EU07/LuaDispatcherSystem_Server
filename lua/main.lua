@@ -18,8 +18,12 @@ local Random = require("lua.core.Random")
 
 _Ticks = 0
 _CurrentTime = Time.hm(11, 30)
+---The callbacks the server has set, see `_CreateCallback()`.
 ---@type table<string, function[]>
 _Callbacks = {}
+---The callbacks the code of the scenery has set, see `_CreateCallback()`.
+---@type table<string, function[]>
+_SceneryCallbacks = {}
 
 _Obj = Objects()
 _MapIndex = MapIndex()
@@ -174,25 +178,49 @@ end
 
 ---Creates a callback. If the specified action is called, the specified function will be called.
 ---Multiple functions can be bound to the same callback, and they are called in their order of registration.
+---The callbacks of the code of the scenery are called after the ones of the server, as the code of the scenery (see `_RunSceneryCallbacks()`).
 ---@param name string The callback name, `station_X` is the station tick, where `X` is the schematic shortcut. `start` is launched at the start (after all vehicles are placed).
 ---@param func function The function to be ran whe the specified callback is called.
-function _CreateCallback(name, func)
-	local list = _Callbacks[name] or {}
+---@param fromScenery boolean? Whether the callback is set by the code of the scenery, not of the server.
+function _CreateCallback(name, func, fromScenery)
+	local callbacks = fromScenery and _SceneryCallbacks or _Callbacks
+	local list = callbacks[name] or {}
 	table.insert(list, func)
-	_Callbacks[name] = list
+	callbacks[name] = list
 end
 
+---Calls the callbacks of the given name.
+---Server-issued callbacks are executed first, then the ones from the scenery code.
+---@param name string The callback name.
+---@param ... any The arguments for the callbacks.
 function _DoCallback(name, ...)
 	if _Callbacks[name] then
 		for i, func in ipairs(_Callbacks[name]) do
 			func(...)
 		end
 	end
+	_RunSceneryCallbacks(name, ...)
+end
+
+---Calls the callbacks of the given name which the code of the scenery has set, as the code of the scenery (see `SessionRecorder:runAsScenery()`):
+---what they do is not the work of the server, so a replay of the session does not run them, but goes through what they have done.
+---@param name string The callback name.
+---@param ... any The arguments for the callbacks.
+function _RunSceneryCallbacks(name, ...)
+	local list = _SceneryCallbacks[name]
+	if not list or #list == 0 then
+		return
+	end
+	_Recorder:runAsScenery(name, function(...)
+		for i, func in ipairs(list) do
+			func(...)
+		end
+	end, ...)
 end
 
 -- TODO: Extract API to a separate file
 return {
 	init = function(config) _TryInit(config.scenario, config.filename) end,
 	getTrack = function(name) return _Obj:getTrack(name) end,
-	setCallback = function(name, func) _CreateCallback(name, func) end
+	setCallback = function(name, func) _CreateCallback(name, func, true) end
 }

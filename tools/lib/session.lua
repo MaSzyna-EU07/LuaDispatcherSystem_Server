@@ -4,8 +4,8 @@
 -- The real server (`lua/main.lua`) runs with a stand-in for the module of the simulator (`eu07.events`). The events written
 -- in the log file call the handlers the server has created, in the same order, and the stand-in answers the questions
 -- of the server with the answers written in the log file. Everything the server writes is caught and compared with the log file,
--- one event at a time. What has happened in the code of the scenery (the events it has created, and that code going on after it
--- has started the server) is replayed only as far as it has called the server, and not compared.
+-- one event at a time. What has happened in the code of the scenery (the events it has created, the callbacks it has set, and that code
+-- going on after it has started the server) is replayed only as far as it has called the server, and not compared.
 --
 -- The events nest: the simulator calls some events while another one is handled, e.g. the events of the tracks while the server
 -- spawns a trainset. So when the server tells the stand-in something (an output), the events written right after the same output
@@ -23,6 +23,15 @@ local session = {}
 ---of the server, e.g. the name of the log file, which has the date in it.
 local VOLATILE_LOG_LINES = {"File Name: ", "Project file (re)loaded: ", "Project file could not be loaded: "}
 
+---The opcodes of what the server tells the simulator.
+local OUTPUT_OPS = {
+	[Op.DISPATCH_SIM_EVENT] = true,
+	[Op.SEND_VEHICLE_COMMAND] = true,
+	[Op.UPDATE_SIM_MEMCELL] = true,
+	[Op.SPAWN_TRAINSET] = true,
+	[Op.WRITE_SIM_FILE] = true,
+}
+
 ---Creates the stand-in for the module of the simulator. Its answers are set by `session.replay()`.
 ---@return table
 function session.createSimulator()
@@ -39,10 +48,14 @@ function session.createSimulator()
 		existing = {},
 		---The stand-ins for the vehicles, keyed by their names.
 		vehicles = {},
-		---The lines the server has written to the log of the simulator (`log.txt`).
+		---The lines the server has written to the log of the simulator (`log.txt`). The simulator writes there the lines of the log
+		---of the errors too, in their order, unless `logErrors` is unset.
 		logLines = {},
 		---The lines the server has written to the log of the errors of the simulator (`errors.txt`).
 		errorLines = {},
+		---Whether the lines of the log of the errors are written to `logLines` too. Before protocol 5.7, the server has not written them
+		---as its own lines (`LuaDispatcher -> `), so they are not read from the log of the simulator, see `session.readSimulatorLog()`.
+		logErrors = true,
 		---The questions the log file has no answer for, which the server has asked.
 		unanswered = {},
 		---Called when the server tells the simulator something: the opcode of the message which writes it, and for a trainset, its entry.
@@ -86,7 +99,12 @@ function session.createSimulator()
 		spawn_trainset = function(trainset) sim.onOutput(Op.SPAWN_TRAINSET, trainset) end,
 		memcell_update_n = function() sim.onOutput(Op.UPDATE_SIM_MEMCELL) end,
 		writelog = function(text) table.insert(sim.logLines, text) end,
-		writeerrorlog = function(text) table.insert(sim.errorLines, text) end,
+		writeerrorlog = function(text)
+			table.insert(sim.errorLines, text)
+			if sim.logErrors then
+				table.insert(sim.logLines, text)
+			end
+		end,
 	}
 	---Returns the stand-in for the vehicle of the given name, which `tostring()` gives that name for, as for the vehicle in the session.
 	function sim.getVehicle(name)
@@ -107,7 +125,8 @@ end
 ---`sceneryFrom` (only the root) is the item from which the code of the scenery runs, and `cut` is set if the log file ends
 ---while the event is handled: the server saves the file while it handles an event, so the rest of the last one is never saved.
 ---@alias SessionItem {message: DslMessage?, node: SessionNode?}
----@alias SessionNode {kind: "root"|"event"|"scenery", event: string?, vehicle: string?, index: integer, tick: integer, time: integer?, items: SessionItem[], parent: SessionNode?, sceneryFrom: integer?, cut: boolean?}
+---A node of the callbacks of the code of the scenery (`callback`) has the callback name as its `event`.
+---@alias SessionNode {kind: "root"|"event"|"scenery"|"callback", event: string?, vehicle: string?, index: integer, tick: integer, time: integer?, items: SessionItem[], parent: SessionNode?, sceneryFrom: integer?, cut: boolean?}
 
 ---Builds the tree of the events of the given messages. Before protocol 5.5, the end of an event is not written,
 ---so each event is taken to end where the next one starts, and the events nested in it are taken for the ones after it.
@@ -129,7 +148,12 @@ function session.buildTree(messages, nested)
 			table.insert(current.items, {node = node})
 			table.insert(events, node)
 			current = node
-		elseif message.op == Op.SIM_EVENT_END then
+		elseif message.op == Op.SCENERY_CALLBACK then
+			local node = {kind = "callback", event = message[1], index = #events + 1, tick = tick, time = time, items = {{message = message}}, parent = current}
+			table.insert(current.items, {node = node})
+			table.insert(events, node)
+			current = node
+		elseif message.op == Op.SIM_EVENT_END or message.op == Op.SCENERY_CALLBACK_END then
 			-- The replay of a session of an older protocol writes the ends, which its log file has not got: they are left out of both.
 			if nested then
 				table.insert(current.items, {message = message})
@@ -155,13 +179,13 @@ function session.buildTree(messages, nested)
 	return root, events
 end
 
----Returns the event names from the root to the given event, e.g. `spawn_test > rem_it8:dec`.
+---Returns the event names from the root to the given event, e.g. `spawn_test > rem_it8:dec`, or `s_Rem > callback station_Rem`.
 ---@param node SessionNode The event.
 ---@return string
 function session.getPath(node)
 	local names = {}
 	while node and node.kind ~= "root" do
-		table.insert(names, 1, node.event)
+		table.insert(names, 1, node.kind == "callback" and "callback " .. node.event or node.event)
 		node = node.parent
 	end
 	return table.concat(names, " > ")
@@ -169,20 +193,30 @@ end
 
 ---Returns the lines of the messages of the given event which are compared: its own messages, not the ones of the events nested in it,
 ---and not the registrations of the objects, as the objects are named in the other messages, and the numbers they get depend on everything before.
----Nothing is compared for an event of the scenery, nor for the code of the scenery after the start of the server.
+---A file written for the simulator takes a line for its path and then one for each of its lines, so that a difference shows where it is.
+---Nothing is compared for an event or the callbacks of the scenery, nor for the code of the scenery after the start of the server.
 ---@param node SessionNode The event.
+---@param skipped table<integer, true>? The opcodes of the messages which are not compared, e.g. the ones the log file is too old to have.
 ---@return string[]
-local function getComparedLines(node)
+local function getComparedLines(node, skipped)
 	local lines = {}
-	if node.kind == "scenery" then
+	if node.kind == "scenery" or node.kind == "callback" then
 		return lines
 	end
 	for i, item in ipairs(node.items) do
 		if node.sceneryFrom and i > node.sceneryFrom then
 			break
 		end
-		if item.message and not dsl.isInit(item.message.op) then
-			table.insert(lines, dsl.render(item.message))
+		local message = item.message
+		if message and not dsl.isInit(message.op) and not (skipped and skipped[message.op]) then
+			if message.op == Op.WRITE_SIM_FILE then
+				table.insert(lines, string.format("%s %q", dsl.OP_NAMES[message.op], message[1]))
+				for line in (message[2] .. "\n"):gmatch("(.-)\r?\n") do
+					table.insert(lines, "  | " .. line)
+				end
+			else
+				table.insert(lines, dsl.render(message))
+			end
 		end
 	end
 	return lines
@@ -255,6 +289,11 @@ local function loadServer(sim)
 	_Com.saveBuffer = function() end
 	-- The files the server writes for the simulator (the command file, the timetables) are not written, as the server does not read them back.
 	_Utils.saveFile = function() end
+	local writeSimFile = _API.writeSimFile
+	_API.writeSimFile = function(self, path, contents)
+		writeSimFile(self, path, contents)
+		sim.onOutput(Op.WRITE_SIM_FILE)
+	end
 	local commands = {}
 	_Com.readCommands = function()
 		if #commands > 0 then
@@ -303,6 +342,13 @@ function session.replay(projectPath, messages, scenario, version)
 		end
 	end
 	local nested = not Protocol.isOlderThan(version, 5, 5)
+	-- Before protocol 5.7, the files written for the simulator are not written to the log file, nor are the lines of the log of the errors
+	-- written as the lines of the server.
+	local skipped = nil
+	if Protocol.isOlderThan(version, 5, 7) then
+		skipped = {[Op.WRITE_SIM_FILE] = true}
+		sim.logErrors = false
+	end
 	local root, events = session.buildTree(messages, nested)
 	local result = {differences = {}, missingHandlers = {}, errors = {}, divergences = {}}
 
@@ -369,7 +415,8 @@ function session.replay(projectPath, messages, scenario, version)
 		end
 		cursor = at + 1
 		-- The registrations of the event and of its vehicle are written right before the event.
-		while node.items[cursor] and (node.items[cursor].node or dsl.isInit(node.items[cursor].message.op)) do
+		-- The callbacks of the scenery are replayed where the server calls them, see `_RunSceneryCallbacks` below.
+		while node.items[cursor] and ((node.items[cursor].node and node.items[cursor].node.kind ~= "callback") or (node.items[cursor].message and dsl.isInit(node.items[cursor].message.op))) do
 			if node.items[cursor].node then
 				replayNested(cursor)
 			else
@@ -397,6 +444,10 @@ function session.replay(projectPath, messages, scenario, version)
 	---Replays the given event of the session, with the events nested in it.
 	function replayNode(node)
 		applyAnswers(node, 1)
+		if node.kind == "callback" then
+			_Recorder:runAsScenery(node.event, replayItems, node, 2)
+			return
+		end
 		if node.kind == "scenery" then
 			_Com.recordSimEvent(node.event, sim.getVehicle(node.vehicle), true)
 			replayItems(node, 2)
@@ -434,6 +485,27 @@ function session.replay(projectPath, messages, scenario, version)
 		_Utils.emptyTable(pending)
 	end
 
+	-- The callbacks of the code of the scenery, which does not run here: where the server has called them in the session,
+	-- what they have done is replayed.
+	_RunSceneryCallbacks = function(name)
+		local node = current
+		if not node then
+			return
+		end
+		for i = cursor, #node.items do
+			local item = node.items[i]
+			if item.node then
+				if item.node.kind == "callback" and item.node.event == name then
+					replayNested(i)
+				end
+				return
+			elseif OUTPUT_OPS[item.message.op] then
+				-- Something the server has told the simulator after the callbacks in the session: they have not run here.
+				return
+			end
+		end
+	end
+
 	-- The start of the server, and then the code of the scenery.
 	applyAnswers(root, 1)
 	current, cursor = root, 1
@@ -451,7 +523,7 @@ function session.replay(projectPath, messages, scenario, version)
 	local replayed = dsl.parse(table.concat(output), "the replay")
 	local replayedRoot = session.buildTree(replayed, nested)
 	local function compare(a, b)
-		local linesA, linesB = getComparedLines(a), b and getComparedLines(b) or {}
+		local linesA, linesB = getComparedLines(a), b and getComparedLines(b, skipped) or {}
 		if a.cut then
 			-- The log file ends here: what the replay has written after that is not compared.
 			for i = #linesB, #linesA + 1, -1 do

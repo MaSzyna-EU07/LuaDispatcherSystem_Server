@@ -834,6 +834,21 @@ function com.recordSimProjectFile(path, contents)
 	com.sendText(Protocol.encodeOptionalText(contents))
 end
 
+---Writes that the server calls the callbacks of the given name which the code of the scenery has set, and so the code of the scenery runs
+---until `com.recordSceneryCallbackEnd()`.
+---@param name string The callback name.
+function com.recordSceneryCallback(name)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SCENERY_CALLBACK})
+	com.sendText(name)
+end
+
+---Writes that the callbacks of the code of the scenery (see `com.recordSceneryCallback()`) have ended.
+function com.recordSceneryCallbackEnd()
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SCENERY_CALLBACK_END})
+end
+
 ---Writes that the code of the scenery goes on after it has started the server, until the next event.
 function com.recordSceneryScriptResumed()
 	if not com_initialized then return end
@@ -911,6 +926,16 @@ function com.recordUpdateSimMemcell(name, values)
 	com.sendBytes({Protocol.Op.UPDATE_SIM_MEMCELL})
 	com.sendText(name)
 	sendValues(values)
+end
+
+---Writes that the server has written a file for the simulator to read.
+---@param path string The path to the file.
+---@param contents string The contents of the file.
+function com.recordWriteSimFile(path, contents)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.WRITE_SIM_FILE})
+	com.sendText(path)
+	com.sendText(contents)
 end
 
 ---Writes that the server has spawned a trainset.

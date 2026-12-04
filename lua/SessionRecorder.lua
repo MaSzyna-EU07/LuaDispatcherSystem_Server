@@ -41,6 +41,26 @@ function SessionRecorder:runAsServer(fn, ...)
     return unpack(results, 2, table.maxn(results))
 end
 
+---Runs the given function as the code of the scenery, e.g. the callbacks the scenery has set, which the server calls while it handles an event:
+---writes the start of the callback and the end of it, also if the function throws an error, which is then thrown further.
+---What the function makes the server do is then not the work of the server, e.g. an event it creates is an event of the scenery.
+---@param name string The callback name.
+---@param fn function The function.
+---@param ... any Its arguments.
+---@return any ...
+function SessionRecorder:runAsScenery(name, fn, ...)
+    local serverDepth = self.serverDepth
+    self.serverDepth = 0
+    _Com.recordSceneryCallback(name)
+    local results = {pcall(fn, ...)}
+    _Com.recordSceneryCallbackEnd()
+    self.serverDepth = serverDepth
+    if not results[1] then
+        error(results[2], 0)
+    end
+    return unpack(results, 2, table.maxn(results))
+end
+
 ---Returns whether the code of the server is running now, see `:runAsServer()`.
 ---@return boolean
 function SessionRecorder:isServerRunning()
@@ -140,6 +160,13 @@ end
 ---@param values MemcellValues The values.
 function SessionRecorder:onMemcellUpdate(name, values)
     _Com.recordUpdateSimMemcell(name, values)
+end
+
+---Writes that the server writes a file for the simulator to read.
+---@param path string The path to the file.
+---@param contents string The contents of the file.
+function SessionRecorder:onSimFileWrite(path, contents)
+    _Com.recordWriteSimFile(path, contents)
 end
 
 ---Writes that the server spawns a trainset.
