@@ -102,7 +102,7 @@ The tests run in plain LuaJIT, without the simulator: the parts of MaSzyna they 
 luajit tests/run.lua
 ```
 
-Each `tests/test_*.lua` file runs in its own process. `tests/test_e2e.lua` checks that the client reads the timetable messages written by this server; it needs the client repository and is skipped otherwise:
+Each `tests/test_*.lua` file runs in its own process, and then the tests of CORE (`lua/core/tests`), which the client runs too. `tests/test_e2e.lua` checks that the client reads the timetable messages written by this server; it needs the client repository and is skipped otherwise:
 
 ```
 CLIENT_PATH=../LuaDispatcherSystem_Client luajit tests/run.lua

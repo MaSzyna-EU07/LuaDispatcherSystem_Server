@@ -11,25 +11,8 @@ _Random = require("lua.core.Random")(1)
 -- The simulator provides this module. The tests replace whatever they use of it.
 package.preload["eu07.events"] = function() return {} end
 
-local helper = {count = 0, failures = 0}
-
----Runs a single test case. A test fails when it throws an error (e.g. a failed `assert`).
----@param name string The test name.
----@param fn function The test body.
-function helper.test(name, fn)
-	helper.count = helper.count + 1
-	local ok, err = pcall(fn)
-	if not ok then
-		helper.failures = helper.failures + 1
-	end
-	print((ok and "  PASS " or "  FAIL ") .. name .. (ok and "" or ("\n       " .. tostring(err))))
-end
-
----Prints the summary of this file and exits with a non-zero code if anything failed.
-function helper.finish()
-	print(string.format("  %d/%d passed", helper.count - helper.failures, helper.count))
-	os.exit(helper.failures == 0 and 0 or 1)
-end
+-- The cases and the summary come from CORE; the stand-ins of this repository are added to it.
+local helper = require("lua.core.Testing.Test")
 
 ---Returns an object on which every field is a function doing nothing. Useful as a stand-in for `_Com` and similar.
 ---@return table
