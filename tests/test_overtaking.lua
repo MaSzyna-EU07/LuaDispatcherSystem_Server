@@ -277,6 +277,17 @@ T.test("a faster train coming through another exit, which leaves through the sam
 	assert(#train.steps == 3 and train.steps[2].hold and train.steps[2].hold.by == "EIC1", "no hold for the train from LV: " .. #train.steps)
 end)
 
+T.test("a train behind is let through if it would come within 2 block sections of the slow one, not only if it would catch up", function()
+	-- With 75 km/h, the fast train is only a little faster, and would not catch up before Fin, but it would come within 2 block sections.
+	setup(75)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local candidates = Overtaking.getCandidates(_Obj:assertGetTimetable("TMS1"), _Obj:assertGetSchematic("ST"), "E", 2)
+	assert(#candidates == 1 and candidates[1].advantage > Overtaking.MARGIN, "advantage " .. tostring(candidates[1] and candidates[1].advantage))
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")
+end)
+
 T.test("a train behind which cannot catch up, or is not more important, is not let through", function()
 	setup(50)
 	place("TMS1", "L3", "L2")
@@ -292,10 +303,11 @@ T.test("a train behind which cannot catch up, or is not more important, is not l
 end)
 
 T.test("an uncertain case is decided at random, more likely to wait the bigger the advantage", function()
-	-- With 100 km/h, the advantage is about 94 s: the train waits with the probability of about 0.76.
+	-- With 60 km/h, the advantage is about -23 s, as the slow train has to be 2 block sections ahead:
+	-- the train waits with the probability of about 0.31.
 	local random = _Random
-	for _, case in ipairs({{0.5, true}, {0.9, false}}) do
-		setup(100)
+	for _, case in ipairs({{0.2, true}, {0.5, false}}) do
+		setup(60)
 		local keys
 		_Random = {derive = function(_, ...)
 			keys = table.concat({...}, " ")

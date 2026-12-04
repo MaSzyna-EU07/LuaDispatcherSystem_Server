@@ -6,7 +6,9 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---The ways are measured in semaphores (see `RoutingInfo.semaphores`), each one standing for `KM_PER_SEMAPHORE` of the line.
 ---A slow train A waits at the station S for a train B behind it if B would catch up with A before the place N where A could let it pass
 ---next: the next station with more than one track on their common way, the place where their ways part, or the end of A's way.
----The difference of the times A and B need to get to N is B's advantage. If it is at least `MARGIN` seconds for any train behind A,
+---B is held up already when it comes `HEADWAY_SEMAPHORES` block sections behind A, as the signals show it a caution then, so A has to be
+---ahead of B at N by at least the time it needs to go that far. B's advantage is the difference of the times A and B need to get to N,
+---with that time added. If it is at least `MARGIN` seconds for any train behind A,
 ---A waits for it. If no train has an advantage over `-MARGIN`, A goes on. Otherwise, the decision is random, as different dispatchers
 ---could decide either way: the bigger the advantage, the more likely A waits.
 ---It is decided once, when A is near S and its route into S is to be set (see `DispatcherTrain:decideOvertaking()`), and A waits
@@ -16,7 +18,9 @@ local Overtaking = {}
 ---How long the line is on average for each semaphore on it, in kilometers.
 Overtaking.KM_PER_SEMAPHORE = 1.3
 ---The advantage, in seconds, above which a train behind certainly is let through, and below the negative of which it certainly is not.
-Overtaking.MARGIN = 180
+Overtaking.MARGIN = 60
+---How many block sections behind a slow train a fast train is held up already, by the signals showing it a caution.
+Overtaking.HEADWAY_SEMAPHORES = 2
 ---How long a train waits for a train which is late, in seconds after the time that train was expected at the station.
 Overtaking.WAIT_LIMIT = 900
 
@@ -115,7 +119,8 @@ function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclu
                     + Overtaking.getStoppingTime(timetable, _Utils.tableAdd({schematic}, commonSchematics))
                 local fastToStation = Overtaking.getRunningTime(other, way.distance) + Overtaking.getStoppingTime(other, way.schematics)
                 local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
-                table.insert(candidates, {timetable = other, advantage = slowTime - fastTime, expected = _CurrentTime:getInt() + fastToStation})
+                local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES)
+                table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation})
             end
         end
     end
