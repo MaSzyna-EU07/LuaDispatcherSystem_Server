@@ -1,4 +1,5 @@
 local TrainWays = require("lua.TrainWays")
+local SchematicIndex = require("lua.SchematicIndex")
 local Severity = require("lua.core.Utils.LogSeverity")
 
 ---Decides whether a slow train should wait on a side track of a station, so that a faster train behind it can pass it.
@@ -16,7 +17,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local Overtaking = {}
 
 ---How long the line is on average for each semaphore on it, in kilometers.
-Overtaking.KM_PER_SEMAPHORE = 1.3
+Overtaking.KM_PER_SEMAPHORE = SchematicIndex.KM_PER_SEMAPHORE
 ---The advantage, in seconds, above which a train behind certainly is let through, and below the negative of which it certainly is not.
 Overtaking.MARGIN = 60
 ---How many block sections behind a slow train a fast train is held up already, by the signals showing it a caution.

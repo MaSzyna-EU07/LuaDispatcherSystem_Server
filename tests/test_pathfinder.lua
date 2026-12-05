@@ -230,7 +230,46 @@ T.test("MapPathfinder: a way does not lead through an exit without a track on a 
 	assert(exitFor(nil, nil, {}) == "W", "no routes are set on either schematic, e.g. lines")
 end)
 
-T.test("MapPathfinder: a direction change at the start costs like 2 more schematics, or 10 for a train which is not bidirectional", function()
+---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has one section limited to 40 km/h,
+---and the exit E leading to T through the schematics M2 and M3, whose ways have one section each without a limit.
+local function speedSetup()
+	local target = {shortcut = "T", index = {getExits = function() return {} end}}
+	local function exitTile(id, destination)
+		return {warpID = id, trackID = id, getWarpDestination = function() return destination end}
+	end
+	local function middle(name, speeds, destination)
+		local schematic = {shortcut = name}
+		local exits = {out = exitTile("out", destination)}
+		schematic.index = {
+			getExits = function() return exits end,
+			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
+			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
+		}
+		return {schematic = schematic, warpID = "in", trackID = name}
+	end
+	local m3 = middle("M3", {math.huge}, {schematic = target, warpID = "T_E", trackID = "t_e"})
+	local m2 = middle("M2", {math.huge}, m3)
+	local m1 = middle("M1", {40}, {schematic = target, warpID = "T_W", trackID = "t_w"})
+	local start = {shortcut = "S"}
+	local exits = {W = exitTile("W", m1), E = exitTile("E", m2)}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
+	return start, target
+end
+
+T.test("MapPathfinder: the fastest way is taken, by the speed limits of the sections of the ways and the speed of the train", function()
+	local function exitFor(speed)
+		local start, target = speedSetup()
+		local mp = MapPathfinder(start, target)
+		mp:setSpeed(speed)
+		return assert(mp:findPath())[1].exitOut
+	end
+	-- At 160 km/h: about 117 s through M1 at 40 km/h, and 2 x 29 s through M2 and M3.
+	assert(exitFor(160) == "E", "through two schematics without a limit")
+	-- At 40 km/h: 117 s through M1, and 2 x 117 s through M2 and M3.
+	assert(exitFor(40) == "W", "the limit does not slow down a slow train")
+end)
+
+T.test("MapPathfinder: a direction change at the start costs 5 minutes, or 20 for a train which is not bidirectional", function()
 	local head = {track = "st1"}
 	local function exitFor(middleCount, startHead, bidirectional)
 		local start, target = reverseSetup(middleCount)
@@ -241,10 +280,11 @@ T.test("MapPathfinder: a direction change at the start costs like 2 more schemat
 		end
 		return assert(mp:findPath())[1].exitOut
 	end
-	assert(exitFor(1, head) == "E", "forward through one more schematic")
-	assert(exitFor(3, head) == "W", "changing the direction is shorter than three more schematics")
+	-- Each middle schematic has one section of 1.3 km without a speed limit: about 29 s at 160 km/h.
+	assert(exitFor(5, head) == "E", "forward through 5 more schematics, about 2.5 minutes")
+	assert(exitFor(15, head) == "W", "changing the direction is shorter than 15 more schematics, about 7.3 minutes")
 	assert(exitFor(1, nil) == "W", "without a known direction, going backwards is no direction change")
-	assert(exitFor(3, head, false) == "E" and exitFor(9, head, false) == "E" and exitFor(11, head, false) == "W", "not bidirectional")
+	assert(exitFor(15, head, false) == "E" and exitFor(40, head, false) == "E" and exitFor(45, head, false) == "W", "not bidirectional")
 end)
 
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
@@ -253,7 +293,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
-		local timetable = {getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final"}}}
+		local timetable = {getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
 end)
@@ -270,7 +310,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
-		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
+		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
 		return DispatcherTrain(start, timetable), exits
 	end
 	-- Track 1 cannot be reached at all, track 2 only through exit W, which leads to T_E.

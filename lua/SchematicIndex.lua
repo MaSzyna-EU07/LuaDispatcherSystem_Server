@@ -12,6 +12,9 @@ local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 ---@overload fun(schematic): SchematicIndex
 local SchematicIndex = Class:derive("SchematicIndex")
 
+---How long the line is on average for each semaphore on it, in kilometers, see `RoutingInfo.semaphores`.
+SchematicIndex.KM_PER_SEMAPHORE = 1.3
+
 ---Creates a new Schematic Index.
 ---@param schematic Schematic The station schematic this Index is of.
 function SchematicIndex:new(schematic)
@@ -41,9 +44,13 @@ function SchematicIndex:new(schematic)
     self.semaphoresBeforeEntrance = {}
     ---`semaphores` is the number of semaphores met on the way between the two exits, if it is traversable.
     ---Only the semaphores facing the direction of travel count, without mirrors and shunting signals.
-    ---It measures the length of the way: on average, a semaphore stands every 1.3 km.
+    ---It measures the length of the way: on average, a semaphore stands every `KM_PER_SEMAPHORE` kilometers.
+    ---`speeds` has the speed limit of each section of the way, which starts at one of those semaphores and ends at the next one,
+    ---so it has as many items as `semaphores`: the lowest speed on the tiles of the section, e.g. 40 km/h on a switch taken
+    ---to the side, as the signal of the semaphore limits the speed up to the next one. The sections up to the entrance semaphore
+    ---have no limit (`math.huge`), as the way is found from that semaphore on.
     ---`tracks` lists the IDs of the tracks of that way, which is the best direct one between the two exits.
-    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, tracks: table<string, true>?}
+    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, tracks: table<string, true>?}
     ---@type table<string, table<string, RoutingInfo>>
     self.routingInfo = {}
     ---The places where one track meets another, used to tell the direction of trains moving between them.
@@ -278,6 +285,13 @@ function SchematicIndex:generateRoutingInfo()
                 local path = pathfinder:findPath()
                 routingInfoData.traversable = path ~= nil
                 routingInfoData.semaphores = path and before + self:countPathSemaphores(path)
+                if path then
+                    local speeds = {}
+                    for k = 1, before do
+                        speeds[k] = math.huge
+                    end
+                    routingInfoData.speeds = _Utils.tableAdd(speeds, self:getPathSectionSpeeds(path))
+                end
                 routingInfoData.tracks = path and self:getPathTracks(path)
             end
             self.routingInfo[exitIn][exitOut] = routingInfoData
@@ -306,6 +320,24 @@ function SchematicIndex:countPathSemaphores(path)
         end
     end
     return count
+end
+
+---Returns the speed limit of each section of the given path, which starts at a semaphore counted by `:countPathSemaphores()`,
+---see `RoutingInfo.speeds`. The tiles before the first such semaphore are in no section.
+---@private
+---@param path Path The path found by a Pathfinder.
+---@return number[]
+function SchematicIndex:getPathSectionSpeeds(path)
+    local speeds = {}
+    for i, node in ipairs(path) do
+        if SchematicIndex.isCountedSemaphore(node.tile, node.dir2) then
+            table.insert(speeds, math.huge)
+        end
+        if #speeds > 0 then
+            speeds[#speeds] = math.min(speeds[#speeds], node.tile:getSpeedForDirections(node.dir1, node.dir2) or math.huge)
+        end
+    end
+    return speeds
 end
 
 ---Returns the IDs of the tracks on the given path.

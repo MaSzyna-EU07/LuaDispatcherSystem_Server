@@ -1,11 +1,15 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
+local SchematicIndex = require("lua.SchematicIndex")
 
----The extra cost of a way on which the train changes its direction, counted like the schematics passed. Same as for going in the opposite direction (W24).
-local DIRECTION_CHANGE_COST = 2
----The cost of a direction change of a train which is not bidirectional, e.g. when the locomotive has to run around its train.
-local DIRECTION_CHANGE_COST_ONE_WAY = 10
+-- The cost of a way is the time the train needs to go it, in seconds: the fastest way is taken, see `MapPathfinder:getPassingTime()`.
+---The extra cost of a way on which the train changes its direction, in seconds.
+local DIRECTION_CHANGE_COST = 5 * 60
+---The extra cost of a direction change of a train which is not bidirectional, e.g. when the locomotive has to run around its train, in seconds.
+local DIRECTION_CHANGE_COST_ONE_WAY = 20 * 60
+---The extra cost of going on the track of the opposite direction (W24), in seconds.
+local OPPOSITE_TRACK_COST = 5 * 60
 
 ---Returns whether a way can lead through the given exit of the given schematic: an exit of a schematic where routes are set needs a track,
 ---as the routes lead to it and the plans of the trains coming through it start from it (see `SchematicIndex:checkExits()`).
@@ -37,6 +41,7 @@ function MapPathfinder:new(start, target)
     self.startAllowReverse = false
     self.target = target
     self.targetTile = nil -- More precise information for the pathfinder
+    ---The maximum speed of the train, in km/h, see `:setSpeed()`.
     self.speed = 160
     self.mode = PathMode.TRAIN
     self.electrified = false
@@ -112,6 +117,12 @@ end
 ---@param tile Tile? The target tile.
 function MapPathfinder:setTargetTile(tile)
     self.targetTile = tile
+end
+
+---Sets the maximum speed of the train, in km/h. The way the train needs the least time for is taken, see `:getPassingTime()`.
+---@param speed number The speed.
+function MapPathfinder:setSpeed(speed)
+    self.speed = speed
 end
 
 ---Sets the dispatching mode for this MapPathfinder. This affects the possible paths and the displayed signal.
@@ -219,11 +230,11 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
                 explored = false,
                 prev = {schematic = schematic, exit = exitIn, exitOut = exit}
             }
-            -- Add base cost.
-            nextEntry.cost.base = nextEntry.cost.base + 1
+            -- Add the time needed to go through this schematic.
+            nextEntry.cost.base = nextEntry.cost.base + self:getPassingTime(schematic, exitIn, exit)
             -- Penalize for going in the opposite direction (W24)
             if tile.targetW24 then
-                nextEntry.cost.base = nextEntry.cost.base + 2
+                nextEntry.cost.base = nextEntry.cost.base + OPPOSITE_TRACK_COST
             end
             -- Penalize for changing the direction. Only the train starting here can do it: on the other schematics,
             -- the routing information covers going forward only.
@@ -257,6 +268,31 @@ function MapPathfinder:getNextUnexploredSchematic()
         end
     end
     return lowestSchematic, lowestExit
+end
+
+---Returns how many seconds the train needs to go through the given schematic between the given exits: each section of the way
+---(see `RoutingInfo.speeds`) is `SchematicIndex.KM_PER_SEMAPHORE` long, and the train goes it at the speed limit of the section,
+---or at its own maximum speed if that is lower. A way without such sections, e.g. on a line without block signals, counts as one
+---section without a limit, so that no schematic is passed for free. The schematic the train starts on is passed for free,
+---as its way there is not known, and so is the schematic it goes to.
+---@private
+---@param schematic Schematic The schematic.
+---@param exitIn string? The exit the train enters the schematic through, or `nil` if it starts there.
+---@param exitOut string The exit it leaves the schematic through.
+---@return number
+function MapPathfinder:getPassingTime(schematic, exitIn, exitOut)
+    if not exitIn then
+        return 0
+    end
+    local speeds = schematic.index:assertGetRoutingInfo(exitIn, exitOut).speeds or {}
+    local hours = 0
+    for i, speed in ipairs(speeds) do
+        hours = hours + SchematicIndex.KM_PER_SEMAPHORE / math.min(speed, self.speed)
+    end
+    if #speeds == 0 then
+        hours = SchematicIndex.KM_PER_SEMAPHORE / self.speed
+    end
+    return hours * 3600
 end
 
 ---Returns whether this MapPathfinder can pass through the specified schematic,

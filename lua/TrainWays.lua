@@ -2,7 +2,7 @@ local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 
 ---Finds where trains are and measures their ways through the schematics.
 ---The ways are measured in semaphores (see `RoutingInfo.semaphores`).
----It is assumed that a semaphore stands every 1.3 km. Better ways of measurement may be added in the future.
+---It is assumed that a semaphore stands every `SchematicIndex.KM_PER_SEMAPHORE` kilometers. Better ways of measurement may be added in the future.
 local TrainWays = {}
 
 ---@class TrainPosition
@@ -96,6 +96,7 @@ function TrainWays.getMapPath(timetable, schematic, exitIn)
     local candidates = TrainWays.getFinalTileCandidates(timetable, target)
     for i = 1, #candidates + 1 do
         local pathfinder = MapPathfinder(schematic, target)
+        pathfinder:setSpeed(timetable:getMaxSpeed())
         pathfinder:setInboundExit(exitIn)
         pathfinder:setTargetTile(candidates[i])
         local path = pathfinder:findPath()

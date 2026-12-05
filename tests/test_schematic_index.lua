@@ -59,6 +59,24 @@ T.test("the length of a way between two exits is the number of semaphores facing
 	assert(westwards.traversable and westwards.semaphores == 1, "only N: " .. tostring(westwards.semaphores))
 end)
 
+T.test("each section of a way between two exits has the lowest speed on its tiles, and the ones before the entrance semaphore have none", function()
+	_Obj = Objects()
+	local schematic = _Obj:addSchematic("CNT")
+	local limited = _Utils.copyTable(station)
+	limited.tiles = {}
+	for key, tile in pairs(station.tiles) do
+		limited.tiles[key] = _Utils.copyTable(tile)
+	end
+	limited.tiles["3,1"].maxSpeed = 30
+	limited.tiles["5,1"].maxSpeed = 60
+	limited.tiles["8,1"].maxSpeed = 100
+	schematic:reload(limited)
+	local speeds = assert(schematic.index:getRoutingInfo("W", "E").speeds)
+	-- B1 before the entrance semaphore S_A, whose section goes up to S_B, and S_B, whose section goes up to the exit.
+	assert(#speeds == 3 and speeds[1] == math.huge and speeds[2] == 60 and speeds[3] == 100, table.concat(speeds, ", "))
+	assert(#schematic.index:getRoutingInfo("E", "W").speeds == 1, "only N")
+end)
+
 T.test("the semaphores from a train to the exit it heads to", function()
 	_Obj = Objects()
 	local schematic = _Obj:addSchematic("CNT")

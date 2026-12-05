@@ -612,7 +612,8 @@ function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile)
     pathfinder:setStartTile(tile, self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
     -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?
     pathfinder:setTargetTile(targetTile)
-    -- TODO: Train properties
+    pathfinder:setSpeed(self.timetable:getMaxSpeed())
+    -- TODO: Other train properties
     local path = pathfinder:findPath()
     pathfinder:examine()
     return path
@@ -630,6 +631,7 @@ function DispatcherTrain:wouldGoOnReversed(tile)
     end
     local pathfinder = MapPathfinder(self.schematic, targetSchematic)
     pathfinder:setStartTile(tile, nil, true)
+    pathfinder:setSpeed(self.timetable:getMaxSpeed())
     local path = pathfinder:findPath()
     return path ~= nil
 end
