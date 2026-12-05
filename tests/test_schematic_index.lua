@@ -77,6 +77,23 @@ T.test("each section of a way between two exits has the lowest speed on its tile
 	assert(#schematic.index:getRoutingInfo("E", "W").speeds == 1, "only N")
 end)
 
+T.test("a way is as long as the schematic if its length is given, and its sections share it, otherwise 1.3 km for each semaphore", function()
+	_Obj = Objects()
+	local schematic = _Obj:addSchematic("CNT")
+	schematic:reload(station)
+	local index = schematic.index
+	local km = index.KM_PER_SEMAPHORE
+	assert(math.abs(index:getRoutingInfo("W", "E").km - 3 * km) < 1e-9 and index:getExitSectionLength("E") == km, "no length")
+	local long = _Utils.copyTable(station)
+	long.length = 6
+	schematic:reload(long)
+	index = schematic.index
+	assert(index:getRoutingInfo("W", "E").km == 6 and index:getRoutingInfo("E", "W").km == 6, "the length of the schematic both ways")
+	assert(index:getExitSectionLength("E") == 2, "B1, S_A and S_B share 6 km: " .. index:getExitSectionLength("E"))
+	assert(index:getExitSectionLength("W") == 6, "only N")
+	assert(index.getSectionLength(nil, 3) == km and index.getSectionLength(6, 3) == 2 and index.getSectionLength(6, 0) == 6)
+end)
+
 T.test("the semaphores from a train to the exit it heads to", function()
 	_Obj = Objects()
 	local schematic = _Obj:addSchematic("CNT")

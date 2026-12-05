@@ -15,6 +15,19 @@ local SchematicIndex = Class:derive("SchematicIndex")
 ---How long the line is on average for each semaphore on it, in kilometers, see `RoutingInfo.semaphores`.
 SchematicIndex.KM_PER_SEMAPHORE = 1.3
 
+---Returns how long each section of a way through a schematic is, in kilometers: the length of the line drawn on the schematic
+---(`TileGrid.length`) shared by the sections of the way, or `KM_PER_SEMAPHORE` if the schematic has no length.
+---A way without sections counts as one.
+---@param length number? The length of the schematic, in kilometers.
+---@param sections integer The number of sections of the way, see `RoutingInfo.speeds`.
+---@return number
+function SchematicIndex.getSectionLength(length, sections)
+    if length then
+        return length / math.max(sections, 1)
+    end
+    return SchematicIndex.KM_PER_SEMAPHORE
+end
+
 ---Creates a new Schematic Index.
 ---@param schematic Schematic The station schematic this Index is of.
 function SchematicIndex:new(schematic)
@@ -49,8 +62,10 @@ function SchematicIndex:new(schematic)
     ---so it has as many items as `semaphores`: the lowest speed on the tiles of the section, e.g. 40 km/h on a switch taken
     ---to the side, as the signal of the semaphore limits the speed up to the next one. The sections up to the entrance semaphore
     ---have no limit (`math.huge`), as the way is found from that semaphore on.
+    ---`km` is the length of the way in kilometers: the length of the schematic if it is given (`TileGrid.length`),
+    ---otherwise `KM_PER_SEMAPHORE` for each of those semaphores.
     ---`tracks` lists the IDs of the tracks of that way, which is the best direct one between the two exits.
-    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, tracks: table<string, true>?}
+    ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, km: number?, tracks: table<string, true>?}
     ---@type table<string, table<string, RoutingInfo>>
     self.routingInfo = {}
     ---The places where one track meets another, used to tell the direction of trains moving between them.
@@ -291,6 +306,7 @@ function SchematicIndex:generateRoutingInfo()
                         speeds[k] = math.huge
                     end
                     routingInfoData.speeds = _Utils.tableAdd(speeds, self:getPathSectionSpeeds(path))
+                    routingInfoData.km = self.schematic.length or routingInfoData.semaphores * SchematicIndex.KM_PER_SEMAPHORE
                 end
                 routingInfoData.tracks = path and self:getPathTracks(path)
             end
@@ -369,6 +385,22 @@ function SchematicIndex:getThroughTracks()
         end
     end
     return tracks
+end
+
+---Returns how long each section is, in kilometers, on the ways leaving this schematic through the given exit: the length of the schematic
+---shared by the sections of the longest of those ways, or `KM_PER_SEMAPHORE` if the schematic has no length (see `getSectionLength()`).
+---It measures the part of a way from a train on this schematic, counted by `:countSemaphoresToExit()`.
+---@param exitOut string The exit.
+---@return number
+function SchematicIndex:getExitSectionLength(exitOut)
+    local sections = 0
+    for exitIn, infos in pairs(self.routingInfo) do
+        local info = infos[exitOut]
+        if exitIn ~= exitOut and info and info.semaphores then
+            sections = math.max(sections, info.semaphores)
+        end
+    end
+    return SchematicIndex.getSectionLength(self.schematic.length, sections)
 end
 
 ---Counts the semaphores a train meets from the given tile to the exit of this schematic the track leads to, with the switches as they are now.

@@ -248,9 +248,18 @@ function DispatcherTrain:countSemaphoresAhead()
     return math.max(count, 1)
 end
 
+---Returns how many kilometers this train has to go to leave this schematic through the given exit by the rest of its plan:
+---the semaphores it has to pass (see `:countSemaphoresAhead()`), each one standing for a section as long as
+---`SchematicIndex:getExitSectionLength()` says.
+---@param exitOut string The exit.
+---@return number
+function DispatcherTrain:getKmAhead(exitOut)
+    return self:countSemaphoresAhead() * self.schematic.index:getExitSectionLength(exitOut)
+end
+
 ---Returns the way of this train out of this schematic, if it is on the schematic, e.g. standing on a station, and leaves it through
 ---the given exit, and its route out of the schematic has not been set yet: a train whose route out has been set leaves before
----any train coming now anyway. Returns `nil` otherwise. The length of the way is counted by `:countSemaphoresAhead()`,
+---any train coming now anyway. Returns `nil` otherwise. The length of the way is counted by `:getKmAhead()`,
 ---and the time the train still stands on the stations of the schematic by `Overtaking.getStoppingTime()`.
 ---The tracks of the way are the tracks it will go over, see `:getTracksAhead()`.
 ---@param exitOut string The exit.
@@ -265,7 +274,7 @@ function DispatcherTrain:getWayOut(exitOut)
     if not after then
         return nil
     end
-    return {distance = self:countSemaphoresAhead(), schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
+    return {km = self:getKmAhead(exitOut), schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
 end
 
 ---Decides once whether this train waits on this station to let a faster train behind it pass, before its first route here is set
@@ -286,7 +295,7 @@ function DispatcherTrain:decideOvertaking()
     local exitIn = self.approachExit
     local way = exitIn and TrainWays.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
     local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
-    local distance = way and way.distance or (info and info.semaphores) or 1
+    local distance = way and way.km or (info and info.km) or Overtaking.KM_PER_SEMAPHORE
     local near, reason = self:isNear()
     if not near and Overtaking.mayWait(self.timetable, self.schematic, exitOut, distance) then
         return false, string.format("whether it lets a faster train pass is decided when it is near, and %s", reason)
@@ -305,7 +314,7 @@ end
 ---@private
 ---@param exitIn string? The exit the train enters the station through, or `nil` if it is on the station already.
 ---@param exitOut string The exit the train leaves the station through.
----@param distance integer The number of semaphores the train has to go to leave the station.
+---@param distance number How many kilometers the train has to go to leave the station.
 function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
     local exitStep = self.steps[#self.steps]
     local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance)
@@ -469,7 +478,7 @@ function DispatcherTrain:getTrainNeedingTrack(trackID)
                     if id ~= self.timetable.id then
                         local other = _Obj:assertGetTimetable(id)
                         local way = TrainWays.getWayThrough(other, self.schematic, exitIn, exitOut)
-                        if way and Overtaking.getRunningTime(other, way.distance) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
+                        if way and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
                             return id
                         end
                     end
@@ -506,7 +515,7 @@ function DispatcherTrain:isHeld(hold)
             hold.by = nil
         end
         -- The train stands on the station, or in front of it.
-        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, self:countSemaphoresAhead(), hold.done)
+        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, self:getKmAhead(hold.exitOut), hold.done)
         if decision.by then
             hold.by, hold.expected = decision.by.id, decision.expected
             local text = string.format("Train %s waits at %s to let %s pass too", self.timetable.id, self.schematic.name, hold.by)

@@ -232,13 +232,13 @@ end)
 
 ---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has one section limited to 40 km/h,
 ---and the exit E leading to T through the schematics M2 and M3, whose ways have one section each without a limit.
-local function speedSetup()
+local function speedSetup(lengths)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
 		return {warpSuburban = false, warpID = id, trackID = id, getWarpDestination = function() return destination end}
 	end
 	local function middle(name, speeds, destination)
-		local schematic = {shortcut = name}
+		local schematic = {shortcut = name, length = lengths and lengths[name]}
 		local exits = {out = exitTile("out", destination)}
 		schematic.index = {
 			getExits = function() return exits end,
@@ -267,6 +267,11 @@ T.test("MapPathfinder: the fastest way is taken, by the speed limits of the sect
 	assert(exitFor(160) == "E", "through two schematics without a limit")
 	-- At 40 km/h: 117 s through M1, and 2 x 117 s through M2 and M3.
 	assert(exitFor(40) == "W", "the limit does not slow down a slow train")
+	-- M2 is 5 km long: 113 s at 160 km/h, and 29 s through M3, more than 117 s through M1.
+	local start, target = speedSetup({M2 = 5})
+	local mp = MapPathfinder(start, target)
+	mp:setSpeed(160)
+	assert(assert(mp:findPath())[1].exitOut == "W", "the length of M2 is taken instead of its section")
 end)
 
 ---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has 2 sections, on the suburban tracks

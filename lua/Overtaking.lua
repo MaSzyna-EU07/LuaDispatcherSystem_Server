@@ -4,10 +4,10 @@ local Severity = require("lua.core.Utils.LogSeverity")
 
 ---Decides whether a slow train should wait on a side track of a station, so that a faster train behind it can pass it.
 ---
----The ways are measured in semaphores (see `RoutingInfo.semaphores`), each one standing for `KM_PER_SEMAPHORE` of the line.
+---The ways are measured in kilometers, see `TrainWays`.
 ---A slow train A waits at the station S for a train B behind it if B would catch up with A before the place N where A could let it pass
 ---next: the next station with more than one track on their common way, the place where their ways part, or the end of A's way.
----B is held up already when it comes `HEADWAY_SEMAPHORES` block sections behind A, as the signals show it a caution then, so A has to be
+---B is held up already when it comes `HEADWAY_SEMAPHORES` block sections (of `KM_PER_SEMAPHORE` each) behind A, as the signals show it a caution then, so A has to be
 ---ahead of B at N by at least the time it needs to go that far. B's advantage is the difference of the times A and B need to get to N,
 ---with that time added. If it is at least `MARGIN` seconds for any train behind A,
 ---A waits for it. If no train has an advantage over `-MARGIN`, A goes on. Otherwise, the decision is random, as different dispatchers
@@ -25,12 +25,12 @@ Overtaking.HEADWAY_SEMAPHORES = 2
 ---How long a train waits for a train which is late, in seconds after the time that train was expected at the station.
 Overtaking.WAIT_LIMIT = 900
 
----Returns how many seconds the given train needs to go the given number of semaphores.
+---Returns how many seconds the given train needs to go the given number of kilometers.
 ---@param timetable Timetable The timetable of the train.
----@param semaphores integer The length of the way, in semaphores.
+---@param km number The length of the way, in kilometers.
 ---@return number
-function Overtaking.getRunningTime(timetable, semaphores)
-    return timetable:getRunningTime(semaphores * Overtaking.KM_PER_SEMAPHORE)
+function Overtaking.getRunningTime(timetable, km)
+    return timetable:getRunningTime(km)
 end
 
 ---Returns how many seconds the given train will stand at the stations on the given schematics, see `Timetable:getStoppingTime()`.
@@ -59,12 +59,12 @@ function Overtaking.hasSideTrack(schematic)
     return false
 end
 
----Returns how many semaphores two trains go together after a station, up to the place where the first one could let the second one pass next,
+---Returns how many kilometers two trains go together after a station, up to the place where the first one could let the second one pass next,
 ---and the schematics on that common way, without that place.
 ---That place is the next station with a side track, the place where their ways part, or the end of the first train's way.
 ---@param after1 MapPath The way of the first train after the station.
 ---@param after2 MapPath The way of the second train after the station.
----@return integer, Schematic[]
+---@return number, Schematic[]
 function Overtaking.getCommonWay(after1, after2)
     local distance = 0
     local schematics = {}
@@ -76,11 +76,11 @@ function Overtaking.getCommonWay(after1, after2)
         if Overtaking.hasSideTrack(node.schematic) then
             break
         end
-        local semaphores = TrainWays.getNodeSemaphores(node)
-        if not semaphores then
+        local km = TrainWays.getNodeLength(node)
+        if not km then
             break
         end
-        distance = distance + semaphores
+        distance = distance + km
         table.insert(schematics, node.schematic)
     end
     return distance, schematics
@@ -93,7 +93,7 @@ end
 ---@field way TrainWay Its way through the station, see `TrainWays.getWayThrough()` and `DispatcherTrain:getWayOut()`.
 
 ---Returns the trains which could pass the given train at the given station, each one with its advantage.
----The train must be about to leave the station through `exitOut`, `distance` semaphores away from leaving it.
+---The train must be about to leave the station through `exitOut`, `distance` kilometers away from leaving it.
 ---A train coming to the station through any exit counts, if it leaves it through that exit too: e.g. a faster train coming
 ---from another line, which joins the way of the slow train at the station, as at a junction. So does a train standing on the station,
 ---which leaves it through that exit (see `DispatcherTrain:getWayOut()`): it is let through if it leaves soon enough, e.g. a train
@@ -101,7 +101,7 @@ end
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
 ---@param exitOut string The exit the slow train leaves the station through.
----@param distance integer The number of semaphores the slow train has to go to leave the station.
+---@param distance number How many kilometers the slow train has to go to leave the station.
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingCandidate[]
 function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)
@@ -125,9 +125,9 @@ function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclu
                 local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
                 local slowTime = Overtaking.getRunningTime(timetable, distance + common)
                     + Overtaking.getStoppingTime(timetable, _Utils.tableAdd({schematic}, commonSchematics))
-                local fastToStation = Overtaking.getRunningTime(other, way.distance) + Overtaking.getStoppingTime(other, way.schematics)
+                local fastToStation = Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics)
                 local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
-                local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES)
+                local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES * Overtaking.KM_PER_SEMAPHORE)
                 table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation, way = way})
             end
         end
@@ -140,7 +140,7 @@ end
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
 ---@param exitOut string The exit the slow train leaves the station through.
----@param distance integer The number of semaphores the slow train has to go to leave the station.
+---@param distance number How many kilometers the slow train has to go to leave the station.
 ---@return boolean
 function Overtaking.mayWait(timetable, schematic, exitOut, distance)
     for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance)) do
@@ -161,7 +161,7 @@ end
 ---@param timetable Timetable The timetable of the slow train.
 ---@param schematic Schematic The schematic of the station.
 ---@param exitOut string The exit the slow train leaves the station through.
----@param distance integer The number of semaphores the slow train has to go to leave the station.
+---@param distance number How many kilometers the slow train has to go to leave the station.
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingDecision
 function Overtaking.decide(timetable, schematic, exitOut, distance, exclude)

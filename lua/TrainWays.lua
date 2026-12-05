@@ -1,8 +1,8 @@
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 
----Finds where trains are and measures their ways through the schematics.
----The ways are measured in semaphores (see `RoutingInfo.semaphores`).
----It is assumed that a semaphore stands every `SchematicIndex.KM_PER_SEMAPHORE` kilometers. Better ways of measurement may be added in the future.
+---Finds where trains are and measures their ways through the schematics, in kilometers (see `RoutingInfo.km`):
+---by the lengths of the schematics where they are given, otherwise by the semaphores on the way, one every `SchematicIndex.KM_PER_SEMAPHORE` kilometers.
+---How far a train is from the entrance semaphore of a schematic is counted in semaphores, as it tells which signals the train sees.
 local TrainWays = {}
 
 ---@class TrainPosition
@@ -10,7 +10,7 @@ local TrainWays = {}
 ---@field dir integer The direction the train goes on that tile.
 
 ---@class TrainWay
----@field distance integer The number of semaphores from the front of the train to the exit of the schematic it leaves it through.
+---@field km number How many kilometers there are from the front of the train to the exit of the schematic it leaves it through.
 ---@field schematics Schematic[] The schematics the train goes through on that way, including that schematic.
 ---@field after MapPath The rest of its way after that schematic, through the schematics as a whole.
 ---@field exitIn string? The exit the train enters that schematic through, or `nil` if it is on that schematic already.
@@ -115,25 +115,35 @@ function TrainWays.getNodeSemaphores(node)
     return info and info.semaphores
 end
 
+---Returns how many kilometers the way through the given node of a map path is long, or `nil` if it is not known, see `RoutingInfo.km`.
+---@param node MapPathNode The node.
+---@return number?
+function TrainWays.getNodeLength(node)
+    local info = node.exitIn and node.exitOut and node.schematic.index:getRoutingInfo(node.exitIn, node.exitOut)
+    return info and info.km
+end
+
 ---Follows the way of the given train from the given position up to the given schematic.
----Returns the number of semaphores up to the exit through which the train leaves the schematic before it, the way of the train
+---Returns the number of semaphores and the kilometers up to the exit through which the train leaves the schematic before it, the way of the train
 ---through the schematics as a whole, the index of the node of the given schematic on it, and the schematics the train goes through before it.
 ---Returns `nil` if the train is on that schematic or its way does not lead there.
 ---@param timetable Timetable The timetable of the train.
 ---@param position TrainPosition Where the front of the train is and which way it goes.
 ---@param schematic Schematic The schematic.
----@return integer?, MapPath?, integer?, Schematic[]?
+---@return integer?, number?, MapPath?, integer?, Schematic[]?
 local function followTo(timetable, position, schematic)
     local start = position.tile.schematic
     if start == schematic then
         return nil
     end
-    local distance, exit = start.index:countSemaphoresToExit(position.tile, position.dir)
+    local semaphores, exit = start.index:countSemaphoresToExit(position.tile, position.dir)
     local exitTile = exit and start.index:getExit(exit)
     local destination = exitTile and exitTile:getWarpDestination()
-    if not destination then
+    if not semaphores or not destination then
         return nil
     end
+    ---@cast exit string
+    local km = semaphores * start.index:getExitSectionLength(exit)
     local path = TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
     if not path then
         return nil
@@ -141,14 +151,14 @@ local function followTo(timetable, position, schematic)
     local schematics = {start}
     for i, node in ipairs(path) do
         if node.schematic == schematic then
-            return distance, path, i, schematics
+            return semaphores, km, path, i, schematics
         end
         table.insert(schematics, node.schematic)
-        local semaphores = TrainWays.getNodeSemaphores(node)
-        if not semaphores then
+        local nodeSemaphores, nodeKm = TrainWays.getNodeSemaphores(node), TrainWays.getNodeLength(node)
+        if not nodeSemaphores or not nodeKm then
             return nil
         end
-        distance = distance + semaphores
+        semaphores, km = semaphores + nodeSemaphores, km + nodeKm
     end
     return nil
 end
@@ -166,10 +176,10 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
         return nil
     end
     for i, position in ipairs(TrainWays.getPositions(timetable)) do
-        local distance, path, index, schematics = followTo(timetable, position, schematic)
+        local _, km, path, index, schematics = followTo(timetable, position, schematic)
         local node = path and path[index]
-        local semaphores = node and node.exitOut == exitOut and (not exitIn or node.exitIn == exitIn) and TrainWays.getNodeSemaphores(node)
-        if semaphores then
+        local nodeKm = km and node and node.exitOut == exitOut and (not exitIn or node.exitIn == exitIn) and TrainWays.getNodeLength(node)
+        if nodeKm then
             ---@cast path MapPath
             ---@cast schematics Schematic[]
             table.insert(schematics, schematic)
@@ -178,7 +188,7 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
                 table.insert(after, path[j])
             end
             ---@cast node MapPathNode
-            return {distance = distance + semaphores, schematics = schematics, after = after, exitIn = node.exitIn}
+            return {km = km + nodeKm, schematics = schematics, after = after, exitIn = node.exitIn}
         end
     end
     return nil
@@ -196,9 +206,9 @@ local function getDistanceToExit(timetable, schematic, exitIn)
         return nil
     end
     for i, position in ipairs(TrainWays.getPositions(timetable)) do
-        local distance, path, index = followTo(timetable, position, schematic)
+        local semaphores, _, path, index = followTo(timetable, position, schematic)
         if path and path[index].exitIn == exitIn then
-            return distance
+            return semaphores
         end
     end
     return nil

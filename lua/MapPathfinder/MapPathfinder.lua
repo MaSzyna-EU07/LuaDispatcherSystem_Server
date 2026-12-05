@@ -295,7 +295,7 @@ function MapPathfinder:getNextUnexploredSchematic()
 end
 
 ---Returns how many seconds the train needs to go through the given schematic between the given exits: each section of the way
----(see `RoutingInfo.speeds`) is `SchematicIndex.KM_PER_SEMAPHORE` long, and the train goes it at the speed limit of the section,
+---(see `RoutingInfo.speeds`) is as long as `SchematicIndex.getSectionLength()` says, and the train goes it at the speed limit of the section,
 ---or at its own maximum speed if that is lower. A way without such sections, e.g. on a line without block signals, counts as one
 ---section without a limit, so that no schematic is passed for free. The schematic the train starts on is passed for free,
 ---as its way there is not known, and so is the schematic it goes to.
@@ -309,12 +309,13 @@ function MapPathfinder:getPassingTime(schematic, exitIn, exitOut)
         return 0
     end
     local speeds = schematic.index:assertGetRoutingInfo(exitIn, exitOut).speeds or {}
+    local km = SchematicIndex.getSectionLength(schematic.length, #speeds)
     local hours = 0
     for i, speed in ipairs(speeds) do
-        hours = hours + SchematicIndex.KM_PER_SEMAPHORE / math.min(speed, self.speed)
+        hours = hours + km / math.min(speed, self.speed)
     end
     if #speeds == 0 then
-        hours = SchematicIndex.KM_PER_SEMAPHORE / self.speed
+        hours = km / self.speed
     end
     return hours * 3600
 end

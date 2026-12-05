@@ -107,6 +107,10 @@ local function setup(fastSpeed, fastCategory)
 	_Obj:addTimetable("EIC1", {category = fastCategory or "EIC", stations = {{name = "Origin", speed = fastSpeed}, {name = "Fin", travelTime = 20}}}, "10:00")
 	notifications = {}
 end
+---Returns whether the given numbers of kilometers are the same, but for the rounding of the sums.
+local function near(a, b)
+	return math.abs(a - b) < 1e-9
+end
 ---Puts the front of a train on a track, having come from another one.
 local function place(timetableID, track, from)
 	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
@@ -120,7 +124,7 @@ local function registerSlow()
 	return train, train:decideOvertaking()
 end
 
-T.test("the ways are measured in semaphores", function()
+T.test("the ways are measured in kilometers, by the semaphores where the schematics have no length", function()
 	setup(160)
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
@@ -128,8 +132,9 @@ T.test("the ways are measured in semaphores", function()
 	assert(st.index:getRoutingInfo("W", "E").semaphores == 2, "S_W and S_E1")
 	local slow = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("TMS1"), st, "W", "E"))
 	local fast = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("EIC1"), st, "W", "E"))
-	assert(slow.distance == 2 and fast.distance == 3, slow.distance .. ", " .. fast.distance)
-	assert(Overtaking.getCommonWay(slow.after, fast.after) == 5, "the five block sections of LE, up to Fin which has one track")
+	local km = Overtaking.KM_PER_SEMAPHORE
+	assert(near(slow.km, 2 * km) and near(fast.km, 3 * km), slow.km .. ", " .. fast.km)
+	assert(near(Overtaking.getCommonWay(slow.after, fast.after), 5 * km), "the five block sections of LE, up to Fin which has one track")
 end)
 
 T.test("a slow train waits on a side track for a fast train behind it, and goes on once it has left the station", function()
@@ -250,7 +255,7 @@ T.test("trains which have not moved since they got their timetables are found by
 	_Obj:assertGetTrack("L2").vehicles[{timetable = "EIC1"}] = 1
 	assert(_Obj.trainTracker:getHead("EIC1") == nil)
 	local way = TrainWays.getWayThrough(_Obj:assertGetTimetable("EIC1"), _Obj:assertGetSchematic("ST"), "W", "E")
-	assert(way and way.distance == 3, "going east, as its way leads through the station: " .. tostring(way and way.distance))
+	assert(way and near(way.km, 3 * Overtaking.KM_PER_SEMAPHORE), "going east, as its way leads through the station: " .. tostring(way and way.km))
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")
 end)
@@ -323,7 +328,7 @@ T.test("a faster train standing on the station is let through if it leaves soon 
 	-- It leaves at 10:02: the slow train would hold it up.
 	local standing = registerStanding(7)
 	local way = assert(standing:getWayOut("E"), "no way out of the standing train")
-	assert(way.distance == 1 and way.tracks.T2 and way.tracks.TX and not way.tracks.TW1, "its way out goes over track 2")
+	assert(near(way.km, Overtaking.KM_PER_SEMAPHORE) and way.tracks.T2 and way.tracks.TX and not way.tracks.TW1, "its way out goes over track 2")
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4" and train.steps[2].hold.by == "ROJ5", "steps: " .. #train.steps)
 	train:dispatch()
@@ -376,10 +381,32 @@ T.test("a train behind is let through if it would come within 2 block sections o
 	setup(75)
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
-	local candidates = Overtaking.getCandidates(_Obj:assertGetTimetable("TMS1"), _Obj:assertGetSchematic("ST"), "E", 2)
+	local candidates = Overtaking.getCandidates(_Obj:assertGetTimetable("TMS1"), _Obj:assertGetSchematic("ST"), "E", 2 * Overtaking.KM_PER_SEMAPHORE)
 	assert(#candidates == 1 and candidates[1].advantage > Overtaking.MARGIN, "advantage " .. tostring(candidates[1] and candidates[1].advantage))
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].hold.by == "EIC1")
+end)
+
+T.test("the length of a line schematic is taken instead of its block sections", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local function measure()
+		local st = _Obj:assertGetSchematic("ST")
+		local slow = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("TMS1"), st, "W", "E"))
+		local fast = assert(TrainWays.getWayThrough(_Obj:assertGetTimetable("EIC1"), st, "W", "E"))
+		local candidates = Overtaking.getCandidates(_Obj:assertGetTimetable("TMS1"), st, "E", slow.km)
+		return Overtaking.getCommonWay(slow.after, fast.after), assert(candidates[1]).advantage
+	end
+	local common, before = measure()
+	assert(near(common, 5 * Overtaking.KM_PER_SEMAPHORE), "the five block sections of LE: " .. common)
+	-- LE is 20 km long: each train needs longer on it, the slow one (70 km/h) more than the fast one (160 km/h).
+	local long = _Utils.copyTable(lineEast)
+	long.length = 20
+	_Obj:assertGetSchematic("LE"):reload(long)
+	local longCommon, after = measure()
+	local expected = (20 - common) * (3600 / 70 - 3600 / 160)
+	assert(longCommon == 20 and math.abs(after - before - expected) < 1e-6, string.format("%s km, %s s more instead of %s s", longCommon, after - before, expected))
 end)
 
 T.test("a train behind which cannot catch up, or is not more important, is not let through", function()
