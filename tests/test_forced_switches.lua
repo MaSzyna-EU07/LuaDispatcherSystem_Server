@@ -71,6 +71,20 @@ T.test("no itinerary is dispatched over a forced switch", function()
 	switches.J1.forced = false
 end)
 
+T.test("no itinerary is dispatched over a forced switch drawn without a track ID, whose track cannot be checked", function()
+	switches.J2 = {id = "J2", state = true, forced = false}
+	local itinerary = Itinerary()
+	itinerary:setSemaphore("S1")
+	itinerary:setSpeed(40)
+	itinerary:addTrack("T2")
+	itinerary:addSwitch("J2", false, nil)
+	assert(itinerary:canBeDispatched() == true, "a switch without a track is set like the other ones")
+	switches.J2.forced = true
+	assert(itinerary:canBeDispatched() == false)
+	assert(pcall(itinerary.examine, itinerary), "the switch without a track is not written")
+	switches.J2 = nil
+end)
+
 -------------------------------------------------- Pathfinder
 -- A straight line from right to left: the start semaphore S1 on x = 5, the switch J1 on x = 3 (its branch goes down-left), the target on x = 1.
 --   T1   T1  [J1]  T2  <S1

@@ -116,6 +116,44 @@ T.test("corrupted backpointer cycle returns nil instead of looping", function()
 	assert(pf:getPath(c, 7) == nil)
 end)
 
+---The start semaphore S, after which the way splits at A: straight through X, which makes the semaphore show W24, to the target T,
+---or around through Y1 and Y2, which is longer. With `semaphore`, a semaphore B of the same direction, which can show W24, stands before X.
+---`noDetour` leaves out the way around.
+local function w24Setup(startNoW24, semaphore, noDetour)
+	local S = M("S", {sem = 3, out = {3}})
+	S.semaphoreNoW24 = startNoW24
+	local A = M("A", {routes = {[7] = noDetour and {3} or {3, 2}}})
+	local X = M("X", {out = {3}})
+	X.targetW24 = true
+	local Tt = M("T")
+	link(S, 3, A)
+	if semaphore then
+		local B = M("B", {sem = 3, out = {3}})
+		link(A, 3, B); link(B, 3, X)
+	else
+		link(A, 3, X)
+	end
+	link(X, 3, Tt)
+	if not noDetour then
+		local Y1 = M("Y1", {routes = {[6] = {3}}})
+		local Y2 = M("Y2", {routes = {[7] = {4}}})
+		link(A, 2, Y1); link(Y1, 3, Y2); link(Y2, 4, Tt)
+	end
+	return S, Tt
+end
+
+T.test("a route does not go over a tile which needs the W24 sign under the signal of a semaphore which has none", function()
+	local function route(...)
+		local S, Tt = w24Setup(...)
+		local path = Pathfinder(S, Tt):findPath()
+		return path and names(path)
+	end
+	assert(route(false) == "S -> A -> X -> T", "straight, showing W24: " .. tostring(route(false)))
+	assert(route(true) == "S -> A -> Y1 -> Y2 -> T", "around, without W24: " .. tostring(route(true)))
+	assert(route(true, false, true) == nil, "no route without W24")
+	assert(route(true, true, true) == "S -> A -> B -> X -> T", "B shows W24: " .. tostring(route(true, true, true)))
+end)
+
 T.test("MapPathfinder: corrupted entry cycle returns nil", function()
 	local A, B = {shortcut = "A"}, {shortcut = "B"}
 	local mp = MapPathfinder(A, B)
