@@ -13,14 +13,16 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 ---@overload fun(schematic: Schematic, timetable: Timetable): DispatcherTrain
 local DispatcherTrain = Class:derive("DispatcherTrain")
 
----A place the train is dispatched through. `entry` is the timetable entry of the station the train stops at on this track, if any.
----`resumeSemaphore` is set when the route out of this step has been set only partially: the rest starts on this semaphore,
----and `resumeFrom` is the last track of the part set, in front of that semaphore. `relight` is set to that semaphore when it is to show
----its substitute signal again at once, see `:onSubstituteSignalGone()`.
----`hold` is set when the train waits on this step to let a faster train pass, see `Overtaking`.
----`waitingSince` is set while the train waits for the best way out of this step to be cleared by a passing train, see `:mayTakeWorseWay()`.
----`park` is set on the side track a train which cannot go on stays on, see `:planParking()`.
----@alias TrainStep {tile: Tile, entry: TimetableEntry?, resumeSemaphore: string?, resumeFrom: string?, relight: string?, hold: TrainHold?, waitingSince: number?, park: boolean?}
+---A place the train is dispatched through, see `DispatcherTrain.steps`.
+---@class TrainStep
+---@field tile Tile The tile of the place: a track, or an exit.
+---@field entry TimetableEntry? The timetable entry of the station the train stops at on this track, if any.
+---@field resumeSemaphore string? Set when the route out of this step has been set only partially: the rest starts on this semaphore.
+---@field resumeFrom string? The last track of the part of the route set, in front of `resumeSemaphore`.
+---@field relight string? Set to `resumeSemaphore` when it is to show its substitute signal again at once, see `DispatcherTrain:onSubstituteSignalGone()`.
+---@field hold TrainHold? Set when the train waits on this step to let a faster train pass, see `Overtaking`.
+---@field waitingSince number? Set while the train waits for the best way out of this step to be cleared by a passing train, see `DispatcherTrain:mayTakeWorseWay()`.
+---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
 ---@class TrainHold
