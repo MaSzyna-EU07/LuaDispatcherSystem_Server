@@ -627,6 +627,16 @@ function com.setSemaphore(id, speed, nextSpeed, image)
 	com.sendBytes({Protocol.IMAGES[image]})
 end
 
+---Sends the signs a semaphore shows besides its image to the client, see `Protocol.encodeSemaphoreSigns()`.
+---@param id string The semaphore ID.
+---@param w24 boolean Whether it shows W24.
+---@param w26 boolean? The tracks its W26 shows: `true` for the suburban ones, `false` for the long-distance ones, `nil` when it is off.
+function com.setSemaphoreSigns(id, w24, w26)
+	com.sendBytes({Protocol.Op.SET_SEMAPHORE_SIGNS})
+	com.sendBytes(com.getObjID(com_ids.semaphores, id))
+	com.sendBytes({Protocol.encodeSemaphoreSigns(w24, w26)})
+end
+
 function com.setBlockade(id, direction)
 	com.sendBytes({Protocol.Op.SET_BLOCKADE})
 	com.sendBytes(com.getObjID(com_ids.blockades, id))

@@ -2,7 +2,9 @@
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
-_Com = T.noop()
+-- The signs sent to the client.
+local sentSigns = {}
+_Com = setmetatable({setSemaphoreSigns = function(id, w24, w26) table.insert(sentSigns, string.format("%s %s %s", id, tostring(w24), tostring(w26))) end}, {__index = function() return function() end end})
 local events = {}
 _API = setmetatable({
 	eventExists = function() return true end,
@@ -61,6 +63,26 @@ end)
 T.test("the W26 sign shows suburban tracks if either arrow of the link is marked", function()
 	assert(dispatch(setup(true, false), "T1", "TX", "S_E") == "s_ew26_p", "the arrow of the station")
 	assert(dispatch(setup(false, true), "T1", "TX", "S_E") == "s_ew26_p", "the arrow of the line")
+end)
+
+T.test("the signs are sent to the client when they change, and shown in the simulator also when the image stays the same", function()
+	local station = setup()
+	sentSigns = {}
+	dispatch(station, "T1", "TX", "S_E")
+	assert(table.concat(sentSigns, ",") == "S_E false false", "W26 of the long-distance tracks: " .. table.concat(sentSigns, ","))
+	-- W24 is given to the semaphore showing the same signal: its image is not sent again, but the sign is.
+	local semaphore = _Obj:assertGetSemaphore("S_E")
+	local image = semaphore.image
+	events, sentSigns = {}, {}
+	semaphore:setW24(true)
+	semaphore:setSpeed(semaphore.speed, semaphore.next)
+	assert(semaphore.image == image and table.concat(events, ","):find("s_e_w24", 1, true), table.concat(events, ","))
+	assert(not table.concat(events, ","):find("s_e_" .. image, 1, true), "the image is sent again")
+	assert(table.concat(sentSigns, ",") == "S_E true false", table.concat(sentSigns, ","))
+	-- Nothing has changed: nothing is sent.
+	events, sentSigns = {}, {}
+	semaphore:setSpeed(semaphore.speed, semaphore.next)
+	assert(#sentSigns == 0 and not table.concat(events, ","):find("w24", 1, true), table.concat(events, ","))
 end)
 
 T.finish()

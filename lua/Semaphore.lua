@@ -31,6 +31,10 @@ function Semaphore:new(id, data)
 	self.sentSpeed = nil
 	---@type integer?
 	self.sentNextSpeed = nil
+	---The signs besides the image last sent to the client and the simulator, see `:refreshSigns()`.
+	self.sentW24 = false
+	---@type boolean?
+	self.sentW26 = nil
 	---@type boolean
 	self.w24 = false
 	---The tracks the route from this semaphore leads to out of the schematic, shown by the W26 sign, see `Itinerary.w26`.
@@ -202,6 +206,8 @@ function Semaphore:refreshImage()
 			self:sendToClient()
 			self:refreshPrev()
 		end
+		-- The signs can change without changing the image, e.g. W24 given to a route from a semaphore showing the same signal.
+		self:refreshSigns()
 		return
 	end
 	self.image = image
@@ -421,10 +427,7 @@ function Semaphore:refreshSim()
 	local speed = self:getDisplayedSpeed()
 	local nextSpeed = self:getDisplayedNextSpeed()
 	_API:eventDispatch(string.lower(self.id) .. "_" .. self.image)
-	-- W24
-	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w24 and "_w24" or "_w24off"))
-	-- W26
-	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w26 == nil and "w26_off" or self.w26 and "w26_p" or "w26_d"))
+	self:dispatchSigns()
 	-- W21
 	if not _IsSpeedStopIsh(speed) and speed ~= 40 and speed ~= 60 and speed ~= 100 and speed ~= math.huge then
 		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_" .. math.floor(speed / 10))
@@ -438,6 +441,27 @@ function Semaphore:refreshSim()
 		end
 	end
 	self:sendToClient()
+	self:sendSignsToClient()
+end
+
+---Shows the signs W24 and W26 in the simulator, as the semaphore shows them now, if the scenery has them.
+---@private
+function Semaphore:dispatchSigns()
+	-- W24
+	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w24 and "_w24" or "_w24off"))
+	-- W26
+	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w26 == nil and "w26_off" or self.w26 and "w26_p" or "w26_d"))
+end
+
+---Shows the signs W24 and W26 in the simulator and tells the client about them, if they have changed since they have been last sent,
+---while the image stays the same: the image is not sent again, as a shape signal would play a sound.
+---@private
+function Semaphore:refreshSigns()
+	if self.w24 == self.sentW24 and self.w26 == self.sentW26 then
+		return
+	end
+	self:dispatchSigns()
+	self:sendSignsToClient()
 end
 
 ---Sends the displayed speeds and the image of this semaphore to the client, and remembers the sent speeds.
@@ -446,6 +470,16 @@ function Semaphore:sendToClient()
 	self.sentSpeed = self:getDisplayedSpeed()
 	self.sentNextSpeed = self:getDisplayedNextSpeed()
 	_Com.setSemaphore(self.id, self.sentSpeed, self.sentNextSpeed, self.image)
+end
+
+---Sends the signs W24 and W26 of this semaphore to the client if they have changed since they have been last sent, and remembers them.
+---@private
+function Semaphore:sendSignsToClient()
+	if self.w24 == self.sentW24 and self.w26 == self.sentW26 then
+		return
+	end
+	self.sentW24, self.sentW26 = self.w24, self.w26
+	_Com.setSemaphoreSigns(self.id, self.w24, self.w26)
 end
 
 return Semaphore

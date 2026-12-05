@@ -18,6 +18,7 @@ local PARAMETERS = {
 	[Op.SET_SWITCH] = {"id:switch", "byte"},
 	[Op.SET_SEMAPHORE] = {"id:semaphore", "byte", "byte", "byte"},
 	[Op.SET_BLOCKADE] = {"id:blockade", "byte"},
+	[Op.SET_SEMAPHORE_SIGNS] = {"id:semaphore", "byte"},
 	[Op.SET_TRACK_RESERVATION] = {"id:track", "id:semaphore"},
 	[Op.INC_TRACK_VEHICLE] = {"id:track", "id:vehicle"},
 	[Op.DEC_TRACK_VEHICLE] = {"id:track", "id:vehicle"},
