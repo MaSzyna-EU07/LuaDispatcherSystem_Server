@@ -18,10 +18,16 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 ---looks at that W4. That is why no command is sent to uncouple: sent to an uncoupled locomotive, `Shunt 0 0` would hold it in place.
 ---At a station which is not in the timetable of the train, the driver has no W4 of its own station, so no mark is needed there,
 ---and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`). Either way, the driver drives as a train again once it has coupled
----to the other end of the train (`Shunt -3 3`).
+---to the other end of the train (`Shunt -3 <couplers>`, see `RunAround:getCouplers()`).
 ---@class RunAround : Class
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string, uncouple: boolean?): RunAround
 local RunAround = Class:derive("RunAround")
+
+---The couplers (a sum of the coupler bits) the locomotive couples to freight cars with.
+local FREIGHT_COUPLERS = 3
+---The couplers the locomotive couples to passenger cars with, also the air pipe and the heating.
+---The passenger cars are coupled to each other with 115, but the locomotive is coupled only to the car next to it.
+local PASSENGER_COUPLERS = 99
 
 ---How many seconds to wait before setting each route: after the start, so that the driver has uncoupled the locomotive,
 ---and after changing the direction, so that the driver has changed the cab.
@@ -379,15 +385,27 @@ function RunAround:setRoute(move)
         if self.move == #self.moves then
             -- Couple to the cars at the end of the route, and then wait as a train: the driver looks at the W4 of the station again,
             -- stops there and leaves at the departure time.
-            -- TODO: The couplers are not known. `3` couples freight cars, passenger cars need more bits (e.g. the air pipe and heating).
             -- The locomotive is where the previous move has taken it.
-            _Obj:assertGetTrack(self.moves[self.move - 1].target):sendCommand("Shunt", -3, 3)
+            _Obj:assertGetTrack(self.moves[self.move - 1].target):sendCommand("Shunt", -3, self:getCouplers())
         end
         self:say(string.format("move %s of %s: to %s", self.move, #self.moves, move.target))
     elseif dispatched > 0 then
         -- Continue from the semaphore where the dispatched part ends.
         move.start = itineraries[dispatched + 1].semaphore
     end
+end
+
+---Returns the couplers the locomotive couples to the cars of its train with: the ones of the passenger cars for a passenger train,
+---a regional or a long-distance one (see `Timetable:getPriority()`), otherwise the ones of the freight cars.
+---The couplers of the cars cannot be read from the simulator, so the kind of the train tells them.
+---@private
+---@return integer
+function RunAround:getCouplers()
+    local timetable = _Obj:getTimetable(self.timetableID)
+    if timetable and timetable:getPriority() >= 2 then
+        return PASSENGER_COUPLERS
+    end
+    return FREIGHT_COUPLERS
 end
 
 ---Returns whether the locomotive has cleared the route of the given move: the target track is occupied, and all the other tracks of the route

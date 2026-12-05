@@ -46,7 +46,7 @@ local tiles = {
 	["10,1"] = {id = "curve7", trackID = "T2"},
 }
 
-local loco, car1, car2 = {name = "loco", timetable = "R1"}, {name = "car1", timetable = "none"}, {name = "car2", timetable = "none"}
+local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1", timetable = "none"}, {name = "car2", timetable = "none"}
 local function track(id) return _Obj:assertGetTrack(id) end
 ---A vehicle enters a track, as the simulator reports it.
 local function enter(trackID, vehicle)
@@ -65,7 +65,7 @@ local function createStation(runAround, stopTime)
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
 	_MapIndex:generate()
-	local timetable = _Obj:addTimetable("R1", {category = "TME", stations = {
+	local timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
 		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},
 		{name = "Start", travelTime = 10},
@@ -90,7 +90,7 @@ end
 T.test("the moves are planned through the free tracks, back to the other end of the train", function()
 	setUp()
 	_Obj:startRunAround(track("T1"))
-	local runAround = assert(_Obj:getRunAround("R1"), notifications[1])
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
 	assert(runAround.moves[1].target == "TX" and runAround.moves[2].target == "TA" and runAround.moves[3].target == "T1")
 	assert(runAround.moves[1].start == "S_1E" and runAround.moves[2].start == "S_X" and runAround.moves[3].start == "S_A")
 	-- The driver uncouples the locomotive on their own: nothing is sent.
@@ -107,9 +107,9 @@ end
 
 T.test("the locomotive goes around its train step by step, with time before each route", function()
 	setUp()
-	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {} -- the plan made for the train arriving
+	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving
 	_Obj:startRunAround(track("T1"))
-	local runAround = assert(_Obj:getRunAround("R1"))
+	local runAround = assert(_Obj:getRunAround("TME1"))
 	-- No route while the locomotive is being uncoupled.
 	wait(19)
 	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
@@ -161,23 +161,23 @@ T.test("the locomotive goes around its train step by step, with time before each
 	enter("T1", loco)
 	free("TW1")
 	_Obj:updateRunArounds()
-	assert(_Obj:getRunAround("R1") == nil and notifications[#notifications]:find("done", 1, true), notifications[#notifications])
-	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.R1 == nil, "the train must get a new plan, from the track it stands on")
+	assert(_Obj:getRunAround("TME1") == nil and notifications[#notifications]:find("done", 1, true), notifications[#notifications])
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train must get a new plan, from the track it stands on")
 	for _, id in ipairs(_Obj:getTrackList()) do
 		for _, listener in ipairs(track(id).monitoring.actions.busy or {}) do
 			assert(listener.params[1] ~= runAround, "the run-around still watches " .. id)
 		end
 	end
 	-- The locomotive has come back to T1 unnoticed by the train tracker, as it is still counted there. The train leaves to the west (7) now.
-	local head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
+	local head = assert(_Obj.trainTracker:getHead("TME1"), "no front of " .. "TME1")
 	assert(head.track == "T1" and head.from == "TW2" and head.tile.x == 9 and head.dir == 7, string.format("%s from %s", head.track, head.from))
 	-- The locomotive has gone through T2, another track of the station: the timetable has taken leaving it for leaving the station.
-	local timetable = _Obj:assertGetTimetable("R1")
+	local timetable = _Obj:assertGetTimetable("TME1")
 	assert(timetable.departureCandidate == nil and timetable.stationTrackID == "T1", "the train has not departed yet")
 	-- And it is seen leaving that way, at its departure time.
 	wait(30)
 	enter("TW1", loco)
-	head = assert(_Obj.trainTracker:getHead("R1"), "no front of " .. "R1")
+	head = assert(_Obj.trainTracker:getHead("TME1"), "no front of " .. "TME1")
 	assert(head.track == "TW1" and head.from == "T1", string.format("%s from %s", head.track, head.from))
 	assert(timetable.departureCandidate and timetable.departureCandidate.trackID == "T1", "the departure is from T1, when the train leaves it")
 end)
@@ -189,7 +189,7 @@ T.test("a train which has arrived from the other side is run around the other wa
 	free("TW2")
 	enter("T1", car1)
 	_Obj:startRunAround(track("T1"))
-	local runAround = assert(_Obj:getRunAround("R1"), notifications[1])
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
 	assert(runAround.moves[1].target == "TA" and runAround.moves[2].target == "TX" and runAround.moves[3].target == "T1")
 	assert(runAround.moves[1].start == "S_1W" and runAround.moves[2].start == "S_A" and runAround.moves[3].start == "S_X")
 end)
@@ -197,23 +197,23 @@ end)
 T.test("no run-around if the timetable does not have one at the station", function()
 	setUp(false)
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no run-around", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no run-around", 1, true), notifications[1])
 end)
 
 T.test("no run-around if the train does not stop at the station, as its departure time would not be waited for", function()
 	setUp(true, false)
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 	-- A stop without any stopping time is passed through as well.
 	setUp(true, 0)
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 end)
 
 T.test("a run-around at a station which is not in the timetable needs no mark there, and the locomotive is uncoupled by a command", function()
 	createStation(false)
 	-- The train goes from Start to Far, and waits at Station, e.g. as it cannot go on from there.
-	_Obj:addTimetable("R1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
+	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
 	enter("TW1", loco)
 	enter("T1", loco)
 	free("TW1")
@@ -221,55 +221,69 @@ T.test("a run-around at a station which is not in the timetable needs no mark th
 	enter("T1", car2)
 	commands, notifications = {}, {}
 	_Obj:startRunAround(track("T1"))
-	local runAround = assert(_Obj:getRunAround("R1"), notifications[1])
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
 	assert(runAround.uncouple and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
 end)
 
 T.test("the station of the run-around is marked with @ in the timetable for the simulator", function()
 	setUp()
-	local text = _Obj:assertGetTimetable("R1"):generateSimText()
+	local text = _Obj:assertGetTimetable("TME1"):generateSimText()
 	local _, marks = text:gsub("po,@", "")
 	assert(marks == 1, text)
 	setUp(false)
-	assert(not _Obj:assertGetTimetable("R1"):generateSimText():find("@", 1, true))
+	assert(not _Obj:assertGetTimetable("TME1"):generateSimText():find("@", 1, true))
 end)
 
 T.test("no run-around without a free way around the train", function()
 	setUp()
 	enter("T2", {name = "other", timetable = "none"})
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no free way around the train", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no free way around the train", 1, true), notifications[1])
 	assert(#commands == 0, "nothing must be uncoupled")
 end)
 
 T.test("no run-around on a track without a shunting target", function()
 	setUp()
 	-- The train is still entering its track.
-	enter("TW1", {name = "loco2", timetable = "R1"})
+	enter("TW1", {name = "loco2", timetable = "TME1"})
 	_Obj:startRunAround(track("TW1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("no shunting target", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no shunting target", 1, true), notifications[1])
 end)
 
 T.test("no run-around if the direction of the train is not known, or without a train", function()
 	setUp()
-	_Obj.trainTracker:forgetTrain("R1")
+	_Obj.trainTracker:forgetTrain("TME1")
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil and notifications[1]:find("direction", 1, true), notifications[1])
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("direction", 1, true), notifications[1])
 	_Obj:startRunAround(track("T2"))
 	assert(notifications[2]:find("no train with a timetable", 1, true), notifications[2])
+end)
+
+T.test("the locomotive couples to passenger cars with the air pipe and the heating, and to freight cars without", function()
+	createStation(true)
+	local RunAround = require("lua.RunAround")
+	local stations = {{name = "Start", stopTime = 1}, {name = "Station", travelTime = 10}}
+	_Obj:addTimetable("EIC1", {category = "EIC", stations = stations}, "10:00")
+	_Obj:addTimetable("ROJ1", {stations = stations}, "10:00")
+	local function couplers(id)
+		---@diagnostic disable-next-line: invisible
+		return RunAround(_Obj:assertGetSchematic("ST"), "T1", id):getCouplers()
+	end
+	assert(couplers("EIC1") == 99 and couplers("ROJ1") == 99, "passenger trains")
+	assert(couplers("TME1") == 3, "a freight train")
 end)
 
 T.test("a stopped run-around does nothing more, and the train is not dispatched during one", function()
 	setUp()
 	_Obj:startRunAround(track("T1"))
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), {id = "R1", stations = {}})
+	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), {id = "TME1", stations = {}})
 	local stepped = false
 	train.dispatchStep = function() stepped = true end
 	train:dispatch()
 	assert(not stepped, "the train must not be dispatched during its run-around")
 	_Obj:stopRunAround(track("T1"))
-	assert(_Obj:getRunAround("R1") == nil)
+	assert(_Obj:getRunAround("TME1") == nil)
 	train:dispatch()
 	assert(stepped)
 end)
