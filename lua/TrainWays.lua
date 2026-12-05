@@ -96,7 +96,7 @@ function TrainWays.getMapPath(timetable, schematic, exitIn)
     local candidates = TrainWays.getFinalTileCandidates(timetable, target)
     for i = 1, #candidates + 1 do
         local pathfinder = MapPathfinder(schematic, target)
-        pathfinder:setSpeed(timetable:getMaxSpeed())
+        pathfinder:setTrain(timetable)
         pathfinder:setInboundExit(exitIn)
         pathfinder:setTargetTile(candidates[i])
         local path = pathfinder:findPath()

@@ -10,6 +10,10 @@ local DIRECTION_CHANGE_COST = 5 * 60
 local DIRECTION_CHANGE_COST_ONE_WAY = 20 * 60
 ---The extra cost of going on the track of the opposite direction (W24), in seconds.
 local OPPOSITE_TRACK_COST = 5 * 60
+---How many times longer a way through a schematic counts for a train on the tracks of the other kind: a regional train
+---on long-distance tracks, or another train on suburban ones (see `Tile.warpSuburban`). A factor rather than a fixed cost,
+---so that where there are no tracks of the train's kind, all the ways count the same and the fastest one is still taken.
+local OTHER_TRACKS_FACTOR = 3
 
 ---Returns whether a way can lead through the given exit of the given schematic: an exit of a schematic where routes are set needs a track,
 ---as the routes lead to it and the plans of the trains coming through it start from it (see `SchematicIndex:checkExits()`).
@@ -43,6 +47,8 @@ function MapPathfinder:new(start, target)
     self.targetTile = nil -- More precise information for the pathfinder
     ---The maximum speed of the train, in km/h, see `:setSpeed()`.
     self.speed = 160
+    ---Whether the train takes the suburban tracks, see `:setSuburban()`.
+    self.suburban = false
     self.mode = PathMode.TRAIN
     self.electrified = false
     self.bidirectional = true
@@ -123,6 +129,20 @@ end
 ---@param speed number The speed.
 function MapPathfinder:setSpeed(speed)
     self.speed = speed
+end
+
+---Sets whether the train takes the suburban tracks (see `Tile.warpSuburban`), as a regional train does, or the long-distance ones.
+---A way on the tracks of the other kind is taken only if it is faster even though it counts `OTHER_TRACKS_FACTOR` times longer.
+---@param suburban boolean Whether the train takes the suburban tracks.
+function MapPathfinder:setSuburban(suburban)
+    self.suburban = suburban
+end
+
+---Sets the speed and the kind of tracks of the given train, see `:setSpeed()` and `:setSuburban()`.
+---@param timetable Timetable The timetable of the train.
+function MapPathfinder:setTrain(timetable)
+    self:setSpeed(timetable:getMaxSpeed())
+    self:setSuburban(timetable:isRegional())
 end
 
 ---Sets the dispatching mode for this MapPathfinder. This affects the possible paths and the displayed signal.
@@ -223,15 +243,19 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         if nextTile and nextSchematic and nextExit and isExitUsable(tile, schematic) and isExitUsable(nextTile, nextSchematic) then
             passable, reverses = self:canPassSchematic(schematic, exitIn, exit)
         end
-        if passable and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
+        if passable and nextTile and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
             -- For each neighbor schematic that exists, make a new entry to fill stuff into.
             local nextEntry = {
                 cost = {base = entry.cost.base, total = nil},
                 explored = false,
                 prev = {schematic = schematic, exit = exitIn, exitOut = exit}
             }
-            -- Add the time needed to go through this schematic.
-            nextEntry.cost.base = nextEntry.cost.base + self:getPassingTime(schematic, exitIn, exit)
+            -- Add the time needed to go through this schematic. The exit leads to suburban tracks if either of its arrows says so.
+            local time = self:getPassingTime(schematic, exitIn, exit)
+            if (tile.warpSuburban or nextTile.warpSuburban) ~= self.suburban then
+                time = time * OTHER_TRACKS_FACTOR
+            end
+            nextEntry.cost.base = nextEntry.cost.base + time
             -- Penalize for going in the opposite direction (W24)
             if tile.targetW24 then
                 nextEntry.cost.base = nextEntry.cost.base + OPPOSITE_TRACK_COST

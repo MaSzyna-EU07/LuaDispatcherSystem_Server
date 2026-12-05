@@ -51,6 +51,7 @@ T.test("priority comes from the category, or the first letter of the number if t
 	end
 	assert(priority("X1", "EIC") == 3 and priority("X1", "tlk") == 3 and priority("X1", "OS") == 2)
 	assert(priority("EIE1151", nil) == 3 and priority("ROJ1", "XYZ") == 2 and priority("TMS1", nil) == 1)
+	assert(Timetable("ROJ1"):isRegional() and not Timetable("EIE1151"):isRegional() and not Timetable("TMS1"):isRegional(), "the regional trains")
 end)
 
 T.test("maximum speed is the last one up to the current station, else the next one, else a default", function()

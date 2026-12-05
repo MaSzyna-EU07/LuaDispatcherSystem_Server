@@ -130,7 +130,7 @@ local function mapSetup(reachable)
 	local target = {shortcut = "T", index = {getExits = function() return {} end, stations = {}}}
 	local start = {shortcut = "S"}
 	local function exitTile(id, warpID)
-		return {warpID = id, getWarpDestination = function() return {schematic = target, warpID = warpID} end}
+		return {warpSuburban = false, warpID = id, getWarpDestination = function() return {warpSuburban = false, schematic = target, warpID = warpID} end}
 	end
 	local exits = {W = exitTile("W", "T_E"), E = exitTile("E", "T_W")}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, getTrack = function() return nil end}
@@ -174,9 +174,9 @@ end)
 local function reverseSetup(middleCount)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
-		return {warpID = id, getWarpDestination = function() return destination end}
+		return {warpSuburban = false, warpID = id, getWarpDestination = function() return destination end}
 	end
-	local destination = {schematic = target, warpID = "T_W"}
+	local destination = {warpSuburban = false, schematic = target, warpID = "T_W"}
 	for i = middleCount, 1, -1 do
 		local middle = {shortcut = "M" .. i}
 		local exits = {out = exitTile("out", destination)}
@@ -185,10 +185,10 @@ local function reverseSetup(middleCount)
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
 			assertGetRoutingInfo = function() return {traversable = true} end,
 		}
-		destination = {schematic = middle, warpID = "in"}
+		destination = {warpSuburban = false, schematic = middle, warpID = "in"}
 	end
 	local start = {shortcut = "S"}
-	local exits = {W = exitTile("W", {schematic = target, warpID = "T_E"}), E = exitTile("E", destination)}
+	local exits = {W = exitTile("W", {warpSuburban = false, schematic = target, warpID = "T_E"}), E = exitTile("E", destination)}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
 	start.doesPathExist = function(_, tiles, mode, head, allowReverse)
 		return tiles[2].warpID == "E" or (allowReverse == true and tiles[2].warpID == "W")
@@ -201,10 +201,10 @@ end
 local function exitTrackSetup(sTrack, tTrack, controllable)
 	local target = {shortcut = "T", index = {getExits = function() return {} end, hasControllableSemaphores = controllable.T}}
 	local function exitTile(id, trackID, destination)
-		return {warpID = id, trackID = trackID, getWarpDestination = function() return destination end}
+		return {warpSuburban = false, warpID = id, trackID = trackID, getWarpDestination = function() return destination end}
 	end
 	local middle = {shortcut = "M"}
-	local middleExits = {out = exitTile("out", "m_out", {schematic = target, warpID = "T_E", trackID = "t_e"})}
+	local middleExits = {out = exitTile("out", "m_out", {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})}
 	middle.index = {
 		getExits = function() return middleExits end,
 		getExit = function(_, id) return id == "in" and {warpID = "in", trackID = "m_in"} or middleExits[id] end,
@@ -212,8 +212,8 @@ local function exitTrackSetup(sTrack, tTrack, controllable)
 	}
 	local start = {shortcut = "S"}
 	local exits = {
-		W = exitTile("W", sTrack, {schematic = target, warpID = "T_W", trackID = tTrack}),
-		E = exitTile("E", "s_e", {schematic = middle, warpID = "in", trackID = "m_in"}),
+		W = exitTile("W", sTrack, {warpSuburban = false, schematic = target, warpID = "T_W", trackID = tTrack}),
+		E = exitTile("E", "s_e", {warpSuburban = false, schematic = middle, warpID = "in", trackID = "m_in"}),
 	}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, hasControllableSemaphores = controllable.S}
 	return start, target
@@ -235,7 +235,7 @@ end)
 local function speedSetup()
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
-		return {warpID = id, trackID = id, getWarpDestination = function() return destination end}
+		return {warpSuburban = false, warpID = id, trackID = id, getWarpDestination = function() return destination end}
 	end
 	local function middle(name, speeds, destination)
 		local schematic = {shortcut = name}
@@ -245,11 +245,11 @@ local function speedSetup()
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
 			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
 		}
-		return {schematic = schematic, warpID = "in", trackID = name}
+		return {warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
 	end
-	local m3 = middle("M3", {math.huge}, {schematic = target, warpID = "T_E", trackID = "t_e"})
+	local m3 = middle("M3", {math.huge}, {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
 	local m2 = middle("M2", {math.huge}, m3)
-	local m1 = middle("M1", {40}, {schematic = target, warpID = "T_W", trackID = "t_w"})
+	local m1 = middle("M1", {40}, {warpSuburban = false, schematic = target, warpID = "T_W", trackID = "t_w"})
 	local start = {shortcut = "S"}
 	local exits = {W = exitTile("W", m1), E = exitTile("E", m2)}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
@@ -267,6 +267,47 @@ T.test("MapPathfinder: the fastest way is taken, by the speed limits of the sect
 	assert(exitFor(160) == "E", "through two schematics without a limit")
 	-- At 40 km/h: 117 s through M1, and 2 x 117 s through M2 and M3.
 	assert(exitFor(40) == "W", "the limit does not slow down a slow train")
+end)
+
+---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has 2 sections, on the suburban tracks
+---when `markOn` is "M1" (its exit to T says so) or "T" (the exit of T it leads to says so), and the exit E leading to T through
+---the schematic M2, whose way has 1 section, on long-distance tracks.
+local function suburbanSetup(markOn)
+	local target = {shortcut = "T", index = {getExits = function() return {} end}}
+	local function exitTile(id, destination, suburban)
+		return {warpID = id, trackID = id, warpSuburban = suburban == true, getWarpDestination = function() return destination end}
+	end
+	local function middle(name, sections, destination, suburban)
+		local schematic = {shortcut = name}
+		local exits = {out = exitTile("out", destination, suburban)}
+		local speeds = {}
+		for i = 1, sections do speeds[i] = math.huge end
+		schematic.index = {
+			getExits = function() return exits end,
+			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
+			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
+		}
+		return {warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
+	end
+	local m1 = middle("M1", 2, {schematic = target, warpID = "T_W", trackID = "t_w", warpSuburban = markOn == "T"}, markOn == "M1")
+	local m2 = middle("M2", 1, {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
+	local start = {shortcut = "S"}
+	local exits = {W = exitTile("W", m1), E = exitTile("E", m2)}
+	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
+	return start, target
+end
+
+T.test("MapPathfinder: a regional train takes the suburban tracks, and the other trains the long-distance ones, unless the other way is much faster", function()
+	local function exitFor(markOn, regional)
+		local start, target = suburbanSetup(markOn)
+		local mp = MapPathfinder(start, target)
+		mp:setTrain({getMaxSpeed = function() return 160 end, isRegional = function() return regional end})
+		return assert(mp:findPath())[1].exitOut
+	end
+	-- At 160 km/h: about 58 s through M1 and 29 s through M2, which count 3 times longer on the tracks of the other kind.
+	assert(exitFor("M1", true) == "W" and exitFor("T", true) == "W", "the regional train on the suburban tracks, marked on either arrow")
+	assert(exitFor("M1", false) == "E", "the other train on the long-distance tracks")
+	assert(exitFor(nil, true) == "E" and exitFor(nil, false) == "E", "without suburban tracks, the fastest way for both")
 end)
 
 T.test("MapPathfinder: a direction change at the start costs 5 minutes, or 20 for a train which is not bidirectional", function()
@@ -293,7 +334,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
-		local timetable = {getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, stations = {{name = "Here"}, {name = "Final"}}}
+		local timetable = {getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
 end)
@@ -310,7 +351,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
-		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
+		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
 		return DispatcherTrain(start, timetable), exits
 	end
 	-- Track 1 cannot be reached at all, track 2 only through exit W, which leads to T_E.
