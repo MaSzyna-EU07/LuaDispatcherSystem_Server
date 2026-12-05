@@ -48,6 +48,7 @@ local function reset()
 			isStop = function(self) return self.stop end,
 			showsOnlySubstitute = function() return false end,
 			setW24 = function() end,
+			setW26 = function() end,
 			setSpeed = function(self) self.stop = false; self.cleared = self.cleared + 1 end,
 		}
 	end

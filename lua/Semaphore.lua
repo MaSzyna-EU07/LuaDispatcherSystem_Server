@@ -33,6 +33,9 @@ function Semaphore:new(id, data)
 	self.sentNextSpeed = nil
 	---@type boolean
 	self.w24 = false
+	---The tracks the route from this semaphore leads to out of the schematic, shown by the W26 sign, see `Itinerary.w26`.
+	---@type boolean?
+	self.w26 = nil
 
 	---@type table<Track, true>
 	self.reservedTracks = {} -- A list of tracks this Semaphore has reserved for itself.
@@ -283,12 +286,14 @@ function Semaphore:stop()
 		return
 	end
 	self.w24 = false
+	self.w26 = nil
 	self:setSpeed(self:getStopSpeed())
 end
 
 ---Dims the semaphore so that no signal is displayed on it at all.
 function Semaphore:dim()
 	self.w24 = false
+	self.w26 = nil
 	self:setSpeed(Speed.DIM)
 end
 
@@ -297,6 +302,14 @@ end
 ---@param w24 boolean Czy ma być wyświetlony wskaźnik W24.
 function Semaphore:setW24(w24)
 	self.w24 = w24
+end
+
+---Sets the tracks the route from this semaphore leads to out of the schematic, shown by the W26 sign on the next call of `:setSpeed()`,
+---if the semaphore has one: `<semaphore>w26_p` for suburban tracks, `<semaphore>w26_d` for long-distance ones, `<semaphore>w26_off` when the route does not lead
+---out of the schematic. The sign goes off on `:stop()`.
+---@param w26 boolean? `true` for suburban tracks, `false` for long-distance ones, `nil` if the route does not lead out of the schematic.
+function Semaphore:setW26(w26)
+	self.w26 = w26
 end
 
 ---Returns the stop speed, `Ms1` if this is a shunting semaphore, or `S1` otherwise.
@@ -410,6 +423,8 @@ function Semaphore:refreshSim()
 	_API:eventDispatch(string.lower(self.id) .. "_" .. self.image)
 	-- W24
 	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w24 and "_w24" or "_w24off"))
+	-- W26
+	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w26 == nil and "w26_off" or self.w26 and "w26_p" or "w26_d"))
 	-- W21
 	if not _IsSpeedStopIsh(speed) and speed ~= 40 and speed ~= 60 and speed ~= 100 and speed ~= math.huge then
 		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_" .. math.floor(speed / 10))
