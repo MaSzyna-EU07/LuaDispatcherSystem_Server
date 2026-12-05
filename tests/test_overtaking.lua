@@ -376,6 +376,43 @@ T.test("a slow train waits in front of the station for a faster train standing o
 	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "ROJ5", "steps: " .. #train.steps)
 end)
 
+T.test("a slow train waits on another side track if the one picked is taken before it comes, or goes on if there is none", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4", "track 4 first")
+	-- Another train takes track 4 before the route to it is set.
+	_Obj:assertGetTrack("T4").occupied = true
+	train:dispatch()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "2" and train.steps[2].hold.by == "EIC1", "track 2 instead")
+	assert(train.step == 2 and _Obj:assertGetTrack("T2").reserved, "the route to track 2 is not set")
+	-- Both are taken before the route is set: the fast train comes behind the slow one, which goes on, not to hold it up in front of the station.
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	train = registerSlow()
+	_Obj:assertGetTrack("T4").occupied = true
+	_Obj:assertGetTrack("T2").occupied = true
+	train:dispatch()
+	assert(#train.steps == 2 and not train.steps[1].hold and train.step == 2, "steps: " .. #train.steps .. ", step " .. train.step)
+	assert(notifications[#notifications]:find("no side track is free", 1, true), notifications[#notifications])
+end)
+
+T.test("a slow train waits in front of the station if its side track is taken before it comes, when the fast train comes through another exit", function()
+	setup(160)
+	place("TMS1", "L3", "L2")
+	place("EIC1", "K1")
+	-- As if the way from W2 did not go over the switches of the way to track 4.
+	_Obj:assertGetSchematic("ST").index.routingInfo.W2.E.tracks = {SB = true, T2 = true}
+	local train = registerSlow()
+	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4", "track 4 first")
+	_Obj:assertGetTrack("T4").occupied = true
+	train:dispatch()
+	assert(#train.steps == 2 and train.steps[1].hold and train.steps[1].hold.by == "EIC1" and train.step == 1, "steps: " .. #train.steps)
+	assert(not _Obj:assertGetTrack("SA").reserved, "a route is set before the fast train has passed")
+end)
+
 T.test("a train behind is let through if it would come within 2 block sections of the slow one, not only if it would catch up", function()
 	-- With 75 km/h, the fast train is only a little faster, and would not catch up before Fin, but it would come within 2 block sections.
 	setup(75)
