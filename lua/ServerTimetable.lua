@@ -121,8 +121,9 @@ function ServerTimetable:sendProgressChanges(snapshot)
     end
 end
 
----Executed when a train with this timetable enters the specified track by its ID.
----In practice, this is the vehicle with the driver, i.e. the front of the train in most cases.
+---Executed when the front of the train with this timetable enters the specified track by its ID, see `TrainTracker:onVehicleEnter()`.
+---The front of the train is the vehicle with the driver, the only one with the name of the train, which is in front in most cases.
+---It is also counted on a track which is occupied already, e.g. by the cars the train couples to.
 ---
 ---Arrivals are marked when the train enters a track of its next station. Departures are marked in two stages, so that
 ---a locomotive moving away from its train (e.g. a locomotive change or running around the train) does not mark one:
@@ -133,7 +134,7 @@ end
 ---While the locomotive is running around the train, nothing is marked: it only moves around the station,
 ---also through its other tracks, and it comes back to the track its cars keep occupied, so that track does not become busy again.
 ---@param trackID string The track ID.
-function ServerTimetable:onTrackBusy(trackID)
+function ServerTimetable:onFrontEntered(trackID)
     if _Obj:getRunAround(self.id) then
         return
     end
@@ -269,8 +270,12 @@ end
 ---Executed when the station track of the departure candidate is freed.
 ---@private
 function ServerTimetable:onDepartureTrackFree()
-    -- A timetable issued again replaces this one, which may still be listening.
-    if not self.departureCandidate or _Obj:getTimetable(self.id) ~= self then
+    if _Obj:getTimetable(self.id) ~= self then
+        -- A timetable issued again replaces this one, which stops listening, as it would on every later freeing of the track.
+        self:dropDepartureCandidate()
+        return
+    end
+    if not self.departureCandidate then
         return
     end
     local snapshot = self:getProgressSnapshot()

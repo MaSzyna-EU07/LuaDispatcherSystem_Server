@@ -91,13 +91,6 @@ function Track:busy()
 		self:shutSemaphore()
 		self:setSemaphore()
 	end
-	-- Check if there's any train on now busy track and ping its timetable.
-	-- This is done for the purposes of counting train entering/leaving the station!
-	local timetableID = self:getTimetable()
-	local timetable = timetableID and _Obj:getTimetable(timetableID)
-	if timetable then
-		timetable:onTrackBusy(self.id)
-	end
 	self:call("busy")
 end
 
@@ -204,13 +197,19 @@ end
 ---@param vehicle TDynamicObject* The vehicle to be added to this track.
 function Track:addVehicle(vehicle)
 	-- Before the vehicle is counted, so that the tracker can tell whether the train has just entered this track.
-	_Obj.trainTracker:onVehicleEnter(self, vehicle)
+	local frontOf = _Obj.trainTracker:onVehicleEnter(self, vehicle)
 	self.vehicles[vehicle] = (self.vehicles[vehicle] or 0) + 1
 	_Com.incTrackVehicle(self.id, tostring(vehicle))
 	-- The timetable of a vehicle can change at any time (e.g. a new one is issued), so check it each time the vehicle moves.
 	local timetableID = _API:trainGetName(vehicle)
 	_Com.setVehicleTimetable(tostring(vehicle), not _IsNoTimetableName(timetableID) and timetableID or nil)
 	self:say("Added vehicle " .. tostring(vehicle) .. ", now " .. tostring(self.vehicles[vehicle]))
+	-- The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already,
+	-- e.g. by the cars it couples to, or by the rear of the train in front.
+	local timetable = frontOf and _Obj:getTimetable(frontOf)
+	if timetable then
+		timetable:onFrontEntered(self.id)
+	end
 end
 
 ---Removes the specified vehicle from this track.

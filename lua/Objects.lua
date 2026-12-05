@@ -60,8 +60,9 @@ function Objects:addBlockade(id, data)
         oldBlockade:destroy()
     end
     local blockade = Blockade(id, data)
-    if oldBlockade and blockade.bidirectional then
-        blockade.direction = oldBlockade.direction
+    if oldBlockade then
+        -- Also tells the client, which knows the blockade as a new one, with the default direction.
+        blockade:setDirection(oldBlockade.direction)
     end
     return self.blockades:set(id, blockade)
 end

@@ -84,9 +84,9 @@ local data = {category = "ROJ", stations = {
 Timetable("ROJ1", data, "10:30")
 local timetable = Timetable("ROJ1", data, "10:30") -- issued again: must reset, not duplicate
 _CurrentTime = Time.hm(10, 32)
-timetable:onTrackBusy("line1")
+timetable:onFrontEntered("line1")
 _CurrentTime = Time.hm(10, 37)
-timetable:onTrackBusy("st_kotun")
+timetable:onFrontEntered("st_kotun")
 serverCom.setVehicleTimetable("veh1", "ROJ1")
 serverCom.setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
 serverCom.nextTick()

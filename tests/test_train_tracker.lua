@@ -43,6 +43,7 @@ _Obj = {
 	getTrack = function() return clearTrack end,
 	getSwitch = function() return nil end,
 	getSemaphore = function() return nil end,
+	getTimetable = function() return nil end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
 
@@ -177,6 +178,34 @@ T.test("Track:addVehicle feeds the tracker before counting the vehicle", functio
 	t2:addVehicle(v)
 	assert(head("R6") == "B 4 3" and t2.vehicles[v] == 2, head("R6"))
 	trackObjects.A, trackObjects.B = trackStandIn("A"), trackStandIn("B")
+end)
+
+T.test("the timetable is told when the front of its train enters a track, also one occupied already, and so is each train on a track", function()
+	reset()
+	_Com = setmetatable({}, {__index = function() return function() end end})
+	---@diagnostic disable-next-line: duplicate-set-field
+	_API.eventCreate = function() end
+	local Track = require("lua.Track")
+	local entered = {}
+	local getTimetable = _Obj.getTimetable
+	_Obj.getTimetable = function(_, id) return {onFrontEntered = function(_, trackID) table.insert(entered, id .. ":" .. trackID) end} end
+	local t1, t2 = Track("A"), Track("B")
+	trackObjects.A, trackObjects.B = t1, t2
+	-- Cars without a driver stand on track B, which is occupied already.
+	t2:addVehicle({})
+	t2.occupied = true
+	local loco, other = {timetable = "R7"}, {timetable = "R8"}
+	t1:addVehicle(loco)
+	_Ticks = 1
+	t2:addVehicle(loco)
+	t2:addVehicle(loco)
+	-- Another train comes to the same track.
+	t1:addVehicle(other)
+	_Ticks = 2
+	t2:addVehicle(other)
+	_Obj.getTimetable = getTimetable
+	trackObjects.A, trackObjects.B = trackStandIn("A"), trackStandIn("B")
+	assert(table.concat(entered, ",") == "R7:A,R7:B,R8:A,R8:B", table.concat(entered, ","))
 end)
 
 T.test("the simulator is asked about the vehicles of a track in the same order each time, whatever order they have entered it in", function()

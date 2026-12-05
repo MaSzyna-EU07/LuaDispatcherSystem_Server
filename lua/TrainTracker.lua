@@ -63,12 +63,14 @@ function TrainTracker:new()
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
+---Returns the timetable ID of the train whose front has entered the track, if it has, or `nil`.
 ---@param track Track The track.
 ---@param vehicle TDynamicObject* The vehicle.
+---@return string?
 function TrainTracker:onVehicleEnter(track, vehicle)
     if track.vehicles[vehicle] then
         -- The vehicle is on this track already: another of its axles, or an axle moving between the parts of this track.
-        return
+        return nil
     end
     local entries = self.vehicleTracks[vehicle] or {}
     self.vehicleTracks[vehicle] = entries
@@ -87,7 +89,9 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     if timetableID and not self:isTrainOnTrack(timetableID, track, vehicle) then
         self.heads[timetableID] = {track = track.id, from = from and from.track}
         _Log.write(string.format("[TRAIN TRACKER] %s: front on %s, from %s", timetableID, track.id, from and from.track or "unknown"), Severity.INFO)
+        return timetableID
     end
+    return nil
 end
 
 ---Updates the train data when the last axle of a vehicle has left a track, or the track has been freed.

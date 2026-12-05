@@ -71,12 +71,12 @@ _Obj = {
 -- The line tracks are not on the schematic of the stations.
 _MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}
 _CurrentTime = Time.hm(10, 32)
-tt:onTrackBusy("line1") -- leaves the first station
+tt:onFrontEntered("line1") -- leaves the first station
 check("departure from the first stop", take(), exp(0x32, 0x00, 0x01, 0x01, 0xFF, 0xFF, 0xFF, 0x00, 0x94, 0x20, 0x33, 0x00, 0x01, 0x02))
-tt:onTrackBusy("line2") -- nothing changes
+tt:onFrontEntered("line2") -- nothing changes
 check("no changes, nothing sent", take(), "")
 _CurrentTime = Time.hm(10, 37)
-tt:onTrackBusy("st_kotun") -- arrives at the final stop
+tt:onFrontEntered("st_kotun") -- arrives at the final stop
 check("arrival at the final stop", take(), exp(0x32, 0x00, 0x01, 0x02, 0x00, 0x95, 0x4C, 0xFF, 0xFF, 0xFF))
 
 -- Re-issued timetable keeps its ID and resets the stops

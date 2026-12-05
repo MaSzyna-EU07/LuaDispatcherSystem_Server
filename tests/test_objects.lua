@@ -240,6 +240,25 @@ T.test("a bidirectional blockade keeps its direction when it is generated again"
 	assert(objects:addBlockade("B3", data).direction == BlockadeDirection.BACKWARD)
 end)
 
+T.test("a blockade generated again tells the client the direction it keeps, and its blocks go from the end backwards", function()
+	local objects = Objects()
+	local tracks = {Track("BT4"), Track("BT5")}
+	local function data()
+		return {type = "sbl", bidirectional = true, blocks = {{track = tracks[1]}, {track = tracks[2]}}}
+	end
+	objects:addBlockade("B4", data()):setDirection(BlockadeDirection.BACKWARD)
+	local setBlockade = _Com.setBlockade
+	local sent = nil
+	_Com.setBlockade = function(id, direction) sent = id .. ":" .. tostring(direction) end
+	local new = objects:addBlockade("B4", data())
+	_Com.setBlockade = setBlockade
+	assert(sent == "B4:" .. tostring(BlockadeDirection.BACKWARD), tostring(sent))
+	local freed = {}
+	new.freeBlock = function(_, i) table.insert(freed, i) end
+	new:init()
+	assert(table.concat(freed, ",") == "2,1", "from the end backwards: " .. table.concat(freed, ","))
+end)
+
 -------------------------------------------------- File helpers
 T.test("saveFile/loadFile do not change the default io handles", function()
 	local before_in, before_out = io.input(), io.output()

@@ -65,7 +65,7 @@ end
 local function enter(t, trackID, h, m)
 	_CurrentTime = Time.hm(h, m)
 	tracks[trackID].occupied = true
-	t:onTrackBusy(trackID)
+	t:onFrontEntered(trackID)
 end
 ---The given track is freed at the given time.
 local function free(trackID, h, m)
@@ -157,6 +157,23 @@ T.test("a timetable issued again ignores the departure of the old one", function
 	timetable("R7", {"X", "Y"})
 	free("pX", 10, 7)
 	assert(departure(old, 1) == "-")
+end)
+
+T.test("a timetable issued again stops the old one from listening to the freed track", function()
+	reset()
+	local old = timetable("R9", {"X", "Y"})
+	enter(old, "pX", 10, 0)
+	enter(old, "sw", 10, 5)
+	enter(old, "l1", 10, 6)
+	timetable("R9", {"X", "Y"})
+	free("pX", 10, 7)
+	local listening = 0
+	for _, entry in ipairs(tracks.pX.monitoring.actions.free or {}) do
+		if entry.params[1] == old then
+			listening = listening + 1
+		end
+	end
+	assert(listening == 0, "the old timetable still listens")
 end)
 
 T.test("other listeners of the freed track are still called", function()

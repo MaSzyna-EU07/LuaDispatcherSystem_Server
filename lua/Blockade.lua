@@ -48,19 +48,28 @@ function Blockade:destroy()
     _Log.write("Destroyed blockade: " .. self.id, Severity.INFO)
 end
 
----Initializes the blockade state.
+---Initializes the blockade state, see `:updateBlocks()`.
 function Blockade:init()
 	_Log.write("Initializing blockade: " .. self.id, Severity.INFO)
-    for i, block in ipairs(self.blocks) do
-        if block.track.occupied then
-            -- If the track is occupied at start, mark it as pre-occupied.
-            self:occupyBlock(i)
+    self:updateBlocks()
+	_Log.write("Initialized blockade: " .. self.id, Severity.SUCCESS)
+end
+
+---Marks each block of this blockade as occupied or free, as its track is, so that its semaphores show the signals of the direction.
+---The blocks are gone through from the first one for the forward direction, and from the last one otherwise: when dimming
+---the semaphores back to front, the semaphore behind schedules itself to show S5 just before it is dimmed itself, and in the events
+---of MaSzyna, S5 - unlike the dimming (`_uszk`) - has a small delay, so the semaphore would show S5 after all.
+---@private
+function Blockade:updateBlocks()
+    local count = #self.blocks
+    for i = 1, count do
+        local n = self.direction == BlockadeDirection.FORWARD and i or count + 1 - i
+        if self.blocks[n].track.occupied then
+            self:occupyBlock(n)
         else
-            -- Else, mark it as free to display a clear signal on the semaphores.
-            self:freeBlock(i)
+            self:freeBlock(n)
         end
     end
-	_Log.write("Initialized blockade: " .. self.id, Severity.SUCCESS)
 end
 
 ---Sends an information about this blockade to the log.
@@ -135,20 +144,7 @@ function Blockade:setDirection(direction)
     self:say("Switching direction to " .. (direction == BlockadeDirection.BACKWARD and "N" or (direction == BlockadeDirection.FORWARD and "P" or "-")), Severity.INFO)
     self.direction = direction
     self:refreshSim()
-    -- Reset all semaphores to the other direction.
-    -- The direction in which we update the semaphores is crucial, because when dimming semaphores back to front,
-    -- the semaphore behind schedules itself to display an S5 signal just before it is dimmed itself.
-    -- However, in the MaSzyna events, the S5 event - unlike the dim (_uszk) event - has a small delay.
-    -- This means that the semaphore is dimmed at first, but shortly afterwards it starts displaying the S5 signal.
-    if direction == BlockadeDirection.FORWARD then
-        for i = 1, #self.blocks do
-            self:freeBlock(i)
-        end
-    else
-        for i = #self.blocks, 1, -1 do
-            self:freeBlock(i)
-        end
-    end
+    self:updateBlocks()
 end
 
 ---Sends the current blockade state to the log.
