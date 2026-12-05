@@ -112,7 +112,7 @@ local COM_COMMANDS = {
 		end
 	},
 	tc = {
-		description = "Sends a command to the train on a track.",
+		description = "Sends a command to the driver of the train on a track, if it is the only train with a driver there.",
 		parameters = {
 			{name = "track", type = "track"},
 			{name = "str", type = "string"},
@@ -124,7 +124,10 @@ local COM_COMMANDS = {
 		---@param num1 number The first number.
 		---@param num2 number The second number.
 		execute = function(track, str, num1, num2)
-			track:sendCommand(str, num1, num2)
+			local sent, problem = track:sendCommand(str, num1, num2)
+			if not sent then
+				com.notify(string.format("Command `%s` not sent: %s", str, problem), NotificationColor.RED)
+			end
 		end
 	},
 	ob = {
@@ -258,7 +261,7 @@ local COM_COMMANDS = {
 		end
 	},
 	ttd = {
-		description = "Generates a timetable and gives it to the train on the given track. Timetable data is in stringified JSON.",
+		description = "Generates a timetable and gives it to the train on the given track, if it is the only train with a driver there. Timetable data is in stringified JSON.",
 		parameters = {
 			{name = "track", type = "track"},
 			{name = "number", type = "string"},
@@ -270,7 +273,10 @@ local COM_COMMANDS = {
 		---@param time string The starting timetable time, e.g. `"10:30"`.
 		---@param data table The timetable data.
 		execute = function(track, number, time, data)
-			track:setTimetable(number, data, time)
+			local sent, problem = track:setTimetable(number, data, time)
+			if not sent then
+				com.notify(string.format("Timetable %s not given: %s", number, problem), NotificationColor.RED)
+			end
 		end
 	}
 }

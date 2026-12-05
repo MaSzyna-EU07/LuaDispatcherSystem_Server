@@ -233,18 +233,50 @@ function Track:removeVehicle(vehicle)
 	end
 end
 
----Sends a command to the train which is on the track.
+---Returns the vehicle with the driver of a train on this track: of the train with the given timetable ID, or, without one,
+---of the only train with a driver on this track. Only the vehicle with the driver has the name of its train (`trainGetName()`),
+---the cars have none, and each train has one driver. Returns `nil` and the reason if there is no such vehicle, or if there is
+---more than one train with a driver on this track and no timetable ID tells which one: a command given to all of them would
+---e.g. uncouple the locomotive of another train, or give two trains the same timetable.
+---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
+---@return TDynamicObject*?, string?
+function Track:findDriver(timetableID)
+	local drivers, names = {}, {}
+	for i, vehicle in ipairs(self:getVehicles()) do
+		local name = _API:trainGetName(vehicle)
+		if name and (not timetableID or name == timetableID) then
+			table.insert(drivers, vehicle)
+			table.insert(names, _IsNoTimetableName(name) and "a train without a timetable" or name)
+		end
+	end
+	if #drivers == 0 then
+		if timetableID then
+			return nil, string.format("train %s has no driver on track %s", timetableID, self.id)
+		end
+		return nil, string.format("there is no train with a driver on track %s", self.id)
+	end
+	if #drivers > 1 and not timetableID then
+		return nil, string.format("there are %d trains with a driver on track %s (%s): give the command on a track where only one of them is", #drivers, self.id, table.concat(names, ", "))
+	end
+	return drivers[1]
+end
+
+---Sends a command to the driver of a train on this track, see `:findDriver()`: of the train with the given timetable ID,
+---or of the only train with a driver on this track. Returns whether it has been sent, and the reason if not.
 ---@param str string The command string.
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
-function Track:sendCommand(str, num1, num2)
-	self:say(string.format("Sending command: %s %s %s", str, num1, num2), Severity.INFO)
-	local sent = 0
-	for i, vehicle in ipairs(self:getVehicles()) do
-		_API:dynobjCommand(vehicle, {str = str, num1 = num1, num2 = num2})
-		sent = sent + 1
+---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
+---@return boolean, string?
+function Track:sendCommand(str, num1, num2, timetableID)
+	local driver, problem = self:findDriver(timetableID)
+	if not driver then
+		self:say(string.format("Command %s %s %s not sent: %s", str, num1, num2, problem), Severity.ERROR)
+		return false, problem
 	end
-	self:say("Sent to " .. sent .. " vehicles!", Severity.SUCCESS)
+	self:say(string.format("Sending command: %s %s %s", str, num1, num2), Severity.INFO)
+	_API:dynobjCommand(driver, {str = str, num1 = num1, num2 = num2})
+	return true
 end
 
 ---Returns the timetable name of the train on this track, or `nil` if nothing is there.
@@ -270,14 +302,24 @@ function Track:getTimetables()
 	return _Utils.tableGetSortedKeys(names)
 end
 
----Generates and sends a new timetable to the train on this track.
+---Generates and sends a new timetable to the only train with a driver on this track, see `:findDriver()`.
+---Returns whether it has been sent, and the reason if not. The timetable is not created then, so that no train is left
+---with a timetable it has not got.
 ---@param number string The full train number, e.g. `"ROJ55101"`.
 ---@param data table The timetable data.
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
+---@return boolean, string?
 function Track:setTimetable(number, data, startTime)
+	local driver, problem = self:findDriver()
+	if not driver then
+		self:say(string.format("Timetable %s not given: %s", number, problem), Severity.ERROR)
+		return false, problem
+	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
 	timetable:exportSim()
-	self:sendCommand("Timetable:luascript/rj_tmp", 0, 0)
+	self:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
+	_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = 0, num2 = 0})
+	return true
 end
 
 -- Wow, the following three functions would not be here if only Lua was like Java and included interfaces!

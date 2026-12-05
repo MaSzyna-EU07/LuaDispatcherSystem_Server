@@ -85,18 +85,21 @@ local function leave(trackID, vehicle, last)
 	live.fire(trackID:lower() .. ":dec", vehicle)
 end
 live.tick()
+-- The locomotive has a driver, without a timetable yet, and the wagon has none: only the locomotive gets the timetable.
+live.setName("loco", "none")
 enter("L1", "loco", true)
 enter("L1", "wagon")
 live.command('ttd L1 IC1 10:00 {"category":"IC","stations":[{"name":"Origin","speed":120},{"name":"Station","track":"1","travelTime":3,"stopTime":1},{"name":"Fin","travelTime":5}]}')
 live.tick()
 live.setName("loco", "IC1")
 live.tick()
--- Wagons are spawned on track 2, whose events the simulator fires while it spawns them, and they get a timetable by the next command.
+-- A train is spawned on track 2, whose events the simulator fires while it spawns it, and it gets a timetable by the next command.
 live.onSpawn = function(trainset)
+	live.setName("wagon2", "none")
 	enter("T2", "wagon2", true)
 	enter("T2", "wagon2")
 end
-live.command("st trainset none t2 0 0 node -1 0 w1 dynamic pkp\\gags_v2 GAGS01 401KA 0 nobody 3 0 enddynamic endtrainset")
+live.command("st trainset none t2 0 0 node -1 0 w1 dynamic pkp\\gags_v2 GAGS01 401KA 0 headdriver 3 0 enddynamic endtrainset")
 live.command('ttd T2 TMS1 10:20 {"stations":[{"name":"Station","track":"2","speed":70},{"name":"Fin","travelTime":10}]}')
 live.tick()
 live.onSpawn = nil

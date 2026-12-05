@@ -1,0 +1,69 @@
+-- Commands and timetables for a train on a track: they go only to the vehicle with the driver of that train.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+_TileDB = require("lua.core.TileDatabase")()
+local commands, written = {}, {}
+_API = setmetatable({
+	eventExists = function() return true end,
+	-- Only a vehicle with a driver has a name, as in the simulator: `"none"` without a timetable, `nil` for a car.
+	trainGetName = function(_, vehicle) return vehicle.timetable end,
+	dynobjCommand = function(_, vehicle, values) table.insert(commands, vehicle.name .. ":" .. values.str) end,
+	writeSimFile = function(_, path) table.insert(written, path) end,
+}, {__index = function() return function() end end})
+_Com = T.noop()
+function _CreateLoopEvent() end
+function _CreateCallback() end
+local Objects = require("lua.Objects")
+
+---Loads a station with the track T1, and puts the given vehicles on it.
+local function setup(...)
+	_Obj = Objects()
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 2, h = 1, tiles = {
+		["1,1"] = {id = "track-", trackID = "T1"},
+		["2,1"] = {id = "track-", trackID = "T1"},
+	}})
+	local track = _Obj:assertGetTrack("T1")
+	for _, vehicle in ipairs({...}) do
+		track:addVehicle(vehicle)
+	end
+	commands, written = {}, {}
+	return track
+end
+local loco = {name = "loco", timetable = "none"}
+local car = {name = "car"}
+local other = {name = "other", timetable = "ROJ2"}
+
+T.test("a command goes only to the driver of the only train with one on the track, not to the cars", function()
+	local track = setup(loco, car)
+	assert(track:sendCommand("Shunt", 0, 0) == true)
+	assert(#commands == 1 and commands[1] == "loco:Shunt", table.concat(commands, ","))
+end)
+
+T.test("a command is not sent if more than one train with a driver is on the track, unless the train is given", function()
+	local track = setup(loco, car, other)
+	local sent, problem = track:sendCommand("Shunt", 0, 0)
+	assert(not sent and #commands == 0)
+	assert(problem and problem:find("there are 2 trains with a driver on track T1 (a train without a timetable, ROJ2)", 1, true), tostring(problem))
+	assert(track:sendCommand("Shunt", 0, 0, "ROJ2") == true and #commands == 1 and commands[1] == "other:Shunt", table.concat(commands, ","))
+end)
+
+T.test("a command is not sent if there is no train with a driver, or the given train has none on the track", function()
+	local track = setup(car)
+	local sent, problem = track:sendCommand("Shunt", 0, 0)
+	assert(not sent and problem == "there is no train with a driver on track T1", tostring(problem))
+	sent, problem = track:sendCommand("Shunt", 0, 0, "ROJ2")
+	assert(not sent and problem == "train ROJ2 has no driver on track T1" and #commands == 0, tostring(problem))
+end)
+
+T.test("a timetable is given only to the only train with a driver on the track, and not created otherwise", function()
+	local data = {stations = {{name = "A", speed = 100}, {name = "B", travelTime = 10}}}
+	local track = setup(loco, car, other)
+	local sent, problem = track:setTimetable("TMS1", data, "10:00")
+	assert(not sent and problem and #commands == 0 and #written == 0)
+	assert(_Obj:getTimetable("TMS1") == nil, "a timetable no train has got")
+	track = setup(loco, car)
+	assert(track:setTimetable("TMS1", data, "10:00") == true and _Obj:getTimetable("TMS1") ~= nil and #written == 1)
+	assert(#commands == 1 and commands[1] == "loco:Timetable:luascript/rj_tmp", table.concat(commands, ","))
+end)
+
+T.finish()

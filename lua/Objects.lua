@@ -273,9 +273,13 @@ end
 ---@param track Track The track the train is standing on.
 function Objects:startRunAround(track)
 	local timetableID = track:getTimetable()
+	local timetableIDs = track:getTimetables()
 	local problem = nil
 	if not timetableID or _IsNoTimetableName(timetableID) then
 		problem = "there is no train with a timetable"
+	elseif #timetableIDs > 1 then
+		-- The run-around would be done for the first of them, which may not be the one meant.
+		problem = string.format("there are %d trains on the track (%s): give the command on a track where only one of them is", #timetableIDs, table.concat(timetableIDs, ", "))
 	elseif self.runArounds[timetableID] then
 		problem = "it is in progress already"
 	end

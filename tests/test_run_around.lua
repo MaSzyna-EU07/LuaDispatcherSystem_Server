@@ -46,7 +46,8 @@ local tiles = {
 	["10,1"] = {id = "curve7", trackID = "T2"},
 }
 
-local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1", timetable = "none"}, {name = "car2", timetable = "none"}
+-- Only the locomotive has a driver, and so the name of the train: the cars have none, as in the simulator.
+local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1"}, {name = "car2"}
 local function track(id) return _Obj:assertGetTrack(id) end
 ---A vehicle enters a track, as the simulator reports it.
 local function enter(trackID, vehicle)
@@ -222,7 +223,39 @@ T.test("a run-around at a station which is not in the timetable needs no mark th
 	commands, notifications = {}, {}
 	_Obj:startRunAround(track("T1"))
 	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
-	assert(runAround.uncouple and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+	assert(runAround.uncouple and #commands == 1 and commands[1] == "loco:Shunt 0 0", "only the locomotive: " .. table.concat(commands, ","))
+end)
+
+T.test("the commands go only to the locomotive of the train, not to another train on the same track, and the run-around stops without it", function()
+	createStation(false)
+	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
+	enter("TW1", loco)
+	enter("T1", loco)
+	free("TW1")
+	enter("T1", car1)
+	commands, notifications = {}, {}
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", "not to the car: " .. table.concat(commands, ","))
+	-- Another train with a driver comes to the other end of the same track.
+	enter("T1", {name = "other", timetable = "TMS2"})
+	commands = {}
+	---@diagnostic disable-next-line: invisible
+	assert(runAround:sendCommand("T1", "Shunt", -3, 3) and #commands == 1 and commands[1] == "loco:Shunt -3 3", table.concat(commands, ","))
+	-- The locomotive is gone from the track: the run-around cannot go on.
+	commands = {}
+	track("T1").vehicles[loco] = nil
+	---@diagnostic disable-next-line: invisible
+	assert(runAround:sendCommand("T1", "Change_direction", 0, 0) == false and runAround:isDone() and #commands == 0)
+	assert(notifications[#notifications]:find("has no driver on track T1", 1, true), notifications[#notifications])
+end)
+
+T.test("no run-around if there is more than one train on the track", function()
+	setUp()
+	enter("T1", {name = "other", timetable = "TMS2"})
+	_Obj:startRunAround(track("T1"))
+	assert(_Obj:getRunAround("TME1") == nil and _Obj:getRunAround("TMS2") == nil)
+	assert(notifications[1]:find("there are 2 trains on the track (TME1, TMS2)", 1, true), notifications[1])
 end)
 
 T.test("the station of the run-around is marked with @ in the timetable for the simulator", function()

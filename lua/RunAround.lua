@@ -270,7 +270,10 @@ function RunAround:start()
     self.state = "moving"
     self.move = 1
     if self.uncouple then
-        _Obj:assertGetTrack(self.trackID):sendCommand("Shunt", 0, 0)
+        local sent = self:sendCommand(self.trackID, "Shunt", 0, 0)
+        if not sent then
+            return
+        end
     end
     self.routeAllowedAt = _Ticks + ROUTE_DELAY
     self:say(string.format("started, going through %s and %s", self.moves[1].target, self.moves[2].target), NotificationColor.GREEN)
@@ -313,7 +316,10 @@ function RunAround:update()
     end
     if _Ticks >= self.directionChangeAt then
         -- The locomotive stands behind the switches: it goes back from here.
-        _Obj:assertGetTrack(move.target):sendCommand("Change_direction", 0, 0)
+        local sent = self:sendCommand(move.target, "Change_direction", 0, 0)
+        if not sent then
+            return
+        end
         self.move = self.move + 1
         self.routeAllowedAt = _Ticks + ROUTE_DELAY
     end
@@ -356,6 +362,24 @@ function RunAround:stopWatching(move)
     end
 end
 
+---Sends a command to the locomotive of the train, on the given track, and to no other vehicle (see `Track:findDriver()`).
+---If it cannot be sent, e.g. as the locomotive is not there, the run-around stops, as its moves would go on without the locomotive.
+---Returns whether it has been sent.
+---@private
+---@param trackID string The track the locomotive is on.
+---@param str string The command string.
+---@param num1 number The first parameter.
+---@param num2 number The second parameter.
+---@return boolean
+function RunAround:sendCommand(trackID, str, num1, num2)
+    local sent, problem = _Obj:assertGetTrack(trackID):sendCommand(str, num1, num2, self.timetableID)
+    if not sent then
+        self:say(string.format("stopped, as `%s %s %s` cannot be sent: %s", str, num1, num2, problem), NotificationColor.RED)
+        self:stop()
+    end
+    return sent
+end
+
 ---Stops the run-around, e.g. when it is stopped by the player. The routes which have been set stay.
 function RunAround:stop()
     if self.state == "moving" then
@@ -386,7 +410,10 @@ function RunAround:setRoute(move)
             -- Couple to the cars at the end of the route, and then wait as a train: the driver looks at the W4 of the station again,
             -- stops there and leaves at the departure time.
             -- The locomotive is where the previous move has taken it.
-            _Obj:assertGetTrack(self.moves[self.move - 1].target):sendCommand("Shunt", -3, self:getCouplers())
+            local sent = self:sendCommand(self.moves[self.move - 1].target, "Shunt", -3, self:getCouplers())
+            if not sent then
+                return
+            end
         end
         self:say(string.format("move %s of %s: to %s", self.move, #self.moves, move.target))
     elseif dispatched > 0 then
