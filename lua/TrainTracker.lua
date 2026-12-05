@@ -28,6 +28,19 @@ local TrainTracker = Class:derive("TrainTracker")
 ---A track entered by a vehicle, the value of `_Ticks` at that moment, and the number of that change (see `TrainTracker.changes`).
 ---@alias TrainTrackerEntry {track: string, tick: integer, change: integer}
 
+---Returns the vehicles which are the keys of the given table, in the same order each time, as `Track:getVehicles()` gives them:
+---the order of `pairs()` depends on where the vehicles are in the memory, which differs between the simulator and a replay.
+---@param vehicles table<TDynamicObject*, any> The table.
+---@return TDynamicObject*[]
+local function getSortedVehicles(vehicles)
+    local list = {}
+    for vehicle, _ in pairs(vehicles) do
+        table.insert(list, vehicle)
+    end
+    table.sort(list, function(a, b) return tostring(a) < tostring(b) end)
+    return list
+end
+
 ---How many recently entered tracks are remembered for each vehicle. Enough for the longest train, see `:getTracks()`.
 local RECENT_TRACK_COUNT = 32
 
@@ -146,7 +159,7 @@ end
 ---@param vehicle TDynamicObject* The vehicle to be skipped.
 ---@return boolean
 function TrainTracker:isTrainOnTrack(timetableID, track, vehicle)
-    for other, _ in pairs(track.vehicles) do
+    for i, other in ipairs(track:getVehicles()) do
         if other ~= vehicle and _API:trainGetName(other) == timetableID then
             return true
         end
@@ -176,7 +189,7 @@ end
 ---@param track Track The track.
 ---@return boolean
 function TrainTracker:isCountedOn(timetableID, track)
-    for vehicle, _ in pairs(track.vehicles) do
+    for i, vehicle in ipairs(track:getVehicles()) do
         if _API:trainGetName(vehicle) == timetableID then
             return true
         end
@@ -223,7 +236,7 @@ function TrainTracker:getTracks(timetableID)
     end
     local visited = {[front.id] = true}
     local locomotives = {}
-    for vehicle, _ in pairs(front.vehicles) do
+    for i, vehicle in ipairs(front:getVehicles()) do
         if _API:trainGetName(vehicle) == timetableID then
             table.insert(locomotives, vehicle)
         end
@@ -291,7 +304,7 @@ function TrainTracker:learnConsist(timetableID, trackIDs)
     local consist = self.consists[timetableID] or {}
     self.consists[timetableID] = consist
     for i, trackID in ipairs(trackIDs) do
-        for vehicle, _ in pairs(_Obj:getTrack(trackID).vehicles) do
+        for j, vehicle in ipairs(_Obj:getTrack(trackID):getVehicles()) do
             if _IsNoTimetableName(_API:trainGetName(vehicle)) then
                 consist[vehicle] = true
             end
@@ -309,7 +322,7 @@ function TrainTracker:hasConsistVehicle(timetableID, track)
     if not consist then
         return false
     end
-    for vehicle, _ in pairs(track.vehicles) do
+    for i, vehicle in ipairs(track:getVehicles()) do
         if consist[vehicle] then
             return true
         end
@@ -323,9 +336,9 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@param line table<string, true> The tracks of the train.
 function TrainTracker:forgetUncoupled(timetableID, line)
-    local consist = self.consists[timetableID]
-    for vehicle, _ in pairs(consist or {}) do
-        for i, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
+    local consist = self.consists[timetableID] or {}
+    for i, vehicle in ipairs(getSortedVehicles(consist)) do
+        for j, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
             local track = _Obj:getTrack(entry.track)
             if track and track.vehicles[vehicle] and not line[entry.track] then
                 consist[vehicle] = nil
@@ -535,7 +548,7 @@ end
 ---@param track Track The track the front of the train is on.
 ---@param from string? The track behind the front of the train, i.e. at the other end of the given track, as the train is going to move.
 function TrainTracker:setHead(timetableID, track, from)
-    for vehicle, _ in pairs(track.vehicles) do
+    for i, vehicle in ipairs(track:getVehicles()) do
         if _API:trainGetName(vehicle) == timetableID then
             local entries = self.vehicleTracks[vehicle] or {}
             self.vehicleTracks[vehicle] = entries

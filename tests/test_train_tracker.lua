@@ -56,7 +56,11 @@ T.test("boundaries between neighboring tracks, both ways", function()
 end)
 
 -------------------------------------------------- Train tracker
-local trackObjects = {A = {id = "A", vehicles = {}}, B = {id = "B", vehicles = {}}, C = {id = "C", vehicles = {}}}
+---Returns a stand-in for a track, which gives its vehicles in the same order as a track does.
+local function trackStandIn(id)
+	return {id = id, vehicles = {}, getVehicles = require("lua.Track").getVehicles}
+end
+local trackObjects = {A = trackStandIn("A"), B = trackStandIn("B"), C = trackStandIn("C")}
 local tracker
 ---A vehicle axle enters a track, as in `Track:addVehicle()`.
 local function enter(trackID, vehicle)
@@ -172,7 +176,31 @@ T.test("Track:addVehicle feeds the tracker before counting the vehicle", functio
 	t2:addVehicle(v)
 	t2:addVehicle(v)
 	assert(head("R6") == "B 4 3" and t2.vehicles[v] == 2, head("R6"))
-	trackObjects.A, trackObjects.B = {id = "A", vehicles = {}}, {id = "B", vehicles = {}}
+	trackObjects.A, trackObjects.B = trackStandIn("A"), trackStandIn("B")
+end)
+
+T.test("the simulator is asked about the vehicles of a track in the same order each time, whatever order they have entered it in", function()
+	---Returns a stand-in for a vehicle, named as the simulator names it, e.g. `"userdata: 0x2"`.
+	local function vehicle(name)
+		return setmetatable({}, {__tostring = function() return name end})
+	end
+	local v1, v2, v3 = vehicle("userdata: 0x1"), vehicle("userdata: 0x2"), vehicle("userdata: 0x3")
+	local trainGetName = _API.trainGetName
+	local asked = {}
+	_API.trainGetName = function(_, v) table.insert(asked, tostring(v)) return nil end
+	for _, order in ipairs({{v3, v1, v2}, {v2, v3, v1}}) do
+		local track = trackStandIn("A")
+		for _, v in ipairs(order) do
+			track.vehicles[v] = 1
+		end
+		asked = {}
+		TrainTracker():isCountedOn("R1", track)
+		assert(table.concat(asked, ",") == "userdata: 0x1,userdata: 0x2,userdata: 0x3", table.concat(asked, ","))
+		asked = {}
+		require("lua.Track").getTimetables(track)
+		assert(table.concat(asked, ",") == "userdata: 0x1,userdata: 0x2,userdata: 0x3", table.concat(asked, ","))
+	end
+	_API.trainGetName = trainGetName
 end)
 
 -------------------------------------------------- Picking the start semaphore

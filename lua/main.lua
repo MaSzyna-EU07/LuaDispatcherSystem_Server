@@ -119,7 +119,8 @@ function _GenerateSchematicLinks()
 	for i, name in ipairs(_Obj:getSchematicList()) do
 		_Obj:getSchematic(name):generateBlockades()
 	end
-	for id, blockade in pairs(oldBlockades) do
+	for i, id in ipairs(_Utils.tableGetSortedKeys(oldBlockades)) do
+		local blockade = oldBlockades[id]
 		if _Obj:getBlockade(id) == blockade then
 			_Obj:removeBlockade(id)
 		end

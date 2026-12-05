@@ -359,12 +359,14 @@ function session.replay(projectPath, messages, scenario, version)
 			table.insert(result.errors, what .. ": " .. tostring(err))
 		end
 	end
-	---Sets the answers of the simulator written in the given event from the given item until the next nested event:
-	---the simulator stands between its calls, so these answers were true already from that item on.
+	---Sets the answers of the simulator written in the given event from the given item until the next nested event, or until the next
+	---output of the server: the simulator stands between its calls, so these answers were true already from that item on, but what the server
+	---tells it may change them, e.g. a driver takes a timetable at once, and its vehicle answers with the new name from then on.
+	---The answers after an output are set when the replay comes to it, see `sim.onOutput`.
 	local function applyAnswers(node, from)
 		for i = from, #node.items do
 			local message = node.items[i].message
-			if not message then
+			if not message or OUTPUT_OPS[message.op] then
 				return
 			elseif message.op == Op.SIM_VEHICLE_NAME and message[1] then
 				sim.names[message[1]] = Protocol.decodeOptionalText(message[2]) or false
@@ -415,6 +417,7 @@ function session.replay(projectPath, messages, scenario, version)
 			end
 		end
 		cursor = at + 1
+		applyAnswers(node, cursor)
 		-- The registrations of the event and of its vehicle are written right before the event.
 		-- The callbacks of the scenery are replayed where the server calls them, see `_RunSceneryCallbacks` below.
 		while node.items[cursor] and ((node.items[cursor].node and node.items[cursor].node.kind ~= "callback") or (node.items[cursor].message and dsl.isInit(node.items[cursor].message.op))) do

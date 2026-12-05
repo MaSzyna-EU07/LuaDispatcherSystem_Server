@@ -89,9 +89,19 @@ live.tick()
 live.setName("loco", "none")
 enter("L1", "loco", true)
 enter("L1", "wagon")
+-- As in the simulator, the driver takes the timetable at once, so the name of its vehicle changes in the event of the command,
+-- which the next command, for the same track, asks about.
+local putValues = live.sim.module.dynobj_putvalues
+live.sim.module.dynobj_putvalues = function(vehicle, values)
+	if tostring(vehicle) == "loco" and values.str:find("^Timetable:") then
+		live.setName("loco", "IC1")
+	end
+	putValues(vehicle, values)
+end
 live.command('ttd L1 IC1 10:00 {"category":"IC","stations":[{"name":"Origin","speed":120},{"name":"Station","track":"1","travelTime":3,"stopTime":1},{"name":"Fin","travelTime":5}]}')
+live.command("tc L1 Shunt 0 0")
 live.tick()
-live.setName("loco", "IC1")
+live.sim.module.dynobj_putvalues = putValues
 live.tick()
 -- A train is spawned on track 2, whose events the simulator fires while it spawns it, and it gets a timetable by the next command.
 live.onSpawn = function(trainset)
@@ -146,7 +156,7 @@ T.test("the recorded session has the inputs: events and their ends, answers of t
 		counts[message.op] = (counts[message.op] or 0) + 1
 	end
 	assert((counts[Op.SIM_EVENT] or 0) > 50 and counts[Op.SIM_EVENT_END] == counts[Op.SIM_EVENT], "events: " .. tostring(counts[Op.SIM_EVENT]))
-	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 5 and counts[Op.SET_RANDOM_SEED] == 2)
+	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 6 and counts[Op.SET_RANDOM_SEED] == 2)
 	assert(counts[Op.SCENERY_CALLBACK] == bells and counts[Op.SCENERY_CALLBACK_END] == bells, "the callbacks of the scenery: " .. tostring(counts[Op.SCENERY_CALLBACK]))
 	assert(counts[Op.WRITE_SIM_FILE] == 2, "the timetables of IC1 and TMS1")
 	assert(counts[Op.SIM_PROJECT_FILE] == 2, "the project file, when the server has started and when the station has been loaded again")
@@ -169,7 +179,8 @@ T.test("the events fired while a trainset is spawned nest in the event of the co
 				table.insert(nested, j)
 			end
 		end
-		if node.event == "tick_com" and #commands == 2 then
+		-- The event of the command spawning the trainset, and of the one giving it a timetable.
+		if node.event == "tick_com" and #commands == 2 and node.items[commands[1]].message[1]:find("^st ") then
 			found = true
 			assert(#nested >= 2, "the events of track 2 nest in the event of the commands")
 			assert(nested[1] > commands[1] and nested[#nested] < commands[2], "the second command comes after the nested events, in the same event")

@@ -38,7 +38,7 @@ LN.index.exits = {W = exitW}
 local schematics = {ST = ST, LN = LN}
 local tracks = {}
 for _, id in ipairs({"S", "X", "L1", "L2"}) do
-	tracks[id] = {id = id, occupied = false, reserved = false, vehicles = {}, getTimetable = Track.getTimetable, getTimetables = Track.getTimetables}
+	tracks[id] = {id = id, occupied = false, reserved = false, vehicles = {}, getTimetable = Track.getTimetable, getTimetables = Track.getTimetables, getVehicles = Track.getVehicles}
 end
 _Obj = {
 	getSchematicList = function() return {"LN", "ST"} end,
