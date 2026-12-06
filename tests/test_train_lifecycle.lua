@@ -185,13 +185,30 @@ T.test("a train which does not come is removed with an error only if some of its
 	assert(reason and early == true)
 end)
 
-T.test("a timetable issued again gets a new plan right away", function()
+T.test("a timetable issued again with the same stops here is taken in, and the train keeps its plan and its routes", function()
 	reset()
 	local old = timetable("R4", true)
 	_CurrentTime = Time.hm(10, 10)
 	approaching.W = "R4"
 	dispatcher:tick()
+	local train = dispatcher.trains.R4
+	assert(train.step == 2 and #routes == 1)
 	local new = timetable("R4", true)
+	assert(new ~= old)
+	dispatcher:tick()
+	assert(dispatcher.trains.R4 == train and train.timetable == new, "the same plan, with the new timetable")
+	assert(train.step == 2 and train.steps[2].entry == new.stations[2], "the stop is the entry of the new timetable")
+	assert(#notifications == 0 and #routes == 1, "nothing reported, and the route is not set again")
+end)
+
+T.test("a timetable issued again with other stops here gets a new plan right away", function()
+	reset()
+	local old = timetable("R4", true)
+	_CurrentTime = Time.hm(10, 10)
+	approaching.W = "R4"
+	dispatcher:tick()
+	-- The train passes X now, without a stop.
+	local new = timetable("R4", false)
 	assert(new ~= old)
 	dispatcher:tick()
 	assert(dispatcher.trains.R4 and dispatcher.trains.R4.timetable == new, "planned again with the new timetable")

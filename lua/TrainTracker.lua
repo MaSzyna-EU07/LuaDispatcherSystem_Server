@@ -60,6 +60,10 @@ function TrainTracker:new()
     ---The vehicles without a driver known to be in the consist of each train, keyed by its timetable ID, see `:getTracks()`.
     ---@type table<string, table<TDynamicObject*, true>>
     self.consists = {}
+    ---The number of the change when the front of each train has entered each track last, keyed by the timetable ID and the track ID,
+    ---see `:hasFrontEnteredSince()`.
+    ---@type table<string, table<string, integer>>
+    self.frontEntered = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -88,6 +92,8 @@ function TrainTracker:onVehicleEnter(track, vehicle)
     self:addEntry(entries, track.id)
     if timetableID and not self:isTrainOnTrack(timetableID, track, vehicle) then
         self.heads[timetableID] = {track = track.id, from = from and from.track}
+        self.frontEntered[timetableID] = self.frontEntered[timetableID] or {}
+        self.frontEntered[timetableID][track.id] = self.changes
         _Log.write(string.format("[TRAIN TRACKER] %s: front on %s, from %s", timetableID, track.id, from and from.track or "unknown"), Severity.INFO)
         return timetableID
     end
@@ -551,11 +557,29 @@ function TrainTracker:setHead(timetableID, track, from)
     _Log.write(string.format("[TRAIN TRACKER] %s: front set on %s, from %s", timetableID, track.id, from or "unknown"), Severity.INFO)
 end
 
+---Returns the number of the last change so far: of the vehicles which have entered a track and the tracks which have been freed.
+---It grows with each change, so it tells what has happened since, see `:hasFrontEnteredSince()`.
+---@return integer
+function TrainTracker:getChange()
+    return self.changes
+end
+
+---Returns whether the front of the given train has entered the given track after the given change (see `:getChange()`).
+---@param timetableID string The timetable ID of the train.
+---@param trackID string The track ID.
+---@param change integer The number of the change.
+---@return boolean
+function TrainTracker:hasFrontEnteredSince(timetableID, trackID, change)
+    local entered = self.frontEntered[timetableID]
+    return entered ~= nil and entered[trackID] ~= nil and entered[trackID] > change
+end
+
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)
     self.heads[timetableID] = nil
     self.consists[timetableID] = nil
+    self.frontEntered[timetableID] = nil
 end
 
 return TrainTracker

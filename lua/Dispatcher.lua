@@ -193,6 +193,7 @@ function Dispatcher:getTrainOrder()
 end
 
 ---Removes the trains which are gone or no longer need dispatching here: see `DispatcherTrain:getRemovalReason()`.
+---A train whose timetable has been issued again keeps its plan if it fits the new timetable, see `DispatcherTrain:adoptTimetable()`.
 ---The routes already set for a train removed early are not cancelled, as the train may still be using them.
 ---Instead, the semaphores which still display a signal for them are reported.
 ---@param approaching table<string, string> The timetable IDs of the trains approaching each exit, keyed by the exit ID.
@@ -200,6 +201,11 @@ function Dispatcher:removeGoneTrains(approaching)
     for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
         local train = self.trains[timetableID]
         train:updatePresence(train.approachExit and approaching[train.approachExit])
+        local timetable = _Obj:getTimetable(timetableID)
+        if timetable and timetable ~= train.timetable then
+            -- If the train cannot keep its plan, it is removed now and planned again with the new timetable.
+            train:adoptTimetable(timetable)
+        end
         local reason, early = train:getRemovalReason()
         if reason then
             self:removeTrain(timetableID)

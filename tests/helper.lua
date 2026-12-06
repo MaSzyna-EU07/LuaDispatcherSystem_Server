@@ -26,6 +26,8 @@ end
 function helper.simpleTrainTracker()
 	local tracker = {}
 	function tracker:getHead() return nil end
+	function tracker:getChange() return 0 end
+	function tracker:hasFrontEnteredSince() return false end
 	function tracker:getTrainsOnTrack(track)
 		local name = track:getTimetable()
 		return name and {name} or {}

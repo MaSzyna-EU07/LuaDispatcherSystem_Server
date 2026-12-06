@@ -86,6 +86,9 @@ function DispatcherTrain:new(schematic, timetable)
     ---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
     ---@type table<string, integer>
     self.pendingRelights = {}
+    ---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
+    ---of the train has entered since, see `:hasPassedStart()`.
+    self.plannedChange = 0
 end
 
 ---Makes the plan of this train: the list of steps for it to be dispatched through the schematic.
@@ -99,6 +102,7 @@ function DispatcherTrain:plan(tile)
     -- The first step is always at the train.
     self.steps = {{tile = tile}}
     self.step = 1
+    self.plannedChange = _Obj.trainTracker:getChange()
     -- Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
     local problem = nil
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
@@ -852,6 +856,7 @@ function DispatcherTrain:dispatchStep()
         step.resumeSemaphore = nil
     end
     if not resumeTile then
+        self:followArrivalOnOtherTrack()
         -- If part of the route has been set already, the departure has been allowed, so the step is not checked for being ready again.
         local ready, reason = self:isStepReady()
         if not ready then
@@ -923,6 +928,15 @@ end
 function DispatcherTrain:dispatchRoute(itineraries, rest, reason)
     local id = self.timetable.id
     local step = self.steps[self.step]
+    if not step.resumeSemaphore and self:hasPassedStart(itineraries) then
+        -- The train has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
+        -- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
+        local text = string.format("Train %s has passed semaphore %s already, so the route from it is not set", id, tostring(itineraries[1].semaphore))
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.ORANGE)
+        self.step = self.step + 1
+        return true
+    end
     local part, substitute = self:cutAtSubstitute(itineraries, step)
     if substitute then
         rest, reason = substitute, string.format("%s can show only a substitute signal, which is lit when the train is in front of it", substitute)
@@ -1275,6 +1289,48 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     return nil
 end
 
+---Returns whether the front of this train has entered the first track of the given route since its plan has been made,
+---i.e. the train has passed the semaphore the route starts from already.
+---@private
+---@param itineraries Itinerary[] The route.
+---@return boolean
+function DispatcherTrain:hasPassedStart(itineraries)
+    local first = itineraries[1] and itineraries[1].trackList[1]
+    return first ~= nil and _Obj.trainTracker:hasFrontEnteredSince(self.timetable.id, first, self.plannedChange)
+end
+
+---If this train has come onto another track of the station of its current step than the planned one, e.g. by a route set by hand
+---or for its timetable issued earlier, makes that track the track of the step, so that the train departs from where it is.
+---The front of the train must be on that track, and the best routes into the planned track must not go over it,
+---so that a train going over another track of the station on its way is not taken for one which has come there.
+---@private
+function DispatcherTrain:followArrivalOnOtherTrack()
+    local step = self.steps[self.step]
+    local head = self:getHead()
+    if self.step == 1 or not step.entry or not head or head.track == step.tile.trackID then
+        return
+    end
+    local station = self.schematic.index.stations[step.entry.name]
+    local tile = nil
+    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station and station.tracks or {})) do
+        if station.tracks[trackName].trackID == head.track then
+            tile = station.tracks[trackName]
+        end
+    end
+    local track = step.tile:getTrack()
+    if not tile or (track and self:isOnTrack(track)) then
+        return
+    end
+    local previous = self.steps[self.step - 1].tile
+    if previous.trackID and self:getRouteTracks(previous.trackID, step.tile.trackID)[head.track] then
+        return
+    end
+    local text = string.format("Train %s has come onto track %s of station %s instead of track %s, it departs from there", self.timetable.id, tostring(tile.stationTrack), step.entry.name, tostring(step.tile.stationTrack))
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text, NotificationColor.ORANGE)
+    step.tile = tile
+end
+
 ---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).
 ---@return boolean
 function DispatcherTrain:isOnSchematic()
@@ -1295,6 +1351,90 @@ function DispatcherTrain:updatePresence(approachingID)
     self.seenApproaching = self.approachExit ~= nil and approachingID == self.timetable.id
     if self.seenApproaching then
         self.lastSeenApproaching = _CurrentTime
+    end
+end
+
+---Returns the stops of the given timetable at the stations of this schematic: the entries with an arrival time.
+---@private
+---@param timetable Timetable The timetable.
+---@return TimetableEntry[]
+function DispatcherTrain:getStopsHere(timetable)
+    local stops = {}
+    for i, entry in ipairs(timetable.stations) do
+        if entry.arrival and self.schematic.index.stations[entry.name] then
+            table.insert(stops, entry)
+        end
+    end
+    return stops
+end
+
+---Takes in the given timetable of this train, issued again, if its plan still fits it, so that the train keeps its plan and the routes
+---set for it: the timetable must have the same stops at the stations of this schematic, in the same order, and lead out of this schematic
+---through the same exit (see `:getExitTile()`). The stops whose route has not been set yet go to the tracks of the new timetable,
+---if they lead on. A train which cannot go on from this schematic (see `:planParking()`) is planned again, as it may go on now.
+---Returns whether the timetable has been taken in. If it has not, the train is planned again, see `:getRemovalReason()`.
+---@param timetable Timetable The timetable issued again.
+---@return boolean
+function DispatcherTrain:adoptTimetable(timetable)
+    local old = self.timetable
+    local last = self.steps[#self.steps]
+    if last.park then
+        return false
+    end
+    -- The exit is found for the new timetable from where the plan has started, as when it has been made.
+    self.timetable = timetable
+    local exitTile, finalHere = self:getExitTile(self.steps[1].tile)
+    self.timetable = old
+    local plannedExit = last.tile.warpID and last.tile or nil
+    if exitTile ~= plannedExit or not (exitTile or finalHere) then
+        return false
+    end
+    local oldStops, newStops = self:getStopsHere(old), self:getStopsHere(timetable)
+    if #oldStops ~= #newStops then
+        return false
+    end
+    ---@type table<TimetableEntry, TimetableEntry>
+    local entries = {}
+    for i, entry in ipairs(oldStops) do
+        if newStops[i].name ~= entry.name then
+            return false
+        end
+        entries[entry] = newStops[i]
+    end
+    for i, step in ipairs(self.steps) do
+        if step.entry and not entries[step.entry] then
+            return false
+        end
+    end
+    -- The route into a step has been set once the train has moved on to it, or set in part from the step before.
+    local firstUnset = self.step + (self.steps[self.step].resumeSemaphore and 2 or 1)
+    for i, step in ipairs(self.steps) do
+        local entry = step.entry and entries[step.entry]
+        if entry and entry.track ~= step.entry.track and i >= firstUnset then
+            self:moveStopToTrack(i, entry)
+        end
+        step.entry = entry or step.entry
+    end
+    self.timetable = timetable
+    _Log.write(string.format("Train %s keeps its plan on schematic %s, as its timetable issued again has the same stops here", timetable.id, self.schematic.shortcut), Severity.INFO)
+    return true
+end
+
+---Moves the given step of the plan of this train to the track of the given timetable entry, if that track leads on from the step before
+---to the step after. Otherwise, the step stays where it is.
+---@private
+---@param index integer The index of the step.
+---@param entry TimetableEntry The entry of the timetable issued again.
+function DispatcherTrain:moveStopToTrack(index, entry)
+    local step = self.steps[index]
+    local station = self.schematic.index.stations[entry.name]
+    local tile = station and entry.track and station.tracks[entry.track]
+    local tiles = {self.steps[index - 1].tile, tile, self.steps[index + 1] and self.steps[index + 1].tile}
+    if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN) then
+        _Log.write(string.format("Train %s goes to track %s of station %s, as its timetable issued again says", self.timetable.id, entry.track, entry.name), Severity.INFO)
+        step.tile = tile
+    else
+        _Log.write(string.format("Track %s of station %s from the timetable issued again of train %s is missing or does not lead on, the train goes to track %s", tostring(entry.track), entry.name, self.timetable.id, tostring(step.tile.stationTrack)), Severity.ERROR)
     end
 end
 
