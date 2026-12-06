@@ -32,15 +32,22 @@ function TrainWays.getPositions(timetable)
     if head then
         table.insert(trackIDs, head.track)
     else
-        -- The tracks are gone through in no order, and the found ones are sorted afterwards.
+        -- The simulator is asked about the vehicles of the tracks in the same order each time, so that a session can be replayed:
+        -- the tracks with any vehicle are found in no order first, without asking it, and sorted, which is quicker than sorting all tracks.
+        local occupied = {}
         for key, track in pairs(_Obj.tracks:getItems()) do
-            for i, id in ipairs(track:getTimetables()) do
+            if not _Utils.tableIsEmpty(track.vehicles) then
+                table.insert(occupied, track)
+            end
+        end
+        table.sort(occupied, function(a, b) return a.id < b.id end)
+        for i, track in ipairs(occupied) do
+            for j, id in ipairs(track:getTimetables()) do
                 if id == timetable.id then
                     table.insert(trackIDs, track.id)
                 end
             end
         end
-        table.sort(trackIDs)
     end
     local positions = {}
     for i, trackID in ipairs(trackIDs) do
