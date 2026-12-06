@@ -223,7 +223,7 @@ T.test("the simulator is asked about the vehicles of a track in the same order e
 			track.vehicles[v] = 1
 		end
 		asked = {}
-		TrainTracker():isCountedOn("R1", track)
+		TrainTracker():isTrainOnTrack("R1", track)
 		assert(table.concat(asked, ",") == "userdata: 0x1,userdata: 0x2,userdata: 0x3", table.concat(asked, ","))
 		asked = {}
 		require("lua.Track").getTimetables(track)

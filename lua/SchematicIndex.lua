@@ -169,8 +169,7 @@ function SchematicIndex:indexSemaphore(tile)
     if semaphore then
         semaphore:setData(data)
     else
-        _Obj:addSemaphore(tile.semaphoreID, data)
-        semaphore = _Obj:getSemaphore(tile.semaphoreID)
+        semaphore = _Obj:addSemaphore(tile.semaphoreID, data)
     end
     -- Check if the tile behind exists and assign the semaphore to its track.
     local prevTrackID = tile:getSemaphorePrevTrackID()
@@ -212,9 +211,6 @@ function SchematicIndex:indexStation(tile)
         if tile.stationPlatform then
             stationData.platforms[tile.stationTrack] = tile.stationPlatform
         end
-    end
-    if not _Obj:getStation(tile.stationName) then
-        _Obj:addStation(tile.stationName)
     end
     self.stations[tile.stationName] = stationData
 end

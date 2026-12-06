@@ -179,7 +179,7 @@ function MapPathfinder:findPathStep()
     if _Utils.tableIsEmpty(self.schematics) then
         self:createInitialPossibility()
     end
-    -- Find the unexplored tile with the lowest cost and explore it.
+    -- Find the unexplored schematic with the lowest cost and explore it.
     -- TODO: Separate the queue?
     local schematic, exitIn = self:getNextUnexploredSchematic()
     if not schematic then

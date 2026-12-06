@@ -6,9 +6,9 @@ local Speed = require("lua.core.Enums.Speed")
 ---@class Semaphore
 local Semaphore = Class:derive("Semaphore")
 
----Tworzy semafor.
----@param id string Pełna nazwa semafora, np. `"sta1_C"`.
----@param data table Dane semafora, wczytywane z pliku.
+---Creates a semaphore.
+---@param id string The full name of the semaphore, e.g. `"sta1_C"`.
+---@param data table The data of the semaphore, read from the project file.
 function Semaphore:new(id, data)
 	_Com.initSemaphore(id, data.type or SemaphoreType.SEM)
 
@@ -179,7 +179,7 @@ end
 ---If the semaphore cannot display the signal (an event is missing), it displays a substitute, see `:findImage()`.
 ---The target speed is kept, so that the signal is displayed once it can be, e.g. after the next semaphore has changed.
 ---@param speed integer Speed on this semaphore.
----@param next Semaphore|integer? Speed on the next semaphore, or the semaphore to be specified as the next semaphore. Defaults to `1` unless `nextDefault` field is specified.
+---@param next Semaphore|integer? Speed on the next semaphore, or the semaphore to be specified as the next semaphore. Defaults to `nextDefault`, the next semaphore or speed set in the editor or found by the scan, or to a stop signal if that semaphore does not exist yet.
 function Semaphore:setSpeed(speed, next)
 	-- Resolve the default next parameter.
 	next = next or _ResolveSemaphore(self.nextDefault) or Speed.STOP -- The last one can occur when loading the scenario. If the semaphore doesn't exist (yet), assume it is displaying S1, since that's what the semaphores are initialized to anyway.
@@ -286,7 +286,7 @@ function Semaphore:setNext(next)
 	self.next = next
 end
 
----Wyświetla sygnał zabraniający jazdy: S1, Ms1 lub Sr1.
+---Displays a stop signal: S1, Ms1 or Sr1. The signs W24 and W26 go off.
 function Semaphore:stop()
 	if self.speed == self:getStopSpeed() then
 		return
@@ -303,9 +303,8 @@ function Semaphore:dim()
 	self:setSpeed(Speed.DIM)
 end
 
----Ustawia czy następne wywołanie `Semaphore:setSpeed()` wyświetli wskaźnik W24.
----Wskaźniki są kasowane po wywołaniu `Semaphore:stop()`.
----@param w24 boolean Czy ma być wyświetlony wskaźnik W24.
+---Sets whether the next call of `:setSpeed()` shows the W24 sign. The sign goes off on `:stop()`.
+---@param w24 boolean Whether the W24 sign is to be shown.
 function Semaphore:setW24(w24)
 	self.w24 = w24
 end
@@ -358,7 +357,7 @@ function Semaphore:getDisplayedSpeed()
 	return self.displayedSpeed
 end
 
----Zwraca prędkość na następnym semaforze bądź na sztywno ustawioną.
+---Returns the speed displayed on the next semaphore, or the speed set as the next one.
 ---@return integer
 function Semaphore:getNextSpeed()
 	local next = self.next
@@ -380,9 +379,9 @@ function Semaphore:getDisplayedNextSpeed()
 	return nextSpeed
 end
 
----Returns the speed 2 semaphores ahead. If it is unknown, returns `nil`.
+---Returns the speed 2 semaphores ahead.
 ---@private
----@return integer?
+---@return integer
 function Semaphore:getNextNextSpeed()
 	local next = self.next
 	if type(next) == "number" then
@@ -422,10 +421,9 @@ function Semaphore:unreserveAllTracks()
 	end
 end
 
----Odświeża obraz semafora do symulatora i loga.
+---Shows the image of this semaphore in the simulator, with its signs and on its repeaters, and tells the client about it.
 function Semaphore:refreshSim()
 	local speed = self:getDisplayedSpeed()
-	local nextSpeed = self:getDisplayedNextSpeed()
 	_API:eventDispatch(string.lower(self.id) .. "_" .. self.image)
 	self:dispatchSigns()
 	-- W21

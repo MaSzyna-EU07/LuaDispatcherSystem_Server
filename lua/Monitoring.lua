@@ -1,10 +1,7 @@
 local Class = require("lua.core.class")
 
--- This class is used to implement subscriptions (not the monthly payments, you dummie!).
--- No, not the YouTube or Twitch kind either!
---
--- Objects of this class should reside in the objects you can subscribe to (monitor) in various categories.
--- Then, as various things happen, you can call functions without linking stuff directly to the classes!
+---Subscriptions to the actions of an object: other objects register functions to be called when an action happens,
+---without the object knowing about them. An object which can be subscribed to (monitored) holds one of these.
 ---@class Monitoring : Class
 ---@overload fun(): Monitoring
 local Monitoring = Class:derive("Monitoring")

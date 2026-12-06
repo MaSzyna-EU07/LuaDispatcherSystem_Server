@@ -156,11 +156,12 @@ function TrainTracker:addEntry(entries, trackID)
     end
 end
 
----Returns whether any vehicle of the given train other than the given one is on the given track.
+---Returns whether any vehicle of the given train, other than the given one if any, is counted on the given track.
+---Only the vehicle with the driver has the name of the train (see `API:trainGetName()`).
 ---@private
 ---@param timetableID string The timetable ID of the train.
 ---@param track Track The track.
----@param vehicle TDynamicObject* The vehicle to be skipped.
+---@param vehicle TDynamicObject*? The vehicle to be skipped.
 ---@return boolean
 function TrainTracker:isTrainOnTrack(timetableID, track, vehicle)
     for i, other in ipairs(track:getVehicles()) do
@@ -187,19 +188,6 @@ function TrainTracker:findBoundary(track1, track2)
     end
 end
 
----Returns whether any vehicle of the given train is counted on the given track.
----@private
----@param timetableID string The timetable ID of the train.
----@param track Track The track.
----@return boolean
-function TrainTracker:isCountedOn(timetableID, track)
-    for i, vehicle in ipairs(track:getVehicles()) do
-        if _API:trainGetName(vehicle) == timetableID then
-            return true
-        end
-    end
-    return false
-end
 
 ---Returns the tracks the given train takes, in order along the train, from its end in front (in the direction it goes) to its end behind,
 ---or an empty list if it is on no track. Only the vehicle with the driver tells which train it belongs to (see `API:trainGetName()`),
@@ -225,7 +213,7 @@ function TrainTracker:getTracks(timetableID)
     local data = self.heads[timetableID]
     local front = data and _Obj:getTrack(data.track)
     local betweenCircuits = false
-    if data and front and not self:isCountedOn(timetableID, front) then
+    if data and front and not self:isTrainOnTrack(timetableID, front) then
         betweenCircuits = front.occupied and self:isPartOfTrain(timetableID, front) and not self:findCountedTrack(timetableID)
         if not betweenCircuits then
             return self:getTracksAround(timetableID)
@@ -382,7 +370,7 @@ end
 function TrainTracker:findCountedTrack(timetableID)
     for i, trackID in ipairs(_MapIndex:getTrackIDs()) do
         local track = _Obj:getTrack(trackID)
-        if track and self:isCountedOn(timetableID, track) then
+        if track and self:isTrainOnTrack(timetableID, track) then
             return track
         end
     end
@@ -398,7 +386,7 @@ function TrainTracker:getTracksAround(timetableID, betweenCircuits)
     local start = data and _Obj:getTrack(data.track)
     -- The front, if the line starts from it.
     local front = nil
-    if start and (betweenCircuits or self:isCountedOn(timetableID, start)) then
+    if start and (betweenCircuits or self:isTrainOnTrack(timetableID, start)) then
         front = data
     else
         -- Not moved since its timetable has been issued, or the front is not known for another reason.
@@ -425,7 +413,7 @@ function TrainTracker:getTracksAround(timetableID, betweenCircuits)
                 if atFront and not from then
                     -- The train may be on either side of its front, so what stands there is not known to be its part,
                     -- unless it is in its consist.
-                    isPart = self:isCountedOn(timetableID, neighbor)
+                    isPart = self:isTrainOnTrack(timetableID, neighbor)
                         or self:hasConsistVehicle(timetableID, neighbor) and self:isPartOfTrain(timetableID, neighbor)
                 else
                     isPart = self:isPartOfTrain(timetableID, neighbor)

@@ -25,17 +25,6 @@ function Dispatcher:new(schematic)
     _CreateCallback("station_" .. schematic.shortcut, function() self:tick() end)
 end
 
----Returns the list of stations this dispatcher should handle.
----@private
----@return Station[]
-function Dispatcher:getStationList()
-    local stations = {}
-    for id, data in pairs(self.schematic.index.stations) do
-        table.insert(stations, _Obj:assertGetStation(id))
-    end
-    return stations
-end
-
 ---Removes the train with the specified timetable ID from the dispatcher.
 ---@param timetableID string The timetable ID.
 function Dispatcher:removeTrain(timetableID)
@@ -85,7 +74,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
             end
             return (scanTile:isTrackOccupied() and not passed[scanTile.trackID]) or (scanTile:isSwitch() and not scanTile:isTrackReserved())
         end)
-        -- The moment of truth. Did we catch the rabbit?
+        -- The track the scan has stopped on, with the train approaching the exit, if any.
         local foundTile = follower:getTile()
         local track = foundTile:getTrack()
         if not track or not track.occupied or passed[track.id] then
@@ -126,7 +115,7 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@param trackID string The track the train has been found on.
 ---@param prevTrackID string? The track next to it, on the side of this schematic.
----@param scanned table<string, true>? The tracks outside this schematic the scan has gone through before it, between it and the exit.
+---@param scanned table<string, true> The tracks outside this schematic the scan has gone through before it, between it and the exit.
 ---@return boolean
 function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID, scanned)
     local head = _Obj.trainTracker:getHead(timetableID)
@@ -134,7 +123,7 @@ function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID, sca
         return false
     end
     if head.track ~= trackID then
-        return not (scanned and scanned[head.track])
+        return not scanned[head.track]
     end
     return prevTrackID ~= nil and head.from == prevTrackID
 end
@@ -251,7 +240,7 @@ function Dispatcher:tick()
             self:registerTrain(self.schematic.index:assertGetExit(exitID), timetable)
         end
     end
-    -- Trains already here (only when starting the scenery or spawning a train because they don't come from nowhere lol)
+    -- Trains already here: they have not come through an exit, e.g. when the scenery starts or a train is spawned on a station track.
     for i, station in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations)) do
         for j, stationTrack in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations[station].tracks)) do
             local tile = self.schematic.index.stations[station].tracks[stationTrack]
@@ -280,8 +269,8 @@ function Dispatcher:examine()
     _Log.write("   Data for schematic: " .. self.schematic.name)
     _Log.write("======================================================================")
     _Log.write("Stations:")
-    for i, station in ipairs(self:getStationList()) do
-        _Log.write("- " .. station.id)
+    for i, station in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations)) do
+        _Log.write("- " .. station)
     end
     _Log.write("Exits:")
     for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.exits)) do

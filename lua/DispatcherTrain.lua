@@ -194,6 +194,23 @@ function DispatcherTrain:planParking(problem)
     _Com.notify(text, NotificationColor.RED)
 end
 
+---Returns the IDs of the tracks of the best route between the given tracks of this schematic, with the occupancy ignored,
+---or an empty table if there is no route.
+---@private
+---@param fromID string The track the route starts from.
+---@param toID string The track the route leads to.
+---@return table<string, true>
+function DispatcherTrain:getRouteTracks(fromID, toID)
+    ---@type table<string, true>
+    local tracks = {}
+    for i, itinerary in ipairs(self.schematic:pathfind(fromID, toID, PathMode.TRAIN, true) or {}) do
+        for trackID, _ in pairs(itinerary.tracks) do
+            tracks[trackID] = true
+        end
+    end
+    return tracks
+end
+
 ---Returns the tracks of this schematic which this train will go over by its plan: the tracks of the steps of the rest of its plan,
 ---the tracks of the best routes between those steps, and, before it has entered, the best direct way between the exit it comes through
 ---and the one it leaves through.
@@ -208,10 +225,8 @@ function DispatcherTrain:getTracksAhead()
         end
         local nextTile = self.steps[i + 1] and self.steps[i + 1].tile
         if tile.trackID and nextTile and nextTile.trackID then
-            for j, itinerary in ipairs(self.schematic:pathfind(tile.trackID, nextTile.trackID, PathMode.TRAIN, true) or {}) do
-                for trackID, _ in pairs(itinerary.tracks) do
-                    tracks[trackID] = true
-                end
+            for trackID, _ in pairs(self:getRouteTracks(tile.trackID, nextTile.trackID)) do
+                tracks[trackID] = true
             end
         end
     end
@@ -411,11 +426,9 @@ function DispatcherTrain:crossesWayOf(tile, tracks)
     if not fromID then
         return false
     end
-    for i, itinerary in ipairs(self.schematic:pathfind(fromID, tile.trackID, PathMode.TRAIN, true) or {}) do
-        for trackID, _ in pairs(itinerary.tracks) do
-            if tracks[trackID] then
-                return true
-            end
+    for trackID, _ in pairs(self:getRouteTracks(fromID, tile.trackID)) do
+        if tracks[trackID] then
+            return true
         end
     end
     return false
@@ -434,16 +447,7 @@ end
 ---@return Tile?
 function DispatcherTrain:getSideTrackTile(fromTile, toTile)
     local index = self.schematic.index
-    ---@type table<string, true>
-    local mainTracks = {}
-    if toTile then
-        local itineraries = self.schematic:pathfind(fromTile.trackID, toTile.trackID, PathMode.TRAIN, true) or {}
-        for i, itinerary in ipairs(itineraries) do
-            for trackID, _ in pairs(itinerary.tracks) do
-                mainTracks[trackID] = true
-            end
-        end
-    end
+    local mainTracks = toTile and self:getRouteTracks(fromTile.trackID, toTile.trackID) or {}
     if not next(mainTracks) then
         mainTracks[fromTile.trackID] = true
     end
@@ -930,8 +934,8 @@ function DispatcherTrain:dispatchRoute(itineraries, rest, reason)
     local success, dispatched = self.schematic:dispatchItineraries(part)
     for i = 1, dispatched do
         local semaphoreID = part[i].semaphore
-        table.insert(self.dispatchedSemaphores, semaphoreID)
         if semaphoreID then
+            table.insert(self.dispatchedSemaphores, semaphoreID)
             self.dispatchedSteps[semaphoreID] = self.step
         end
     end

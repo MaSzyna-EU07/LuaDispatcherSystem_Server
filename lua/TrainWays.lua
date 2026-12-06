@@ -32,7 +32,7 @@ function TrainWays.getPositions(timetable)
     if head then
         table.insert(trackIDs, head.track)
     else
-        -- In no order, as the tracks found are sorted, so the list of the tracks is not sorted each time.
+        -- The tracks are gone through in no order, and the found ones are sorted afterwards.
         for key, track in pairs(_Obj.tracks:getItems()) do
             for i, id in ipairs(track:getTimetables()) do
                 if id == timetable.id then

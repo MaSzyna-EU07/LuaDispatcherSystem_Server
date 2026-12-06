@@ -12,7 +12,7 @@ if not path then
 end
 
 local order = {}
-for i, method in ipairs({"addTrack", "addSwitch", "addSemaphore", "addStation", "addBlockade", "addSchematic"}) do
+for i, method in ipairs({"addTrack", "addSwitch", "addSemaphore", "addBlockade", "addSchematic"}) do
 	local original = _Obj[method] --[[@as function]]
 	_Obj[method] = function(self, id, ...)
 		table.insert(order, method .. " " .. tostring(id))

@@ -286,12 +286,9 @@ local COM_IO_INTERVAL = 0.25
 local COM_INPUT_FILE = "logs/command.txt"
 -- The command file is moved here before reading, see `com.readCommands()`.
 local COM_INPUT_WORK_FILE = "logs/command.txt.work"
-local COM_SAVE_BUFFER = true
 
 local com_path = ""
----@type file*?
-local com_file = nil -- File handle. If present, the log contents will be instantly saved there.
----Log buffer. If `com_file` is `nil`, this will be populated with contents.
+---The contents of the log file, saved to it regularly.
 ---The pieces are joined only when saving, as concatenating strings one by one would be quadratic.
 ---@type string[]
 local com_buffer = {}
@@ -311,12 +308,6 @@ local com_initialized = false
 
 function com.init(scenario)
 	com_path = "logs/" .. scenario .. "@" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".dsl"
-	if not COM_SAVE_BUFFER then
-		com_file = io.open(com_path, "ab")
-		if not com_file then
-			_Log.write("Could not open the log file at " .. com_path .. ", falling back to buffered mode", Severity.ERROR)
-		end
-	end
 	_Log.write("[COMMUNICATION] File Name: " .. com_path, Severity.INFO)
 	com.sendHeader()
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
@@ -351,15 +342,10 @@ function com.sendText(text)
 	com.send(text .. string.char(0x00))
 end
 
----Sends a raw string of bytes directly to the buffer or to the log file.
+---Sends a raw string of bytes to the contents of the log file.
 ---@param str string Raw string to be added.
 function com.send(str)
-	if com_file then
-		com_file:write(str)
-		com_file:flush()
-	else
-		table.insert(com_buffer, str)
-	end
+	table.insert(com_buffer, str)
 end
 
 function com.tick()

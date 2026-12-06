@@ -220,7 +220,7 @@ end
 function RunAround:findWayBack(x, arrivalX, from)
     for i, y in ipairs(self:getShuntingTracks({[self.trackID] = true, [x] = true})) do
         for j, start2 in ipairs(self:getSemaphoresBehind(x, arrivalX)) do
-            local path2, arrivalY = self:findMove(start2, y)
+            local _, arrivalY = self:findMove(start2, y)
             local start3 = arrivalY and self:findReturn(y, arrivalY, from)
             if start3 then
                 return start2, y, start3

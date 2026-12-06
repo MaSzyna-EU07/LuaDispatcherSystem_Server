@@ -321,9 +321,6 @@ function Track:setTimetable(number, data, startTime)
 	return true
 end
 
--- Wow, the following three functions would not be here if only Lua was like Java and included interfaces!
--- Oh well...
-
 ---Subscribes the track to the specified action. When that action is performed, the specified function will be called.
 ---@param action "busy"|"free" The action to be listening for.
 ---@param f function The function to be called when the action happens.
