@@ -112,10 +112,10 @@ check("stop 2 progress: arrived at 10:37", s2.arrivalAct == Time.hm(10, 37) and 
 check("current stop is 2", train.currentStation == 2)
 check("first/final station", train:getFirstStationName() == "Siedlce" and train:getFinalStationName() == "Kotuń")
 check("stop states: served, current (final station)", train:getStopState(1) == State.SERVED and train:getStopState(2) == State.CURRENT)
-check("timetables for a station", #clientObj:getTimetablesForStation("Kotuń") == 1 and #clientObj:getTimetablesForStation("Mrozy") == 0)
+check("stops at a station", #clientObj:getStationStops("Kotuń") == 1 and #clientObj:getStationStops("Mrozy") == 0)
 check("vehicle 1 has timetable ROJ1", vehicles.veh1.timetableID == "ROJ1" and vehicles.veh1:getTimetable() == train)
 check("vehicle 2 has a name-only timetable", vehicles.veh2.timetableID == "SCN7" and not vehicles.veh2:getTimetable():hasStations())
-check("name-only timetable is not listed for any station", #clientObj:getTimetablesForStation("Siedlce") == 1)
+check("name-only timetable is not listed for any station", #clientObj:getStationStops("Siedlce") == 1)
 
 -- Times past midnight and on later days survive the round trip.
 stream = ""
