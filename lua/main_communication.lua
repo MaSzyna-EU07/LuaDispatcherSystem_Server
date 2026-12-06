@@ -29,6 +29,14 @@ local function dispatchOrNotify(schematic, itineraries)
 	end
 end
 
+---The commands of the last read which wait for the next one, as they came after a command which has spawned a trainset that the simulator
+---has not placed yet (see `API:spawnTrainset()`), joined by newline characters. `nil` if none wait.
+---@type string?
+local com_waitingCommands = nil
+---Set by a command which has spawned a trainset that the simulator places only later: the commands after it wait for the next read,
+---e.g. a timetable for that train, which needs the train on its track.
+local com_spawnPending = false
+
 ---All commands which can be sent to the server, keyed by the command name.
 ---A command is a single line, with the name and the parameters separated by spaces.
 ---@type table<string, CommandManifest>
@@ -226,7 +234,8 @@ local COM_COMMANDS = {
 		},
 		---@param trainset string The trainset entry to be parsed and spawned.
 		execute = function(trainset)
-			_API:spawnTrainset(trainset)
+			local placed = _API:spawnTrainset(trainset)
+			com_spawnPending = not placed
 		end
 	},
 	tt = {
@@ -361,26 +370,42 @@ function com.readCommands()
 	-- A leftover work file would make the move fail on Windows. It can only remain after an interrupted tick.
 	os.remove(COM_INPUT_WORK_FILE)
 	local moved = os.rename(COM_INPUT_FILE, COM_INPUT_WORK_FILE)
-	if not moved then
-		-- No command file: the client has not sent anything since the last read.
-		return
-	end
-	local data = _Utils.loadFile(COM_INPUT_WORK_FILE)
-	os.remove(COM_INPUT_WORK_FILE)
-	if not data or data == "" then
-		return
+	-- No command file: the client has not sent anything since the last read, but commands of the last read may wait.
+	local data = moved and _Utils.loadFile(COM_INPUT_WORK_FILE) or nil
+	if moved then
+		os.remove(COM_INPUT_WORK_FILE)
 	end
 	com.doCommands(data)
 end
 
----Processes multiple commands, separated by newline characters.
----@param commands string The commands.
+---Processes multiple commands, separated by newline characters, after the commands of the last read which wait.
+---The commands after one which has spawned a trainset that the simulator places only in its next update wait for the next read.
+---@param commands string? The commands, or `nil` if there are no new ones.
 function com.doCommands(commands)
-	local lines = _Utils.strSplit(commands, "\n")
+	local all = {}
+	for i, text in ipairs({com_waitingCommands or "", commands or ""}) do
+		if text ~= "" then
+			table.insert(all, text)
+		end
+	end
+	com_waitingCommands = nil
+	if #all == 0 then
+		return
+	end
+	local lines = _Utils.strSplit(table.concat(all, "\n"), "\n")
 	for i, line in ipairs(lines) do
 		local success, result = pcall(function() com.doCommand(line) end)
 		if not success then
 			_Log.write("[COMMUNICATION] Error executing command `" .. line .. "`: " .. result, Severity.ERROR)
+		end
+		if com_spawnPending then
+			com_spawnPending = false
+			-- Written also when no command comes after it, as a replay gives the commands which have waited only in the read they have run in.
+			_Log.write("[COMMUNICATION] The trainset is placed by the simulator in its next update, so the commands after it wait for the next read", Severity.INFO)
+			if i < #lines then
+				com_waitingCommands = table.concat(lines, "\n", i + 1)
+			end
+			return
 		end
 	end
 end
@@ -874,6 +899,17 @@ function com.recordSimVehicleName(vehicle, name)
 	com.sendBytes({Protocol.Op.SIM_VEHICLE_NAME})
 	com.sendBytes(vehicleID)
 	com.sendText(Protocol.encodeOptionalText(name))
+end
+
+---Writes the name in the scenery the simulator has given for a vehicle, see `SessionRecorder:onVehicleSceneryName()`.
+---@param vehicle TDynamicObject* The vehicle.
+---@param name string The name.
+function com.recordSimVehicleSceneryName(vehicle, name)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_SCENERY_NAME})
+	com.sendBytes(vehicleID)
+	com.sendText(name)
 end
 
 ---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.

@@ -18,6 +18,9 @@ function SessionRecorder:new()
     ---The last timetable name written for each vehicle, `false` for none.
     ---@type table<TDynamicObject*, string|false>
     self.vehicleNames = {}
+    ---The name in the scenery written for each vehicle.
+    ---@type table<TDynamicObject*, string>
+    self.vehicleSceneryNames = {}
     ---The last values written for each memory cell, as one text.
     ---@type table<string, string>
     self.memcellValues = {}
@@ -114,6 +117,19 @@ function SessionRecorder:onVehicleName(vehicle, name)
     if self.vehicleNames[vehicle] ~= (name or false) then
         self.vehicleNames[vehicle] = name or false
         _Com.recordSimVehicleName(vehicle, name)
+    end
+    return name
+end
+
+---Writes the name in the scenery of the given vehicle, if the simulator has given one and it has changed, and returns it.
+---No answer is not written: a simulator without `dynobj_getname` never gives one, and the replay of its session gives none either.
+---@param vehicle TDynamicObject* The vehicle.
+---@param name string? The answer of the simulator.
+---@return string?
+function SessionRecorder:onVehicleSceneryName(vehicle, name)
+    if name and self.vehicleSceneryNames[vehicle] ~= name then
+        self.vehicleSceneryNames[vehicle] = name
+        _Com.recordSimVehicleSceneryName(vehicle, name)
     end
     return name
 end

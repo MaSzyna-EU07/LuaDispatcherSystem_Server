@@ -18,6 +18,7 @@ _API = {
 	eventDispatch = function() end,
 	eventDispatchIfExists = function() end,
 	trainGetName = function(_, vehicle) return trainNames[vehicle] end,
+	vehicleGetSceneryName = function() return nil end,
 }
 _Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, onSubstituteSignalGone = function() end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
 local Track = require("lua.Track")

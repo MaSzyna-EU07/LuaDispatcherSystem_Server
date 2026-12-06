@@ -45,7 +45,7 @@ _Obj = {
 	getSemaphore = function() return nil end,
 	getTimetable = function() return nil end,
 }
-_API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
+_API = {trainGetName = function(_, vehicle) return vehicle.timetable end, vehicleGetSceneryName = function() return nil end}
 
 -------------------------------------------------- Boundaries
 T.test("boundaries between neighboring tracks, both ways", function()

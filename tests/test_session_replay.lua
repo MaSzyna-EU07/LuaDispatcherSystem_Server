@@ -87,6 +87,8 @@ end
 live.tick()
 -- The locomotive has a driver, without a timetable yet, and the wagon has none: only the locomotive gets the timetable.
 live.setName("loco", "none")
+-- Only the locomotive has a name in the scenery, as if the simulator gave none for the wagon.
+live.setSceneryName("loco", "EP07-1001")
 enter("L1", "loco", true)
 enter("L1", "wagon")
 -- As in the simulator, the driver takes the timetable at once, so the name of its vehicle changes in the event of the command,
@@ -161,6 +163,9 @@ T.test("the recorded session has the inputs: events and their ends, answers of t
 	assert(counts[Op.WRITE_SIM_FILE] == 2, "the timetables of IC1 and TMS1")
 	assert(counts[Op.SIM_PROJECT_FILE] == 2, "the project file, when the server has started and when the station has been loaded again")
 	assert((counts[Op.SIM_VEHICLE_NAME] or 0) >= 3, "the names of the locomotive (none, then IC1) and of the wagon")
+	assert(counts[Op.SIM_VEHICLE_SCENERY_NAME] == 1, "the name of the locomotive in the scenery, once, and none for the wagon: " .. tostring(counts[Op.SIM_VEHICLE_SCENERY_NAME]))
+	local logText = table.concat(live.sim.logLines, "\n")
+	assert(logText:find("Added vehicle EP07-1001 (loco)", 1, true) and logText:find("Added vehicle wagon,", 1, true), "the vehicles in the log")
 	assert((counts[Op.SIM_MEMCELL_VALUE] or 0) >= #route - 1 and (counts[Op.SET_SIM_TIME] or 0) >= #route - 1)
 	assert((counts[Op.DISPATCH_SIM_EVENT] or 0) > 0, "the server has set signals")
 end)

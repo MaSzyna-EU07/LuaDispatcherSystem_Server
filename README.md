@@ -15,6 +15,18 @@ Copy the `lua` directory to the main MaSzyna directory. This is temporary, as I 
 I'd advise to make a script which copies the directory to your root MaSzyna directory so that the running copy is separated from the git repository.
 I think there's even one by mistake. Fun! I don't care
 
+A MaSzyna build from its `staging` branch since November 2026 runs the scenery scripts in a sandbox, without `io`, `require` and most of `os`,
+which the server needs to read its files and to talk to the client. Give the scripts all libraries back in the `eu07.ini` of your user folder
+(`~/.config/MaSzyna/eu07.ini` on Linux, `%APPDATA%\MaSzyna\eu07.ini` on Windows; the one in the game folder is read only when there is none there):
+
+```
+lua.fulllibraries yes
+```
+
+A `config` block of the scenery does not set it. An older build works as before.
+
+A build with `dynobj_getname` also tells the server the names of the vehicles in the scenery, which the client then shows instead of their IDs.
+
 Next, you have to prepare a scenery. There's a lot of things to be done, but basically the thing that works right now is the latest LK2 version from its repo.
 
 Edit `LK2_Sandbox.scn` included with that scenery so that it has the following contents:

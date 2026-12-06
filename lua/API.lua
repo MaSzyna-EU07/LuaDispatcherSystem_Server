@@ -83,6 +83,15 @@ function API:trainGetName(vehicle)
     return _Recorder:onVehicleName(vehicle, api.train_getname(vehicle))
 end
 
+---Returns the name of the specified vehicle in the scenery, e.g. `"754_028-9'17"`, or `nil` if the simulator does not give it:
+---only a simulator with `dynobj_getname` does (MaSzyna `staging` since 2026-12).
+---@param vehicle TDynamicObject* The vehicle.
+---@return string?
+function API:vehicleGetSceneryName(vehicle)
+    local name = api.dynobj_getname and api.dynobj_getname(vehicle) or nil
+    return _Recorder:onVehicleSceneryName(vehicle, name)
+end
+
 ---Sends a command to the specified vehicle.
 ---@param vehicle TDynamicObject* The vehicle to send the command to.
 ---@param values MemcellValues The command details to be sent to the vehicle.
@@ -91,11 +100,16 @@ function API:dynobjCommand(vehicle, values)
     api.dynobj_putvalues(vehicle, values)
 end
 
----Spawns a new trainset.
+---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
+---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
+---A trainset placed on no track of the server is taken for one not placed yet.
 ---@param trainset string The trainset entry to be parsed and spawned.
+---@return boolean
 function API:spawnTrainset(trainset)
     _Recorder:onTrainsetSpawn(trainset)
+    local change = _Obj.trainTracker:getChange()
     api.spawn_trainset(trainset)
+    return _Obj.trainTracker:getChange() ~= change
 end
 
 ---Retrieves values from the specified memcell.

@@ -40,6 +40,8 @@ function session.createSimulator()
 		handlers = {},
 		---The timetable name of each vehicle, keyed by the vehicle name, `false` for none.
 		names = {},
+		---The name in the scenery of each vehicle which has one, keyed by the vehicle name (see `SessionRecorder:onVehicleSceneryName()`).
+		sceneryNames = {},
 		---The values of each memory cell, keyed by its name.
 		memcells = {},
 		---The contents of the files the server has read (the project file), keyed by their paths, `false` for a file which could not be read.
@@ -88,6 +90,8 @@ function session.createSimulator()
 			end
 			return name or nil
 		end,
+		-- A name not written is no answer: the simulator of the session has not given it, or has no `dynobj_getname`.
+		dynobj_getname = function(vehicle) return sim.sceneryNames[tostring(vehicle)] end,
 		memcell_read_n = function(name)
 			if not sim.memcells[name] then
 				unanswered("memcell_read_n " .. name)
@@ -296,12 +300,11 @@ local function loadServer(sim)
 		sim.onOutput(Op.WRITE_SIM_FILE)
 	end
 	local commands = {}
+	-- Called on each read, also without new commands, as commands of the last read may wait (see `com.doCommands()`).
 	_Com.readCommands = function()
-		if #commands > 0 then
-			local text = table.concat(commands, "\n")
-			_Utils.emptyTable(commands)
-			_Com.doCommands(text)
-		end
+		local text = #commands > 0 and table.concat(commands, "\n") or nil
+		_Utils.emptyTable(commands)
+		_Com.doCommands(text)
 	end
 	return output, commands
 end
@@ -370,6 +373,8 @@ function session.replay(projectPath, messages, scenario, version)
 				return
 			elseif message.op == Op.SIM_VEHICLE_NAME and message[1] then
 				sim.names[message[1]] = Protocol.decodeOptionalText(message[2]) or false
+			elseif message.op == Op.SIM_VEHICLE_SCENERY_NAME and message[1] then
+				sim.sceneryNames[message[1]] = message[2]
 			elseif message.op == Op.SIM_MEMCELL_VALUE then
 				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
 			elseif message.op == Op.SIM_EVENT_EXISTS then
@@ -578,7 +583,7 @@ end
 ---@param projectPath string The path to the project file.
 ---@param scenario string The name of the scenario.
 ---@param seed integer The random seed.
----@return table # `sim` (see `session.createSimulator()`), `fire(event, vehicle)`, `setTime(h, m)`, `setName(vehicle, name)`,
+---@return table # `sim` (see `session.createSimulator()`), `fire(event, vehicle)`, `setTime(h, m)`, `setName(vehicle, name)`, `setSceneryName(vehicle, name)`,
 ---`command(text)` (read by the server on the next `tick_com` event), `tick()` (the events of one second), `getLog()` (the bytes written),
 ---and `onSpawn(trainset)`, which the script can set: called when the server spawns a trainset, e.g. to fire the events of its tracks
 ---right there, as the simulator does.
@@ -603,6 +608,9 @@ function session.startLive(projectPath, scenario, seed)
 	end
 	function live.setName(vehicle, name)
 		sim.names[vehicle] = name
+	end
+	function live.setSceneryName(vehicle, name)
+		sim.sceneryNames[vehicle] = name
 	end
 	function live.command(text)
 		table.insert(pending, text)

@@ -37,6 +37,7 @@ local PARAMETERS = {
 	[Op.SIM_PROJECT_FILE] = {"text", "text"},
 	[Op.SCENERY_CALLBACK] = {"text"},
 	[Op.SCENERY_CALLBACK_END] = {},
+	[Op.SIM_VEHICLE_SCENERY_NAME] = {"id:vehicle", "text"},
 	[Op.DISPATCH_SIM_EVENT] = {"id:event", "id:vehicle", "text"},
 	[Op.SEND_VEHICLE_COMMAND] = {"id:vehicle", "text", "text", "text"},
 	[Op.UPDATE_SIM_MEMCELL] = {"text", "text", "text", "text"},

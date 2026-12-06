@@ -113,6 +113,15 @@ local function strList(list, toStr)
 	return #strs > 0 and table.concat(strs, ", ") or "none"
 end
 
+---Returns how the given vehicle is written in the log: its name in the scenery and its ID, e.g. `754_028-9'17 (userdata: 0x7f...)`,
+---or only its ID if the simulator does not give the name (see `API:vehicleGetSceneryName()`).
+---@param vehicle TDynamicObject* The vehicle.
+---@return string
+function _VehicleLabel(vehicle)
+	local name = _API:vehicleGetSceneryName(vehicle)
+	return name and string.format("%s (%s)", name, tostring(vehicle)) or tostring(vehicle)
+end
+
 ---Returns a string list of track IDs from the given track list.
 ---If no tracks are in the list, returns `"none"`.
 ---@param tracks Track[] The list of tracks to fetch IDs from.

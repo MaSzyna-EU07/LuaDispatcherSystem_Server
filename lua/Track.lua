@@ -203,7 +203,7 @@ function Track:addVehicle(vehicle)
 	-- The timetable of a vehicle can change at any time (e.g. a new one is issued), so check it each time the vehicle moves.
 	local timetableID = _API:trainGetName(vehicle)
 	_Com.setVehicleTimetable(tostring(vehicle), not _IsNoTimetableName(timetableID) and timetableID or nil)
-	self:say("Added vehicle " .. tostring(vehicle) .. ", now " .. tostring(self.vehicles[vehicle]))
+	self:say("Added vehicle " .. _VehicleLabel(vehicle) .. ", now " .. tostring(self.vehicles[vehicle]))
 	-- The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already,
 	-- e.g. by the cars it couples to, or by the rear of the train in front.
 	local timetable = frontOf and _Obj:getTimetable(frontOf)
@@ -218,15 +218,15 @@ function Track:removeVehicle(vehicle)
 	if not self.vehicles[vehicle] then
 		if not self.occupied then
 			-- The `:dec` of the last axle, which comes after `:free` has cleared the vehicles.
-			self:say("Vehicle " .. tostring(vehicle) .. " has left the track after it has been freed")
+			self:say("Vehicle " .. _VehicleLabel(vehicle) .. " has left the track after it has been freed")
 		else
-			self:say("Attempt to remove vehicle " .. tostring(vehicle) .. " with already 0 axles on this track!", Severity.ERROR)
+			self:say("Attempt to remove vehicle " .. _VehicleLabel(vehicle) .. " with already 0 axles on this track!", Severity.ERROR)
 		end
 		return
 	end
 	self.vehicles[vehicle] = self.vehicles[vehicle] > 1 and self.vehicles[vehicle] - 1 or nil
 	_Com.decTrackVehicle(self.id, tostring(vehicle))
-	self:say("Removed vehicle " .. tostring(vehicle) .. ", now " .. tostring(self.vehicles[vehicle] or 0))
+	self:say("Removed vehicle " .. _VehicleLabel(vehicle) .. ", now " .. tostring(self.vehicles[vehicle] or 0))
 	if not self.vehicles[vehicle] then
 		_Obj.trainTracker:onVehicleLeave(self, vehicle)
 	end
