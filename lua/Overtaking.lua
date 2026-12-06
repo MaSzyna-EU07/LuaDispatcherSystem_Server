@@ -12,6 +12,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---with that time added. If it is at least `MARGIN` seconds for any train behind A,
 ---A waits for it. If no train has an advantage over `-MARGIN`, A goes on. Otherwise, the decision is random, as different dispatchers
 ---could decide either way: the bigger the advantage, the more likely A waits.
+---B is a more important train than A, or, with a chance, one which is much faster, see `Overtaking.isCandidate()`.
 ---It is decided once, when A is near S and its route into S is to be set (see `DispatcherTrain:decideOvertaking()`), and A waits
 ---on a track the trains going through S do not use, or on one of those only if no other train needs it soon (see `DispatcherTrain:getSideTrackTile()`).
 local Overtaking = {}
@@ -24,6 +25,47 @@ Overtaking.MARGIN = 60
 Overtaking.HEADWAY_SEMAPHORES = 2
 ---How long a train waits for a train which is late, in seconds after the time that train was expected at the station.
 Overtaking.WAIT_LIMIT = 900
+---How much faster than the slow train (by their maximum speeds, `0.15` for 15%) a train which is not more important has to be
+---to be let through at all, see `Overtaking.getCandidateChance()`.
+Overtaking.MIN_SPEED_GAIN = 0.15
+---How much faster than the slow train a train of the same importance has to be to be let through for sure.
+Overtaking.FULL_SPEED_GAIN = 0.25
+---The chance that a less important train, faster by at least `FULL_SPEED_GAIN`, is let through, e.g. a fast freight train behind a regional one.
+Overtaking.LESS_IMPORTANT_CHANCE = 0.2
+
+---Returns the chance that the second given train is considered for being let through by the first one at all, before its advantage
+---is counted (see `Overtaking.getCandidates()`). A more important train always is. One of the same importance is if it is faster
+---by at least `FULL_SPEED_GAIN`, never if by less than `MIN_SPEED_GAIN`, and with a chance growing evenly in between, as different
+---dispatchers would decide either way. A less important one is with `LESS_IMPORTANT_CHANCE` of that chance.
+---@param timetable Timetable The timetable of the slow train.
+---@param other Timetable The timetable of the train behind it.
+---@return number
+function Overtaking.getCandidateChance(timetable, other)
+    local priority, otherPriority = timetable:getPriority(), other:getPriority()
+    if otherPriority > priority then
+        return 1
+    end
+    local gain = other:getMaxSpeed() / timetable:getMaxSpeed() - 1
+    local chance = math.max(0, math.min(1, (gain - Overtaking.MIN_SPEED_GAIN) / (Overtaking.FULL_SPEED_GAIN - Overtaking.MIN_SPEED_GAIN)))
+    if otherPriority < priority then
+        chance = chance * Overtaking.LESS_IMPORTANT_CHANCE
+    end
+    return chance
+end
+
+---Returns whether the second given train is considered for being let through by the first one at the given station, by the chance
+---of `Overtaking.getCandidateChance()`. The draw is the same each time for the same trains at the same station.
+---@param timetable Timetable The timetable of the slow train.
+---@param other Timetable The timetable of the train behind it.
+---@param schematic Schematic The schematic of the station.
+---@return boolean
+function Overtaking.isCandidate(timetable, other, schematic)
+    local chance = Overtaking.getCandidateChance(timetable, other)
+    if chance >= 1 or chance <= 0 then
+        return chance >= 1
+    end
+    return _Random:derive("overtaking_candidate", timetable.id, schematic.shortcut, other.id):float() < chance
+end
 
 ---Returns how many seconds the given train needs to go the given number of kilometers.
 ---@param timetable Timetable The timetable of the train.
@@ -94,6 +136,7 @@ end
 
 ---Returns the trains which could pass the given train at the given station, each one with its advantage.
 ---The train must be about to leave the station through `exitOut`, `distance` kilometers away from leaving it.
+---Only a train which may be let through counts, see `Overtaking.isCandidate()`.
 ---A train coming to the station through any exit counts, if it leaves it through that exit too: e.g. a faster train coming
 ---from another line, which joins the way of the slow train at the station, as at a junction. So does a train standing on the station,
 ---which leaves it through that exit (see `DispatcherTrain:getWayOut()`): it is let through if it leaves soon enough, e.g. a train
@@ -111,11 +154,10 @@ function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclu
     if not after then
         return {}
     end
-    local priority = timetable:getPriority()
     local candidates = {}
     for i, id in ipairs(_Obj:getTimetableList()) do
         local other = _Obj:assertGetTimetable(id)
-        if id ~= timetable.id and not (exclude and exclude[id]) and other:getPriority() > priority then
+        if id ~= timetable.id and not (exclude and exclude[id]) and Overtaking.isCandidate(timetable, other, schematic) then
             local way = TrainWays.getWayThrough(other, schematic, nil, exitOut)
             if not way then
                 local train = schematic.dispatcher.trains[id]

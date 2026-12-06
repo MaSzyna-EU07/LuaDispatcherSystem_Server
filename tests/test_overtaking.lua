@@ -446,18 +446,63 @@ T.test("the length of a line schematic is taken instead of its block sections", 
 	assert(longCommon == 20 and math.abs(after - before - expected) < 1e-6, string.format("%s km, %s s more instead of %s s", longCommon, after - before, expected))
 end)
 
-T.test("a train behind which cannot catch up, or is not more important, is not let through", function()
+T.test("a train behind which cannot catch up, or is not more important and hardly faster, is not let through", function()
 	setup(50)
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
 	local train = registerSlow()
 	assert(#train.steps == 2 and not train.steps[1].hold, "the fast train is too slow")
-	-- A train of the same priority is not let through.
-	setup(160)
+	-- A train of the same priority, only 7% faster, is not let through, although it would catch up.
+	setup(75)
 	_Obj:assertGetTimetable("TMS1").category = "EIC"
 	place("TMS1", "L3", "L2")
 	place("EIC1", "L2", "L1")
 	assert(#registerSlow().steps == 2, "same priority")
+	-- One much faster is, as a fast freight train behind a slow one.
+	setup(160)
+	_Obj:assertGetTimetable("TMS1").category = "EIC"
+	place("TMS1", "L3", "L2")
+	place("EIC1", "L2", "L1")
+	assert(#registerSlow().steps == 3, "same priority, more than twice as fast")
+end)
+
+T.test("a train not more important is let through with a chance growing with how much faster it is", function()
+	setup(160)
+	local slow, fast = _Obj:assertGetTimetable("TMS1"), _Obj:assertGetTimetable("EIC1")
+	local function chance(speed, category)
+		fast.stations[1].speed = speed
+		fast.category = category
+		return Overtaking.getCandidateChance(slow, fast)
+	end
+	local function near(a, b) return math.abs(a - b) < 1e-9 end
+	-- The slow train, a regional one (R), goes 70 km/h; the one behind it is a regional one too, an express one (EIC), more important,
+	-- or, with the slow one an express one, a regional one, less important.
+	slow.category = "R"
+	assert(chance(77, "R") == 0 and chance(80, "R") == 0, "10% and 14% faster")
+	assert(near(chance(84, "R"), 0.5) and chance(90, "R") == 1 and chance(105, "R") == 1, "20%, 29% and 50% faster")
+	assert(chance(50, "EIC") == 1, "more important, even slower")
+	slow.category = "EIC"
+	assert(near(chance(105, "R"), Overtaking.LESS_IMPORTANT_CHANCE) and near(chance(84, "R"), Overtaking.LESS_IMPORTANT_CHANCE / 2), "less important")
+	assert(chance(77, "R") == 0, "less important and hardly faster")
+end)
+
+T.test("whether a train with a chance is let through is drawn once for the two trains at the station", function()
+	setup(84)
+	_Obj:assertGetTimetable("TMS1").category = "EIC"
+	_Obj:assertGetTimetable("EIC1").category = "EIC"
+	local random = _Random
+	local draws = {}
+	for _, value in ipairs({0.4, 0.6}) do
+		_Random = {derive = function(_, ...)
+			table.insert(draws, table.concat({...}, " "))
+			return {float = function() return value end}
+		end}
+		local slow, fast, st = _Obj:assertGetTimetable("TMS1"), _Obj:assertGetTimetable("EIC1"), _Obj:assertGetSchematic("ST")
+		-- 20% faster: a chance of a half.
+		assert(Overtaking.isCandidate(slow, fast, st) == (value < 0.5), "drawn " .. value)
+	end
+	_Random = random
+	assert(draws[1] == "overtaking_candidate TMS1 ST EIC1", tostring(draws[1]))
 end)
 
 T.test("an uncertain case is decided at random, more likely to wait the bigger the advantage", function()
