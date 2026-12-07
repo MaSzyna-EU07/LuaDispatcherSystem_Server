@@ -166,8 +166,7 @@ local function followTo(timetable, position, schematic)
     if not semaphores or not destination then
         return nil
     end
-    ---@cast exit string
-    local km = semaphores * start.index:getExitSectionLength(exit)
+    local km = semaphores * start.index:getExitSectionLength(assert(exit))
     local path = TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
     if not path then
         return nil
@@ -204,14 +203,14 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
         local node = path and path[index]
         local nodeKm = km and node and node.exitOut == exitOut and (not exitIn or node.exitIn == exitIn) and TrainWays.getNodeLength(node)
         if nodeKm then
-            ---@cast path MapPath
-            ---@cast schematics Schematic[]
+            assert(path)
+            assert(schematics)
+            assert(node)
             table.insert(schematics, schematic)
             local after = {}
             for j = index + 1, #path do
                 table.insert(after, path[j])
             end
-            ---@cast node MapPathNode
             return {km = km + nodeKm, schematics = schematics, after = after, exitIn = node.exitIn}
         end
     end

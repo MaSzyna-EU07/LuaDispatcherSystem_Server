@@ -279,8 +279,8 @@ function Objects:startRunAround(track)
 		_Com.notify(string.format("Run-around on %s not started: %s", track.id, problem), NotificationColor.RED)
 		return
 	end
-	---@cast timetableID string
-	---@cast schematic Schematic
+	assert(timetableID)
+	assert(schematic)
 	local runAround = RunAround(schematic, track.id, timetableID, offTimetable)
 	local planned, reason = runAround:plan()
 	if not planned then
