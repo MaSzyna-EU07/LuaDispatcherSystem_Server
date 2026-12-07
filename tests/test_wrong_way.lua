@@ -79,12 +79,14 @@ T.test("a train standing the wrong way on a line, whose rear end a cab leads, ge
 	local head = assert(_Obj.trainTracker:getHead("TMS1"))
 	assert(head.track == "L2" and head.from == "L3", "going west: " .. tostring(head.track) .. " from " .. tostring(head.from))
 	assert(#commands == 1 and commands[1] == "l:Change_direction", table.concat(commands, ","))
+	assert(_Obj.trainTracker:getCabChangeLeft("TMS1"), "the cab change is known, so that a dispatcher does not tell the driver again")
 	live.tick()
 	assert(#commands == 1, "checked once for the place of its front")
 end)
 
 T.test("a train standing the wrong way without a cab to lead it the other way is reported", function()
 	_Obj.wrongWayChecked["TMS1"] = nil
+	_Obj.trainTracker.cabChanges["TMS1"] = nil
 	local canReverse = _Obj.trainTracker.canReverse
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return false end
@@ -92,6 +94,14 @@ T.test("a train standing the wrong way without a cab to lead it the other way is
 	_Obj.trainTracker.canReverse = canReverse
 	assert(#commands == 1, table.concat(commands, ","))
 	assert(notifications[#notifications]:find("no driver's cab leads it the other way", 1, true), notifications[#notifications])
+end)
+
+T.test("a train is not checked while its driver changes the cab", function()
+	_Obj.wrongWayChecked["TMS1"] = nil
+	_Obj.trainTracker:startCabChange("TMS1")
+	_Obj:turnTrainsStandingTheWrongWay()
+	assert(#commands == 1, table.concat(commands, ","))
+	assert(_Obj.wrongWayChecked["TMS1"] == nil)
 end)
 
 T.finish()

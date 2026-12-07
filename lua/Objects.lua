@@ -317,8 +317,9 @@ end
 ---on a line, going away from the station it should go to), and whose way leads on only the other way (see `TrainWays.leadsOnFrom()`).
 ---A dispatcher leads a train standing on its schematic itself, see `DispatcherTrain:changeCabIfNeeded()`. The driver gets `Change_direction`
 ---if a driver's cab leads the train the other way (see `TrainTracker:canReverse()`), and the train tracker turns the front of the train around
----when it sees the driver in the other cab. Otherwise the client is told. Each train is checked once for each place of its front.
----Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
+---when it sees the driver in the other cab, or once the driver has had the time (see `TrainTracker:getCabChangeLeft()`, also for the cab
+---changes of the dispatchers, which end here too). Otherwise the client is told. Each train is checked once for each place of its front, and
+---not while its driver changes the cab. Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
 function Objects:turnTrainsStandingTheWrongWay()
     if not _API:canReadCabs() then
         return
@@ -327,9 +328,10 @@ function Objects:turnTrainsStandingTheWrongWay()
         local timetable = self:assertGetTimetable(id)
         -- Read each second, so that the cab change of a train no dispatcher looks at turns its front around soon, see `TrainTracker:hasTurnedAround()`.
         self.trainTracker:getConsist(id)
+        local changing = self.trainTracker:getCabChangeLeft(id) ~= nil
         local head = self.trainTracker:getHead(id)
         local key = head and head.tile and head.dir and string.format("%s|%s", head.track, tostring(head.from))
-        if key and self.wrongWayChecked[id] ~= key and not timetable:isFinished() and not self.runArounds[id]
+        if key and not changing and self.wrongWayChecked[id] ~= key and not timetable:isFinished() and not self.runArounds[id]
             and not self.trainTracker:hasMoved(id) and not self:isDispatched(id) then
             self.wrongWayChecked[id] = key
             self:turnIfStandingTheWrongWay(timetable, assert(head))
@@ -366,6 +368,9 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         return
     end
     local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
+    if sent then
+        self.trainTracker:startCabChange(timetable.id)
+    end
     local text = sent and string.format("Train %s stands the wrong way: its driver changes the cab", timetable.id)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)

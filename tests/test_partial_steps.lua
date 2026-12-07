@@ -59,7 +59,8 @@ _Obj = {
 	getSwitch = function() return nil end,
 	getSemaphore = function(_, id) return semaphores[id] end,
 	assertGetSemaphore = function(_, id) return assert(semaphores[id]) end,
-	trainTracker = {getHead = function() return nil end, hasFrontEnteredSince = function() return false end, isElectric = function() return nil end, canReverse = function() return nil end},
+	trainTracker = {getHead = function() return nil end, hasFrontEnteredSince = function() return false end, isElectric = function() return nil end, canReverse = function() return nil end,
+	getCabChangeLeft = function() return nil end},
 }
 local notifications = {}
 _Com = {notify = function(text) table.insert(notifications, text) end}

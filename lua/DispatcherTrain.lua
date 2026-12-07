@@ -49,10 +49,6 @@ local NEAR_SEMAPHORES = 2
 ---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
 ---A train which does not fit on the track it stops on never clears the tracks behind it.
 local PASSING_WAIT = 60
----How many seconds the driver of a train takes to change the cab within the vehicle, e.g. a locomotive, for the train to go the other way.
-local CAB_CHANGE_TIME = 60
----How many seconds the driver takes to go to a cab of another vehicle, e.g. at the other end of a multiple unit or to a control car.
-local CAB_CHANGE_TIME_OTHER_VEHICLE = 180
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
@@ -90,10 +86,6 @@ function DispatcherTrain:new(schematic, timetable)
     ---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
     ---@type table<string, integer>
     self.pendingRelights = {}
-    ---The cab change the driver is making for the train to go the other way, if any: when it has started, as `Time:getInt()`, and how many
-    ---seconds it takes, see `:changeCabIfNeeded()`.
-    ---@type {since: integer, delay: number, track: string, from: string?}?
-    self.cabChange = nil
     ---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
     ---of the train has entered since, see `:hasPassedStart()`.
     self.plannedChange = 0
@@ -1375,10 +1367,9 @@ function DispatcherTrain:startsBehind(itineraries)
 end
 
 ---Has the driver of this train change the cab when its way out of the current step starts behind it (see `:startsBehind()`), so that the train
----goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab,
----`CAB_CHANGE_TIME` within the vehicle or `CAB_CHANGE_TIME_OTHER_VEHICLE` to another one (see `TrainTracker:changesCabWithinVehicle()`).
----The train tracker turns the front of the train around when it sees the driver in the cab at the other end (see `TrainTracker:hasTurnedAround()`);
----if it has not by then, e.g. as the cab the driver sits in is not told, the front is turned around here (see `TrainTracker:reverseHead()`).
+---goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab
+---(see `TrainTracker:startCabChange()`). A cab change started before, e.g. for a train standing the wrong way
+---(see `Objects:turnTrainsStandingTheWrongWay()`), is waited for too, so that the driver is not told to change the cab again.
 ---The way out is looked for as soon as the train stands
 ---on the track of the step, so that the cab is changed before the departure. Nothing is done if the cabs are not known
 ---(see `TrainTracker:canReverse()`). Returns whether the train may be dispatched on, and why not if it may not.
@@ -1387,19 +1378,9 @@ end
 function DispatcherTrain:changeCabIfNeeded()
     local id = self.timetable.id
     local tracker = _Obj.trainTracker
-    local change = self.cabChange
-    if change then
-        local left = change.since + change.delay - _CurrentTime:getInt()
-        if left > 0 then
-            return false, string.format("its driver is changing the cab, %d s left", left)
-        end
-        self.cabChange = nil
-        local head = tracker:getHead(id)
-        if head and head.track == change.track and head.from == change.from then
-            tracker:reverseHead(id)
-        end
-        _Log.write(string.format("Train %s has changed its cab, it goes the other way now", id), Severity.INFO)
-        return true
+    local left = tracker:getCabChangeLeft(id)
+    if left then
+        return false, string.format("its driver is changing the cab, %d s left", left)
     end
     local nextStep = self.steps[self.step + 1]
     local track = self.steps[self.step].tile:getTrack()
@@ -1415,8 +1396,7 @@ function DispatcherTrain:changeCabIfNeeded()
     if not sent then
         return false, string.format("the cab cannot be changed: %s", tostring(problem))
     end
-    local delay = tracker:changesCabWithinVehicle(id) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
-    self.cabChange = {since = _CurrentTime:getInt(), delay = delay, track = head.track, from = head.from}
+    local delay = tracker:startCabChange(id)
     _Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
     return false, string.format("its driver is changing the cab, %d s left", delay)
 end

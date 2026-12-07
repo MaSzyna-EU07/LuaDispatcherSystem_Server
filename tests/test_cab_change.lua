@@ -3,6 +3,7 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local DispatcherTrain = require("lua.DispatcherTrain")
+local TrainTracker = require("lua.TrainTracker")
 
 -- Station X with track 1 (st1), the way out (exitE) starting from S_back, behind the train, which faces S_ahead.
 local routes, commands, reversed, canReverse, withinVehicle, head
@@ -42,6 +43,9 @@ _Obj = {
 		isElectric = function() return nil end,
 		canReverse = function() return canReverse end,
 		changesCabWithinVehicle = function() return withinVehicle end,
+		cabChanges = {},
+		startCabChange = TrainTracker.startCabChange,
+		getCabChangeLeft = TrainTracker.getCabChangeLeft,
 		reverseHead = function()
 			reversed = reversed + 1
 			head = {track = head.track, from = "after", dir = 2, tile = st1}
@@ -62,6 +66,7 @@ DispatcherTrain.getExitTile = function() return exitE end
 ---Returns train R1 standing on track 1 of X, its stop there from 10:00 to 10:15, about to leave through exitE.
 local function newTrain()
 	routes, commands, reversed, canReverse, withinVehicle = {}, {}, 0, true, true
+	_Obj.trainTracker.cabChanges = {}
 	head = {track = "st1", from = "before", dir = 1, tile = st1}
 	_CurrentTime = Time.hm(10, 0)
 	local entry = {name = "X", track = "1", arrival = Time.hm(10, 0), departure = Time.hm(10, 15)}
@@ -110,6 +115,14 @@ T.test("a train which cannot go the other way may not change its direction at it
 	assert(train:canReverseOn("st1") == true)
 	train:dispatch()
 	assert(#commands == 0, "no cab change when the cabs are not known")
+end)
+
+T.test("a cab change started before, for a train standing the wrong way, is waited for without telling the driver again", function()
+	local train = newTrain()
+	_Obj.trainTracker:startCabChange("R1")
+	_CurrentTime = Time.hms(10, 0, 30)
+	train:dispatch()
+	assert(#commands == 0 and #routes == 0, table.concat(commands, ","))
 end)
 
 T.finish()

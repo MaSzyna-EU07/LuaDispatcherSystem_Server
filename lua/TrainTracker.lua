@@ -48,6 +48,10 @@ local RECENT_TRACK_COUNT = 32
 ---The other bits: 2 the brake pipe, 4 the control, 8 the high voltage, 16 the gangway, 32 the main reservoir pipe, 64 the heating,
 ---128 permanent, 256 24 V, 512 110 V, 1024 3x400 V.
 local COUPLER = 1
+---How many seconds the driver of a train takes to change the cab within the vehicle, e.g. a locomotive, for the train to go the other way.
+local CAB_CHANGE_TIME = 60
+---How many seconds the driver takes to go to a cab of another vehicle, e.g. at the other end of a multiple unit or to a control car.
+local CAB_CHANGE_TIME_OTHER_VEHICLE = 180
 ---The kinds of drive of the vehicles which take their power from the overhead line, as their `.fiz` names them.
 local ELECTRIC_ENGINES = {ElectricSeriesMotor = true, ElectricInductionMotor = true}
 
@@ -108,6 +112,14 @@ function TrainTracker:new()
     ---see `:inferDirection()`.
     ---@type table<string, true>
     self.directionUnknownTold = {}
+    ---The circuit each train standing at the end of the tracks has been logged to go towards, keyed by the timetable ID, so that it is logged
+    ---once, see `:inferDirectionByIsolated()`.
+    ---@type table<string, string>
+    self.directionTowardsLogged = {}
+    ---The cab change the driver of each train is making for the train to go the other way, keyed by the timetable ID: when it has started,
+    ---as `Time:getInt()`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
+    ---@type table<string, {since: integer, delay: number, track: string?, from: string?}>
+    self.cabChanges = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -817,6 +829,42 @@ function TrainTracker:changesCabWithinVehicle(timetableID)
     return consist ~= nil and consist[#consist].vehicle == self:findDriverVehicle(timetableID)
 end
 
+---Notes that the driver of the given train has been told to change the cab (`Change_direction`), for the train to go the other way.
+---Returns how many seconds it takes: `CAB_CHANGE_TIME` within the vehicle, or `CAB_CHANGE_TIME_OTHER_VEHICLE` to another one
+---(see `:changesCabWithinVehicle()`). Until then, the train is not told to change the cab again (see `:getCabChangeLeft()`).
+---@param timetableID string The timetable ID of the train.
+---@return integer
+function TrainTracker:startCabChange(timetableID)
+    local delay = self:changesCabWithinVehicle(timetableID) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
+    local head = self:getHead(timetableID)
+    self.cabChanges[timetableID] = {since = _CurrentTime:getInt(), delay = delay, track = head and head.track, from = head and head.from}
+    return delay
+end
+
+---Returns how many seconds the driver of the given train still takes to change the cab (see `:startCabChange()`), or `nil` if the train
+---makes no cab change. When the time is over, the cab change is done: the tracker turns the front of the train around when it sees the driver
+---in the cab at the other end (see `:hasTurnedAround()`), and if it has not by then, e.g. as the cab the driver sits in is not told,
+---the front is turned around here (see `:reverseHead()`).
+---@param timetableID string The timetable ID of the train.
+---@return integer?
+function TrainTracker:getCabChangeLeft(timetableID)
+    local change = self.cabChanges[timetableID]
+    if not change then
+        return nil
+    end
+    local left = change.since + change.delay - _CurrentTime:getInt()
+    if left > 0 then
+        return left
+    end
+    self.cabChanges[timetableID] = nil
+    local head = self:getHead(timetableID)
+    if head and head.track == change.track and head.from == change.from then
+        self:reverseHead(timetableID)
+    end
+    _Log.write(string.format("Train %s has changed its cab, it goes the other way now", timetableID), Severity.INFO)
+    return nil
+end
+
 ---Looks for the direction of the given train, whose front or direction is not known, e.g. a train standing where it has been placed,
 ---by the cab its driver sits in (see `:orderByDirection()`): the train goes towards the first vehicle of its consist, so its front is on
 ---the track of that vehicle, and it has come from the track next to it which holds the rest of the train. A train within one track
@@ -892,7 +940,10 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
         _Log.write(string.format("[TRAIN TRACKER] %s: the direction found by the cab of the driver and the isolated circuits", timetableID), Severity.INFO)
         self:setHead(timetableID, track, from)
     elseif ahead and ahead ~= track then
-        _Log.write(string.format("[TRAIN TRACKER] %s: goes towards %s, from the end of the tracks", timetableID, ahead.id), Severity.INFO)
+        if self.directionTowardsLogged[timetableID] ~= ahead.id then
+            self.directionTowardsLogged[timetableID] = ahead.id
+            _Log.write(string.format("[TRAIN TRACKER] %s: goes towards %s, from the end of the tracks", timetableID, ahead.id), Severity.INFO)
+        end
     elseif not self.directionUnknownTold[timetableID] then
         self.directionUnknownTold[timetableID] = true
         local text = string.format("Train %s: its direction cannot be told, as no isolated circuit of the server is found past its ends; check that it goes the right way", timetableID)
