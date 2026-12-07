@@ -302,7 +302,8 @@ function Track:getTimetables()
 end
 
 ---Generates and sends a new timetable to the only train with a driver on this track, see `:findDriver()`.
----Returns whether it has been sent, and the reason if not. The timetable is not created then, so that no train is left
+---A simulator which takes a timetable as text gets it so, otherwise as a file and the command `Timetable` (see `API:canSetTimetableText()`).
+---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
 ---with a timetable it has not got.
 ---@param number string The full train number, e.g. `"ROJ55101"`.
 ---@param data table The timetable data.
@@ -315,10 +316,18 @@ function Track:setTimetable(number, data, startTime)
 		return false, problem
 	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
-	timetable:exportSim()
-	self:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
-	_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = 0, num2 = 0})
-	return true
+	if not _API:canSetTimetableText() then
+		timetable:exportSim()
+		self:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
+		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = 0, num2 = 0})
+		return true
+	end
+	self:say(string.format("Giving timetable %s as text", number), Severity.INFO)
+	local given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), 0, 0)
+	if not given then
+		self:say(string.format("Timetable %s not taken by the simulator: %s", number, tostring(reason)), Severity.ERROR)
+	end
+	return given, reason
 end
 
 ---Subscribes the track to the specified action. When that action is performed, the specified function will be called.

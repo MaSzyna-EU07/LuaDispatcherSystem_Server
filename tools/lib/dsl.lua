@@ -43,6 +43,7 @@ local PARAMETERS = {
 	[Op.UPDATE_SIM_MEMCELL] = {"text", "text", "text", "text"},
 	[Op.SPAWN_TRAINSET] = {"text"},
 	[Op.WRITE_SIM_FILE] = {"text", "text"},
+	[Op.SEND_VEHICLE_TIMETABLE] = {"id:vehicle", "text", "text", "text"},
 	[Op.INIT_SCHEMATIC] = {"text"},
 	[Op.INIT_TRACK] = {"text"},
 	[Op.INIT_SWITCH] = {"text"},

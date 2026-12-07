@@ -30,6 +30,7 @@ local OUTPUT_OPS = {
 	[Op.UPDATE_SIM_MEMCELL] = true,
 	[Op.SPAWN_TRAINSET] = true,
 	[Op.WRITE_SIM_FILE] = true,
+	[Op.SEND_VEHICLE_TIMETABLE] = true,
 }
 
 ---Creates the stand-in for the module of the simulator. Its answers are set by `session.replay()`.
@@ -119,6 +120,14 @@ function session.createSimulator()
 			sim.vehicles[name] = setmetatable({}, {__tostring = function() return name end})
 		end
 		return sim.vehicles[name]
+	end
+	---Makes the stand-in take the timetables as text, as a simulator with `dynobj_settimetable` does (see `API:canSetTimetableText()`).
+	---Only for a session of such a simulator: the server gives the timetables otherwise without it.
+	function sim.takeTimetableText()
+		sim.module.dynobj_settimetable = function()
+			sim.onOutput(Op.SEND_VEHICLE_TIMETABLE)
+			return true
+		end
 	end
 	return sim
 end
@@ -338,6 +347,13 @@ function session.replay(projectPath, messages, scenario, version)
 		end
 	end
 	assert(projectPath, "The log file does not hold the project file (it is older than protocol 5.6), so its path must be given")
+	-- The simulator of the session has taken the timetables as text if any is written so.
+	for i, message in ipairs(messages) do
+		if message.op == Op.SEND_VEHICLE_TIMETABLE then
+			sim.takeTimetableText()
+			break
+		end
+	end
 	local Random = require("lua.core.Random")
 	for i, message in ipairs(messages) do
 		if message.op == Op.SET_RANDOM_SEED then

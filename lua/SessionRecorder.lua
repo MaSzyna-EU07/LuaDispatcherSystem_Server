@@ -171,6 +171,15 @@ function SessionRecorder:onVehicleCommand(vehicle, values)
     _Com.recordSendVehicleCommand(vehicle, values)
 end
 
+---Writes that the server gives a vehicle a timetable as text.
+---@param vehicle TDynamicObject* The vehicle.
+---@param text string The timetable.
+---@param speed number The first value of the command `Timetable`.
+---@param shift number The second value of the command `Timetable`.
+function SessionRecorder:onVehicleTimetable(vehicle, text, speed, shift)
+    _Com.recordSendVehicleTimetable(vehicle, text, speed, shift)
+end
+
 ---Writes that the server puts values into a memory cell.
 ---@param name string The memory cell name.
 ---@param values MemcellValues The values.

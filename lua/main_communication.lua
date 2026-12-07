@@ -956,6 +956,21 @@ function com.recordSendVehicleCommand(vehicle, values)
 	sendValues(values)
 end
 
+---Writes that the server has given a vehicle a timetable as text, see `API:vehicleSetTimetable()`.
+---@param vehicle TDynamicObject* The vehicle.
+---@param text string The timetable.
+---@param speed number The first value of the command `Timetable`.
+---@param shift number The second value of the command `Timetable`.
+function com.recordSendVehicleTimetable(vehicle, text, speed, shift)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SEND_VEHICLE_TIMETABLE})
+	com.sendBytes(vehicleID)
+	com.sendText(text)
+	com.sendText(Protocol.encodeOptionalNumber(speed))
+	com.sendText(Protocol.encodeOptionalNumber(shift))
+end
+
 ---Writes that the server has put values into a memory cell.
 ---@param name string The memory cell name.
 ---@param values MemcellValues The values.

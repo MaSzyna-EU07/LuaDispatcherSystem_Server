@@ -100,6 +100,27 @@ function API:dynobjCommand(vehicle, values)
     api.dynobj_putvalues(vehicle, values)
 end
 
+---Returns whether the simulator takes a timetable as text (`dynobj_settimetable`, MaSzyna `staging` since 2026-12), see `:vehicleSetTimetable()`.
+---Otherwise a timetable is given as a file and the command `Timetable`.
+---@return boolean
+function API:canSetTimetableText()
+    return api.dynobj_settimetable ~= nil
+end
+
+---Gives the driver of the specified vehicle a timetable read from the given text, in the format of the timetable files of the simulator,
+---as the command `Timetable` gives one from a file. Only a simulator which can (see `:canSetTimetableText()`) is asked.
+---Returns whether the timetable has been given, and the reason if not.
+---@param vehicle TDynamicObject* The vehicle.
+---@param text string The timetable.
+---@param speed number The first value of the command `Timetable`.
+---@param shift number The second value of the command `Timetable`: the shift of the times, in minutes.
+---@return boolean, string?
+function API:vehicleSetTimetable(vehicle, text, speed, shift)
+    _Recorder:onVehicleTimetable(vehicle, text, speed, shift)
+    local given, reason = api.dynobj_settimetable(vehicle, text, speed, shift)
+    return given == true, reason
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

@@ -66,4 +66,19 @@ T.test("a timetable is given only to the only train with a driver on the track, 
 	assert(#commands == 1 and commands[1] == "loco:Timetable:luascript/rj_tmp", table.concat(commands, ","))
 end)
 
+T.test("a simulator which takes a timetable as text gets it so, without a file or a command", function()
+	local given = {}
+	_API.canSetTimetableText = function() return true end
+	_API.vehicleSetTimetable = function(_, vehicle, text, speed, shift)
+		table.insert(given, string.format("%s:%s:%s:%s", vehicle.name, text:match("numer poci%S+%s*|%s*(%S+)") or "?", speed, shift))
+		return true
+	end
+	local data = {stations = {{name = "A", speed = 100}, {name = "B", travelTime = 10}}}
+	local track = setup(loco, car)
+	assert(track:setTimetable("TMS2", data, "10:00") == true)
+	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
+	assert(#given == 1 and given[1] == "loco:TMS2:0:0", table.concat(given, ","))
+	assert(#commands == 0 and #written == 0, "no command and no file")
+end)
+
 T.finish()
