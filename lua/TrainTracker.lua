@@ -1,6 +1,7 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---Keeps track of where the front of each train is and which way it is going.
 ---
@@ -89,7 +90,7 @@ function TrainTracker:new()
     self.frontEntered = {}
     ---The consist of each train as last read from the couplers, keyed by its timetable ID, with the moment it has been read at,
     ---see `:getConsist()`.
-    ---@type table<string, {consist: TrainConsistVehicle[]?, set: table<TDynamicObject*, true>?, tick: integer?, change: integer}>
+    ---@type table<string, {consist: TrainConsistVehicle[]?, set: table<TDynamicObject*, true>?, tick: integer?, change: integer, head: string?}>
     self.consistCache = {}
     ---What the coupling of the vehicle with the driver of each train with the rest of its consist joins, as last seen,
     ---keyed by the timetable ID, see `:getDriverCouplings()`.
@@ -103,6 +104,10 @@ function TrainTracker:new()
     ---see `:inferDirection()`.
     ---@type table<string, integer>
     self.directionLookedFor = {}
+    ---The trains whose direction could not be told by the isolated circuits, keyed by the timetable ID: the client has been told so once,
+    ---see `:inferDirection()`.
+    ---@type table<string, true>
+    self.directionUnknownTold = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -690,7 +695,8 @@ function TrainTracker:getConsist(timetableID)
     if cached and cached.tick == _Ticks and cached.change == self.changes then
         return cached.consist
     end
-    local previous = cached and cached.consist
+    -- The consist read before is compared to tell a cab change only if the front of the train has not changed since, e.g. by the train moving.
+    local previous = cached and cached.head == self:getHeadKey(timetableID) and cached.consist or nil
     local consist, set = nil, nil
     local driver = self:findDriverVehicle(timetableID)
     if driver then
@@ -725,7 +731,17 @@ function TrainTracker:getConsist(timetableID)
         end
         _Com.setTrainConsist(timetableID, consist, self:getLength(timetableID))
     end
+    self.consistCache[timetableID].head = self:getHeadKey(timetableID)
     return consist
+end
+
+---Returns the front of the given train as one text, `track|from`, to tell whether it has changed, or `nil` if it is not known.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return string?
+function TrainTracker:getHeadKey(timetableID)
+    local data = self.heads[timetableID]
+    return data and string.format("%s|%s", data.track, tostring(data.from))
 end
 
 ---Returns the given consist of the given train (starting in front of the driver's vehicle) starting at the front of the train in the direction
@@ -803,9 +819,10 @@ end
 
 ---Looks for the direction of the given train, whose front or direction is not known, e.g. a train standing where it has been placed,
 ---by the cab its driver sits in (see `:orderByDirection()`): the train goes towards the first vehicle of its consist, so its front is on
----the track of that vehicle, and it has come from the track next to it which holds the rest of the train. Sets the front so found
----(see `:setHead()`). Nothing is found if the simulator does not tell the cabs, or the whole train is on one track. The direction is looked
----for once until a vehicle enters a track or a track is freed.
+---the track of that vehicle, and it has come from the track next to it which holds the rest of the train. A train within one track
+---(one isolated circuit) is told its direction by the circuits past the ends of its consist, if the simulator tells them
+---(see `:inferDirectionByIsolated()`). Sets the front so found (see `:setHead()`). Nothing is found if the simulator does not tell the cabs.
+---The direction is looked for once until a vehicle enters a track or a track is freed.
 ---@private
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:inferDirection(timetableID)
@@ -837,6 +854,50 @@ function TrainTracker:inferDirection(timetableID)
             self:setHead(timetableID, frontTrack, neighborID)
             return
         end
+    end
+    self:inferDirectionByIsolated(timetableID, consist, frontTrack)
+end
+
+---Looks for the direction of the given train, which is within one track, by the isolated circuits past the ends of its consist
+---(see `API:vehicleGetNextIsolated()`): the circuit past its rear end is the track it has come from, and the circuit past its front end
+---the track it goes to, from which the track it has come from is the next one past the other end of its track. Either is enough.
+---A train going to the circuit past its front end, from the end of a track with nothing past it (e.g. a buffer stop), has no track it has come
+---from, so its front is not set, but it can go one way only. If neither circuit is a track of the server, the client is told once that
+---the direction of the train is not known.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param consist TrainConsistVehicle[] The consist of the train, from its front (see `:getConsist()`).
+---@param track Track The track the train is on.
+function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
+    if not _API:canReadIsolated() then
+        return
+    end
+    local first, last = consist[1], consist[#consist]
+    -- The ends of the consist: the end of the first vehicle facing the front of the train, and of the last one facing its rear.
+    local behind = _Obj:getTrack(_API:vehicleGetNextIsolated(last.vehicle, last.reversed and 0 or 1))
+    local from = behind and behind ~= track and behind.id or nil
+    local ahead = nil
+    if not from then
+        ahead = _Obj:getTrack(_API:vehicleGetNextIsolated(first.vehicle, first.reversed and 1 or 0))
+        local entry = ahead and ahead ~= track and self:findBoundary(ahead.id, track.id)
+        if entry then
+            -- Through the track, from the end the train goes to, to the next track past its other end.
+            local follower = TrackFollower(entry.tile, entry.dir)
+            follower:stepUntil(function(tile) return tile.trackID ~= nil and tile.trackID ~= track.id end)
+            local tile = follower:getTile()
+            from = tile.trackID ~= track.id and tile.trackID or nil
+        end
+    end
+    if from then
+        _Log.write(string.format("[TRAIN TRACKER] %s: the direction found by the cab of the driver and the isolated circuits", timetableID), Severity.INFO)
+        self:setHead(timetableID, track, from)
+    elseif ahead and ahead ~= track then
+        _Log.write(string.format("[TRAIN TRACKER] %s: goes towards %s, from the end of the tracks", timetableID, ahead.id), Severity.INFO)
+    elseif not self.directionUnknownTold[timetableID] then
+        self.directionUnknownTold[timetableID] = true
+        local text = string.format("Train %s: its direction cannot be told, as no isolated circuit of the server is found past its ends; check that it goes the right way", timetableID)
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.ORANGE)
     end
 end
 
@@ -878,6 +939,8 @@ end
 ---Returns whether the given train, whose direction is known, goes the other way now than when its consist has been read before, by the cab
 ---its driver sits in (see `:orderByDirection()`): its consist starts with the vehicle it has ended with before, and ends with the one it has
 ---started with. This is so when the driver has changed the cab within the vehicle, or gone to the cab at the other end of the train.
+---The consist read before is given only if the front of the train has not changed since (see `:getConsist()`): a train which has moved
+---the other way already has its front there.
 ---@private
 ---@param timetableID string The timetable ID of the train.
 ---@param previous TrainConsistVehicle[]? The consist read before.
@@ -888,7 +951,17 @@ function TrainTracker:hasTurnedAround(timetableID, previous, consist)
     if not (_API:canReadCabs() and previous and data and data.from) or #previous < 2 or #consist < 2 then
         return false
     end
-    return consist[1].vehicle == previous[#previous].vehicle and consist[#consist].vehicle == previous[1].vehicle
+    if not (consist[1].vehicle == previous[#previous].vehicle and consist[#consist].vehicle == previous[1].vehicle) then
+        return false
+    end
+    -- The front is turned around only if the track of the front holds the vehicle at the rear now and not the one at the front:
+    -- a train which has moved the other way before the cab change is seen has its front at that vehicle already.
+    -- The track of the front is looked at alone, as the tracks behind it are found by the driver's vehicle, which may have changed.
+    local front = _Obj:getTrack(data.track)
+    if front and front.vehicles[consist[1].vehicle] and not front.vehicles[consist[#consist].vehicle] then
+        return false
+    end
+    return true
 end
 
 ---Returns the vehicles of the consist of the given train as a set, see `:getConsist()`, or `nil` if it is not known.
@@ -985,6 +1058,13 @@ end
 function TrainTracker:getDriverCouplings(timetableID)
     self:getConsist(timetableID)
     return self.driverCouplings[timetableID]
+end
+
+---Returns whether the front of the given train has entered a track since its timetable has been issued (see `:forgetTrain()`), i.e. it has moved.
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function TrainTracker:hasMoved(timetableID)
+    return self.frontEntered[timetableID] ~= nil and next(self.frontEntered[timetableID]) ~= nil
 end
 
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.

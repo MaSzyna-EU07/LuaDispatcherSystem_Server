@@ -114,6 +114,23 @@ function TrainWays.getMapPath(timetable, schematic, exitIn)
     return nil
 end
 
+---Returns whether the way of the given train to its final station leads on from the given position the way it goes: out of the schematic
+---of that position through the exit it goes to (see `SchematicIndex:countSemaphoresToExit()`), and on from there to the final station
+---(see `TrainWays.getMapPath()`). Returns `true` if the final station is on the schematic of that position, as its dispatcher leads the train there.
+---@param timetable Timetable The timetable of the train.
+---@param position TrainPosition Where the front of the train is and which way it goes.
+---@return boolean
+function TrainWays.leadsOnFrom(timetable, position)
+    local schematic = position.tile.schematic
+    if _MapIndex:getSchematicForStation(timetable:getFinalStationName()) == schematic then
+        return true
+    end
+    local _, exit = schematic.index:countSemaphoresToExit(position.tile, position.dir)
+    local exitTile = exit and schematic.index:getExit(exit)
+    local destination = exitTile and exitTile:getWarpDestination()
+    return destination ~= nil and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID) ~= nil
+end
+
 ---Returns the number of semaphores on the way through the given node of a map path, or `nil` if it is not known.
 ---@param node MapPathNode The node.
 ---@return integer?

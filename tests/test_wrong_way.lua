@@ -1,0 +1,97 @@
+-- A train standing the wrong way where no dispatcher leads it, e.g. on a line, going away from the station it should go to:
+-- its driver gets `Change_direction` if a cab leads it the other way, otherwise the client is told.
+local T = dofile("tests/helper.lua")
+local json = require("lua.core.json")
+local session = require("tools.lib.session")
+
+-- Line LW leads east to station ST, and line LE behind it to the final station Fin. The exit W of LW leads nowhere.
+-- LW:  [W]  L1  L_1>  L2  L2  L_2>  L3  [E]  ->  ST:  [W]  SA  S_W>  T1(Station 1)  S_E>  TX  [E]  ->  LE:  [W]  M1(Fin 1)  [E]
+local project = {version = 6, stations = {
+	LW = {name = "Line West", shortcut = "LW", w = 7, h = 1, tiles = {
+		["1,1"] = {id = "arrow7", trackID = "L1", warpID = "W"},
+		["2,1"] = {id = "semaphore3", trackID = "L2", semaphoreID = "L_1"},
+		["3,1"] = {id = "track-", trackID = "L2"},
+		["4,1"] = {id = "track-", trackID = "L2"},
+		["5,1"] = {id = "semaphore3", trackID = "L3", semaphoreID = "L_2"},
+		["6,1"] = {id = "track-", trackID = "L3"},
+		["7,1"] = {id = "arrow3", trackID = "L3", warpID = "E", warp = "ST", warpTargetID = "W"},
+	}},
+	ST = {name = "Station", shortcut = "ST", w = 6, h = 1, tiles = {
+		["1,1"] = {id = "arrow7", trackID = "SA", warpID = "W", warp = "LW", warpTargetID = "E"},
+		["2,1"] = {id = "semaphore3", trackID = "T1", semaphoreID = "S_W", semaphoreAllowTrain = true},
+		["3,1"] = {id = "track-", trackID = "T1", trainTarget = true, stationName = "Station", stationTrack = "1"},
+		["4,1"] = {id = "semaphore3", trackID = "TX", semaphoreID = "S_E", semaphoreAllowTrain = true},
+		["5,1"] = {id = "track-", trackID = "TX", trainTarget = true},
+		["6,1"] = {id = "arrow3", trackID = "TX", warpID = "E", warp = "LE", warpTargetID = "W"},
+	}},
+	LE = {name = "Line East", shortcut = "LE", w = 3, h = 1, tiles = {
+		["1,1"] = {id = "arrow7", trackID = "M1", warpID = "W", warp = "ST", warpTargetID = "E"},
+		["2,1"] = {id = "track-", trackID = "M1", trainTarget = true, stationName = "Fin", stationTrack = "1"},
+		["3,1"] = {id = "arrow3", trackID = "M1", warpID = "E"},
+	}},
+}}
+local projectPath = os.tmpname() .. ".json"
+local file = assert(io.open(projectPath, "wb"))
+file:write(json.encode(project))
+file:close()
+
+local live = session.startLive(projectPath, "test", 1)
+live.sim.tellConsists()
+live.sim.tellCabs()
+live.sim.tellIsolated()
+local commands, notifications = {}, {}
+local putValues = live.sim.module.dynobj_putvalues
+live.sim.module.dynobj_putvalues = function(vehicle, values)
+	table.insert(commands, tostring(vehicle) .. ":" .. values.str)
+	putValues(vehicle, values)
+end
+local notify = _Com.notify
+---@diagnostic disable-next-line: duplicate-set-field
+_Com.notify = function(text, color)
+	table.insert(notifications, text)
+	notify(text, color)
+end
+live.tick()
+-- TMS1 on L2, pushing its car west, away from the station: c(1)-(0 l), the driver in the front cab of l, which faces west.
+-- As in the simulator, the train is placed without a timetable, and gets it afterwards.
+live.setName("l", "none")
+live.setName("c", false)
+live.setVehicleData("l", 16, "DieselEngine")
+live.setVehicleData("c", 20, "None")
+live.setCabs("l", true, true, 0)
+live.setCabs("c", false, false, nil)
+live.couple("l", 0, "c", 1, 3)
+live.couple("l", 1)
+live.couple("c", 0)
+live.setNextIsolated("c", 0, "L1")
+live.setNextIsolated("l", 1, "L3")
+for _, vehicle in ipairs({"l", "c"}) do
+	live.fire("l2:inc", vehicle)
+end
+live.fire("l2:busy", "l")
+live.tick()
+_Obj:addTimetable("TMS1", {stations = {{name = "Station", speed = 70}, {name = "Fin", travelTime = 10}}}, "10:00")
+live.setName("l", "TMS1")
+live.tick()
+live.tick()
+
+T.test("a train standing the wrong way on a line, whose rear end a cab leads, gets its driver to change the cab", function()
+	local head = assert(_Obj.trainTracker:getHead("TMS1"))
+	assert(head.track == "L2" and head.from == "L3", "going west: " .. tostring(head.track) .. " from " .. tostring(head.from))
+	assert(#commands == 1 and commands[1] == "l:Change_direction", table.concat(commands, ","))
+	live.tick()
+	assert(#commands == 1, "checked once for the place of its front")
+end)
+
+T.test("a train standing the wrong way without a cab to lead it the other way is reported", function()
+	_Obj.wrongWayChecked["TMS1"] = nil
+	local canReverse = _Obj.trainTracker.canReverse
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.canReverse = function() return false end
+	_Obj:turnTrainsStandingTheWrongWay()
+	_Obj.trainTracker.canReverse = canReverse
+	assert(#commands == 1, table.concat(commands, ","))
+	assert(notifications[#notifications]:find("no driver's cab leads it the other way", 1, true), notifications[#notifications])
+end)
+
+T.finish()

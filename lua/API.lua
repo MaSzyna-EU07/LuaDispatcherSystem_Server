@@ -165,6 +165,23 @@ function API:vehicleGetCabs(vehicle)
     return _Recorder:onVehicleCabs(vehicle, front == true, rear == true, occupied)
 end
 
+---Returns whether the simulator tells the isolated circuit past each end of a vehicle (`dynobj_getnextisolated`, MaSzyna `staging`
+---since 2026-12), so that the direction of a train standing within one circuit is known (see `TrainTracker:inferDirection()`).
+---@return boolean
+function API:canReadIsolated()
+    return api.dynobj_getnextisolated ~= nil
+end
+
+---Returns the name of the first isolated circuit past the given end of the specified vehicle, which the track under the axle at that end
+---is not in, going along the tracks as the switches are set, or `nil` if the simulator finds none (at the end of the tracks, on a loop,
+---or past 1000 pieces of track). Only a simulator which can (see `:canReadIsolated()`) is asked.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end: `0` the front, `1` the rear.
+---@return string?
+function API:vehicleGetNextIsolated(vehicle, vehicleEnd)
+    return _Recorder:onVehicleNextIsolated(vehicle, vehicleEnd, api.dynobj_getnextisolated(vehicle, vehicleEnd))
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

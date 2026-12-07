@@ -959,6 +959,19 @@ function com.recordSimVehicleCabs(vehicle, front, rear, occupied)
 	com.sendBytes({(front and 1 or 0) + (rear and 2 or 0), occupied and occupied + 1 or 0})
 end
 
+---Writes the isolated circuit the simulator has said to be past an end of a vehicle, see `SessionRecorder:onVehicleNextIsolated()`.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end of the vehicle.
+---@param name string? The name of the circuit, `nil` for none.
+function com.recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_NEXT_ISOLATED})
+	com.sendBytes(vehicleID)
+	com.sendBytes({vehicleEnd})
+	com.sendText(Protocol.encodeOptionalText(name))
+end
+
 ---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
 ---@param timetableID string The timetable ID of the train.
 ---@param vehicles {vehicle: TDynamicObject*, reversed: boolean}[] The vehicles, from one end of the train to the other.

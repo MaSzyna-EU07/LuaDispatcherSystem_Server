@@ -100,4 +100,26 @@ T.test("a locomotive at the rear end of its train leads it the other way, its dr
 	assert(tracker:canReverse("TMS1") == true and tracker:changesCabWithinVehicle("TMS1") == true)
 end)
 
+T.test("a train which has moved the other way before its cab change is seen keeps the front it has moved to", function()
+	-- The driver goes back to the front cab, and the train has gone east already before its consist is read again.
+	live.setCabs("l", true, true, 0)
+	tracker:setHead("TMS1", _Obj:assertGetTrack("T3"), "T2")
+	live.tick()
+	local head = assert(tracker:getHead("TMS1"))
+	assert(head.track == "T3" and head.from == "T2", "not turned around again: " .. tostring(head.track) .. " from " .. tostring(head.from))
+	assert(names("TMS1") == "l,c", names("TMS1"))
+end)
+
+T.test("a train whose front has moved the other way, read before its cab change is seen, is not turned around again", function()
+	-- The train goes west already, its consist read again before the driver is seen in the rear cab.
+	tracker:setHead("TMS1", _Obj:assertGetTrack("T2"), "T3")
+	live.tick()
+	assert(names("TMS1") == "l,c", names("TMS1"))
+	live.setCabs("l", true, true, 1)
+	live.tick()
+	assert(names("TMS1") == "c<,l<", names("TMS1"))
+	local head = assert(tracker:getHead("TMS1"))
+	assert(head.track == "T2" and head.from == "T3", "not turned around again: " .. tostring(head.track) .. " from " .. tostring(head.from))
+end)
+
 T.finish()

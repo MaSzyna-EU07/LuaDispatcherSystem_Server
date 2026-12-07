@@ -30,6 +30,9 @@ function SessionRecorder:new()
     ---The cabs written for each vehicle, as one text.
     ---@type table<TDynamicObject*, string>
     self.vehicleCabs = {}
+    ---The isolated circuit written past each end of each vehicle, `false` for none.
+    ---@type table<TDynamicObject*, table<integer, string|false>>
+    self.vehicleNextIsolated = {}
     ---The last values written for each memory cell, as one text.
     ---@type table<string, string>
     self.memcellValues = {}
@@ -188,6 +191,21 @@ function SessionRecorder:onVehicleCabs(vehicle, front, rear, occupied)
         _Com.recordSimVehicleCabs(vehicle, front, rear, occupied)
     end
     return front, rear, occupied
+end
+
+---Writes the isolated circuit past the given end of the given vehicle, if it has changed, and returns it.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end of the vehicle.
+---@param name string? The answer of the simulator.
+---@return string?
+function SessionRecorder:onVehicleNextIsolated(vehicle, vehicleEnd, name)
+    local ends = self.vehicleNextIsolated[vehicle] or {}
+    self.vehicleNextIsolated[vehicle] = ends
+    if ends[vehicleEnd] ~= (name or false) then
+        ends[vehicleEnd] = name or false
+        _Com.recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
+    end
+    return name
 end
 
 ---Writes the values of the given memory cell, if they have changed, and returns them.

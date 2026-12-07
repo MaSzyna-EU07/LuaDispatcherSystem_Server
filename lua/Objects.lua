@@ -8,7 +8,9 @@ local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
+local TrainWays = require("lua.TrainWays")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Severity = require("lua.core.Utils.LogSeverity")
 
 ---@class Objects : Class
 ---@overload fun(): Objects
@@ -33,6 +35,10 @@ function Objects:new()
     ---The run-arounds in progress, keyed by the timetable IDs of their trains.
     ---@type table<string, RunAround>
     self.runArounds = {}
+    ---The front each train has been checked to stand the wrong way at last, as `track|from`, keyed by the timetable ID,
+    ---see `:turnTrainsStandingTheWrongWay()`.
+    ---@type table<string, string>
+    self.wrongWayChecked = {}
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -304,6 +310,66 @@ function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
 	for i, name in ipairs(self:getSchematicList()) do
 		self:assertGetSchematic(name).dispatcher:onSubstituteSignalGone(semaphoreID, trackIDs)
 	end
+end
+
+---Has the driver of each train which stands the wrong way change the cab, so that it goes the way of its timetable: a train which has not moved
+---since its timetable has been issued (see `TrainTracker:hasMoved()`), whose direction is known, which no dispatcher leads (e.g. one standing
+---on a line, going away from the station it should go to), and whose way leads on only the other way (see `TrainWays.leadsOnFrom()`).
+---A dispatcher leads a train standing on its schematic itself, see `DispatcherTrain:changeCabIfNeeded()`. The driver gets `Change_direction`
+---if a driver's cab leads the train the other way (see `TrainTracker:canReverse()`), and the train tracker turns the front of the train around
+---when it sees the driver in the other cab. Otherwise the client is told. Each train is checked once for each place of its front.
+---Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
+function Objects:turnTrainsStandingTheWrongWay()
+    if not _API:canReadCabs() then
+        return
+    end
+    for i, id in ipairs(self:getTimetableList()) do
+        local timetable = self:assertGetTimetable(id)
+        -- Read each second, so that the cab change of a train no dispatcher looks at turns its front around soon, see `TrainTracker:hasTurnedAround()`.
+        self.trainTracker:getConsist(id)
+        local head = self.trainTracker:getHead(id)
+        local key = head and head.tile and head.dir and string.format("%s|%s", head.track, tostring(head.from))
+        if key and self.wrongWayChecked[id] ~= key and not timetable:isFinished() and not self.runArounds[id]
+            and not self.trainTracker:hasMoved(id) and not self:isDispatched(id) then
+            self.wrongWayChecked[id] = key
+            self:turnIfStandingTheWrongWay(timetable, assert(head))
+        end
+    end
+end
+
+---Returns whether a dispatcher leads the given train, see `Dispatcher.trains`.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function Objects:isDispatched(timetableID)
+    for i, name in ipairs(self:getSchematicList()) do
+        if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
+            return true
+        end
+    end
+    return false
+end
+
+---Has the driver of the given train change the cab if its way leads on only the other way than it goes, see `:turnTrainsStandingTheWrongWay()`.
+---@private
+---@param timetable Timetable The timetable of the train.
+---@param head TrainHead The front of the train, with its direction.
+function Objects:turnIfStandingTheWrongWay(timetable, head)
+    local tile, dir = assert(head.tile), assert(head.dir)
+    if TrainWays.leadsOnFrom(timetable, {tile = tile, dir = dir}) or not TrainWays.leadsOnFrom(timetable, {tile = tile, dir = _Dir.invertDir(dir)}) then
+        return
+    end
+    if self.trainTracker:canReverse(timetable.id) ~= true then
+        local text = string.format("Train %s stands the wrong way, and no driver's cab leads it the other way: turn it by hand", timetable.id)
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.ORANGE)
+        return
+    end
+    local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
+    local text = sent and string.format("Train %s stands the wrong way: its driver changes the cab", timetable.id)
+        or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
+    _Log.write(text, sent and Severity.INFO or Severity.ERROR)
+    _Com.notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
 end
 
 ---Advances the run-arounds in progress and forgets the finished ones. Called every second.
