@@ -918,7 +918,51 @@ function DispatcherTrain:dispatchStep()
         _Log.write("Could not find the path!")
         return false
     end
+    if nextStep.tile.warpID then
+        local letIn, reason = self:letOntoLine(nextStep.tile)
+        if not letIn then
+            -- The train comes up to the exit semaphore and waits there, rather than in front of the station.
+            local part = self:cutBeforeLastSemaphore(itineraries)
+            if part then
+                self:dispatchRoute(part, part.rest, reason)
+            else
+                _Log.write(string.format("Train %s not dispatched further: %s", id, tostring(reason)), Severity.INFO)
+            end
+            return false
+        end
+    end
     return self:dispatchRoute(itineraries)
+end
+
+---Returns whether this train may go out through the given exit onto the line behind it now, and why not if it may not.
+---The line track behind an exit at an end of a blockade (see `MapIndex:getBlockadeEntry()`) takes the trains going one way at a time:
+---the blockade is set in the direction of the train, or turned for it if it is free (see `Blockade:letIn()`), e.g. for a train going
+---on the track of the other direction (W24), or for a train on its own track after a train has gone the other way on it.
+---@private
+---@param exitTile Tile The exit tile.
+---@return boolean, string?
+function DispatcherTrain:letOntoLine(exitTile)
+    local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
+    if not blockade or not direction then
+        return true
+    end
+    return blockade:letIn(direction)
+end
+
+---Returns the given route up to its last semaphore, with the semaphore where the rest starts as the `rest` field of the list,
+---or `nil` if the route has only one part, e.g. as the train stands in front of that semaphore already.
+---@private
+---@param itineraries Itinerary[] The route.
+---@return (Itinerary[] | {rest: string})?
+function DispatcherTrain:cutBeforeLastSemaphore(itineraries)
+    if #itineraries < 2 then
+        return nil
+    end
+    local part = {rest = itineraries[#itineraries].semaphore}
+    for i = 1, #itineraries - 1 do
+        table.insert(part, itineraries[i])
+    end
+    return part
 end
 
 ---Sets the given route out of the current step, and moves on to the next step if it has been set whole.

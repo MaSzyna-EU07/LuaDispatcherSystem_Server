@@ -34,6 +34,8 @@ local schematic = {
 	end,
 	doesPathExist = function() return true end,
 }
+-- No blockades behind the exits.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
 	trainTracker = {
 		getHead = function() return head end,

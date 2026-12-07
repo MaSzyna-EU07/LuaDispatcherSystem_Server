@@ -147,6 +147,38 @@ function Blockade:setDirection(direction)
     self:updateBlocks()
 end
 
+---Returns the track of the block section at the end of this blockade where a train going the given way enters it: the first one
+---for the forward direction, the last one otherwise.
+---@param direction BlockadeDirection The way the train goes, `FORWARD` or `BACKWARD`.
+---@return Track
+function Blockade:getEntryTrack(direction)
+    return direction == BlockadeDirection.FORWARD and self.blocks[1].track or self.blocks[#self.blocks].track
+end
+
+---Returns whether a train going the given way may be let onto this blockade now, and why not if it may not.
+---It may if the blockade is set in its direction, as a train in front goes the same way (the block signals keep them apart).
+---Otherwise the direction is changed for it, if the blockade can go both ways, it is free, and no route has been set onto it
+---from its other end (see `:getEntryTrack()`): a train from there has not entered it yet, but it is on its way.
+---@param direction BlockadeDirection The way the train goes, `FORWARD` or `BACKWARD`.
+---@return boolean, string?
+function Blockade:letIn(direction)
+    if self.direction == direction then
+        return true
+    end
+    if not self.bidirectional then
+        return false, string.format("blockade %s leads only the other way", self.id)
+    end
+    if not self:isFree() then
+        return false, string.format("a train goes the other way on blockade %s", self.id)
+    end
+    local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
+    if self:getEntryTrack(otherWay).reserved then
+        return false, string.format("a train from the other end has a route onto blockade %s", self.id)
+    end
+    self:setDirection(direction)
+    return true
+end
+
 ---Sends the current blockade state to the log.
 function Blockade:refreshSim()
 	_Com.setBlockade(self.id, self.direction)

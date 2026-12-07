@@ -36,6 +36,8 @@ local schematic = {
 	end,
 	doesPathExist = function() return true end,
 }
+-- No blockades behind the exits.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
 	getTimetable = function(_, id) return timetables[id] end,
 	getTrack = function(_, id) return tracks[id] end,

@@ -1,0 +1,88 @@
+-- A train leaving a station onto a line whose blockade it is not let onto (`Blockade:letIn()`), e.g. as a train comes the other way:
+-- it comes up to the exit semaphore and waits there, and the rest of its route is set once it is let in.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+local Time = require("lua.core.Time")
+local DispatcherTrain = require("lua.DispatcherTrain")
+
+-- Station X with track 1 (st1), the way out to the exit E going through the exit semaphore X_E, onto the blockade B behind the exit.
+local routes, letIn, asked
+local function tile(trackID)
+	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end}
+end
+local st1, exitE, semaphoreE = tile("st1"), tile("exitE"), tile("x_e")
+exitE.warpID = "E"
+semaphoreE.semaphoreID = "X_E"
+local function itinerary(semaphore, from, to)
+	return {semaphore = semaphore, route = from .. "->" .. to, speed = 100, trackList = {to}, tracks = {[to] = true}, canBeDispatched = function() return true end}
+end
+local schematic = {
+	shortcut = "TEST",
+	index = {
+		stations = {X = {tracks = {["1"] = st1}, platforms = {}}},
+		getTrack = function(_, id) return {stationID = id == "st1" and "X" or nil} end,
+		semaphoresBeforeEntrance = {},
+		getSemaphore = function(_, id) return id == "X_E" and semaphoreE or nil end,
+	},
+	pathfind = function() return {itinerary("X_1", "st1", "x_e"), itinerary("X_E", "x_e", "exitE")} end,
+	getPathTarget = function(_, trackID) return trackID end,
+	pathfindTiles = function() return {itinerary("X_E", "x_e", "exitE")} end,
+	getPathStartTilesForTrain = function() return {{semaphoreID = "X_1"}} end,
+	dispatchItineraries = function(_, itineraries)
+		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
+		return true, #itineraries
+	end,
+	doesPathExist = function() return true end,
+}
+_Obj = {
+	trainTracker = T.simpleTrainTracker(),
+	getRunAround = function() return nil end,
+	getSemaphore = function() return nil end,
+}
+_MapIndex = {
+	-- The track of the exit is at the forward end of the blockade B.
+	getBlockadeEntry = function(_, trackID)
+		if trackID ~= "exitE" then
+			return nil
+		end
+		return {letIn = function(_, direction)
+			asked = direction
+			return letIn, not letIn and "a train goes the other way on blockade B" or nil
+		end}, 0
+	end,
+}
+_Com = {notify = function() end}
+DispatcherTrain.getExitTile = function() return exitE end
+
+---Returns train R1 standing on track 1 of X, its stop there ending at 10:00, about to leave through the exit E.
+local function newTrain()
+	routes, letIn, asked = {}, false, nil
+	_CurrentTime = Time.hm(10, 0)
+	local entry = {name = "X", track = "1", arrival = Time.hm(9, 55), departure = Time.hm(10, 0)}
+	local train = DispatcherTrain(schematic, {id = "R1", stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
+	train.steps = {{tile = st1, entry = entry}, {tile = exitE}}
+	train.overtakingDecided = true
+	return train
+end
+
+T.test("a train not let onto the line comes up to the exit semaphore, and the rest is set once it is let in", function()
+	local train = newTrain()
+	train:dispatch()
+	assert(asked == 0, "asked for the forward direction")
+	assert(#routes == 1 and routes[1] == "st1->x_e", table.concat(routes, ","))
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "X_E")
+	train:dispatch()
+	assert(#routes == 1, "still waiting: " .. table.concat(routes, ","))
+	letIn = true
+	train:dispatch()
+	assert(#routes == 2 and routes[2] == "x_e->exitE" and train.step == 2, table.concat(routes, ","))
+end)
+
+T.test("a train let onto the line gets its whole route out", function()
+	local train = newTrain()
+	letIn = true
+	train:dispatch()
+	assert(#routes == 2 and train.step == 2, table.concat(routes, ","))
+end)
+
+T.finish()

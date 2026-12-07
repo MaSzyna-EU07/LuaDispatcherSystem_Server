@@ -7,6 +7,8 @@ local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local Tile = require("lua.core.Tile")
+-- No blockades: the map pathfinder lets the trains leave through each exit onto the line behind it.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 
 -- Minimal tile mock. `out` = outgoing directions (any entry direction except going back),
 -- `routes` = outgoing directions per entry direction, `speed` = speed when leaving this tile.
@@ -268,6 +270,22 @@ T.test("MapPathfinder: a way does not lead through an exit without a track on a 
 	assert(exitFor(nil, nil, {}) == "W", "no routes are set on either schematic, e.g. lines")
 end)
 
+T.test("MapPathfinder: a way does not lead onto a blockade which leads only the other way", function()
+	local blockade = {bidirectional = false, direction = 0}
+	local function exitFor(bidirectional, direction)
+		blockade.bidirectional, blockade.direction = bidirectional, direction
+		local start, target = exitTrackSetup("s_w", "t_w", {S = true, T = true})
+		return assert(MapPathfinder(start, target):findPath())[1].exitOut
+	end
+	local getBlockadeEntry = _MapIndex.getBlockadeEntry
+	-- The train enters the blockade from the track of the exit W going backward (1).
+	_MapIndex.getBlockadeEntry = function(_, trackID) if trackID == "s_w" then return blockade, 1 end end
+	assert(exitFor(false, 0) == "E", "the blockade leads only forward")
+	assert(exitFor(false, 1) == "W", "the blockade leads only backward, the way of the train")
+	assert(exitFor(true, 0) == "W", "the blockade can be turned for the train")
+	_MapIndex.getBlockadeEntry = getBlockadeEntry
+end)
+
 ---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has one section limited to 40 km/h,
 ---and the exit E leading to T through the schematics M2 and M3, whose ways have one section each without a limit.
 local function speedSetup(lengths)
@@ -376,7 +394,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 	_Obj = {trainTracker = {getHead = function() return nil end}}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
-		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
+		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
 		local timetable = {getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
@@ -393,7 +411,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		target.index.stations = {Final = {tracks = tracks, platforms = {}}}
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
-		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end}
+		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
 		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
 		return DispatcherTrain(start, timetable), exits
 	end

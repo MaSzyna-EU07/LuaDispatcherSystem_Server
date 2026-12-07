@@ -1,5 +1,6 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
+local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 
 ---Represents an index of the entire map. Indexes relations between schematics.
 ---Indexing is done once per reload and allows various elements to directly fetch data about certain states
@@ -31,6 +32,10 @@ function MapIndex:clear()
     ---The IDs of all tracks which meet another track, in alphabetical order.
     ---@type string[]
     self.trackIDs = {}
+    ---The blockade a train enters from each track at an end of it, and the way it goes on it then, keyed by the track ID in lowercase,
+    ---see `:getBlockadeEntry()`.
+    ---@type table<string, {blockadeID: string, direction: BlockadeDirection}>
+    self.blockadeEntries = {}
 end
 
 ---Generates this index from the schematics which are loaded now.
@@ -70,6 +75,22 @@ function MapIndex:generate()
     end
     self.trackIDs = _Utils.tableGetSortedKeys(self.trackNeighbors)
     _Log.write("Map index generated", Severity.SUCCESS)
+end
+
+---Indexes the tracks at the ends of the blockades (see `Blockade:getEntryTrack()`). Must be called again whenever the blockades have been
+---generated, see `_GenerateSchematicLinks()`. A blockade of one block section is left out, as the way a train goes on it cannot be told
+---by its track. Where a track is at the end of more than one blockade, the first one in the order of `Objects:getBlockadeList()` is used.
+function MapIndex:generateBlockadeEntries()
+    self.blockadeEntries = {}
+    for i, id in ipairs(_Obj:getBlockadeList()) do
+        local blockade = _Obj:assertGetBlockade(id)
+        if #blockade.blocks >= 2 then
+            for j, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
+                local key = string.lower(blockade:getEntryTrack(direction).id)
+                self.blockadeEntries[key] = self.blockadeEntries[key] or {blockadeID = id, direction = direction}
+            end
+        end
+    end
 end
 
 ---Marks the two given tracks as meeting each other.
@@ -114,6 +135,20 @@ end
 ---@return string[]
 function MapIndex:getTrackNeighbors(trackID)
     return _Utils.tableGetSortedKeys(self.trackNeighbors[trackID] or {})
+end
+
+---Returns the blockade which a train enters from the given track, at one of its ends, and the way the train goes on it then
+---(see `Blockade:getEntryTrack()`), or `nil` if the track is not at an end of a blockade, e.g. the track of an exit to a line
+---without a blockade.
+---@param trackID string? The track ID, e.g. of the exit tile through which a train leaves a station.
+---@return Blockade?, BlockadeDirection?
+function MapIndex:getBlockadeEntry(trackID)
+    local entry = trackID and self.blockadeEntries[string.lower(trackID)]
+    local blockade = entry and _Obj:getBlockade(entry.blockadeID)
+    if not entry or not blockade then
+        return nil
+    end
+    return blockade, entry.direction
 end
 
 ---Returns the IDs of all tracks which meet another track, in alphabetical order.

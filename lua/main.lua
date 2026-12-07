@@ -103,7 +103,7 @@ function _LoadSchematics(schematicID)
 	end
 end
 
----Generates the automatic next semaphores and the blockades of all schematics.
+---Generates the automatic next semaphores and the blockades of all schematics, and indexes the ends of the blockades (see `MapIndex:generateBlockadeEntries()`).
 ---Blockades which are no longer generated (e.g. their generator tile has been removed) are removed.
 function _GenerateSchematicLinks()
 	-- (Re)assign automatically generated next semaphores.
@@ -125,6 +125,7 @@ function _GenerateSchematicLinks()
 			_Obj:removeBlockade(id)
 		end
 	end
+	_MapIndex:generateBlockadeEntries()
 end
 
 ---Loads or reloads a schematic.
