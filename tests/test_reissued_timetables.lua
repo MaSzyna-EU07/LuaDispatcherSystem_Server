@@ -47,6 +47,7 @@ local tracker = {
 	isOnTrack = function(_, id, track) return track:getTimetable() == id end,
 	getChange = function() return 0 end,
 	hasFrontEnteredSince = function(_, _, trackID, change) return entered[trackID] ~= nil and entered[trackID] > change end,
+	isElectric = function() return nil end,
 }
 _Obj = {trainTracker = tracker, getRunAround = function() return nil end, getSemaphore = function() return nil end}
 -- The way out of the schematic is found by the final station: exitE for B, none for another one. It is tested in `test_registration.lua`.

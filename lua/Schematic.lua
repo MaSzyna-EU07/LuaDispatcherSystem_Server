@@ -73,8 +73,9 @@ end
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
 ---@param head TrainHead? Where the front of the train is. If it is on the first track and its direction is known, the semaphore in front of the train is tried first.
 ---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be tried as well, e.g. when the train can change direction there.
+---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
 ---@return Itinerary[]?
-function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse)
+function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse, electrified)
 	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO)
 	local track1Info = self.index:getTrack(track1)
 	if not track1Info or not self.index:getTrack(track2) then
@@ -91,7 +92,7 @@ function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowRev
 	-- Attempt to pathfind from any of the semaphores on the starting track.
 	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
 		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO)
-		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied)
+		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied, electrified)
 		if itineraries then
 			-- Hooray! The route has been found!
 			return itineraries
@@ -234,8 +235,9 @@ end
 ---@param tile2 Tile The destination tile to pathfind to.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
+---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
 ---@return Itinerary[]?
-function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied)
+function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied, electrified)
 	if not tile1:isSemaphore() then
 		-- The first tile must be a semaphore.
 		return nil
@@ -247,9 +249,8 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied)
 	-- Summon a pathfinder and let it find the path...
 	local pathfinder = Pathfinder(tile1, tile2)
 	pathfinder:setMode(mode)
-	if ignoreOccupied then
-		pathfinder:setIgnoreOccupied(true)
-	end
+	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
+	pathfinder:setElectrified(electrified == true)
 	return pathfinder:findPathAndGetItineraries()
 end
 

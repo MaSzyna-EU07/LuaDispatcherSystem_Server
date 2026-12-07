@@ -304,6 +304,11 @@ T.test("the locomotive couples to passenger cars with the air pipe and the heati
 	end
 	assert(couplers("EIC1") == 99 and couplers("ROJ1") == 99, "passenger trains")
 	assert(couplers("TME1") == 3, "a freight train")
+	-- The couplings the locomotive has been seen coupled to its cars with, when the simulator tells them, come first.
+	local seen = _Obj.trainTracker.getDriverCouplings
+	_Obj.trainTracker.getDriverCouplings = function(_, id) return id == "TME1" and 35 or nil end
+	assert(couplers("TME1") == 35 and couplers("EIC1") == 99)
+	_Obj.trainTracker.getDriverCouplings = seen
 end)
 
 T.test("a stopped run-around does nothing more, and the train is not dispatched during one", function()

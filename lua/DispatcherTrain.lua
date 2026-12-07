@@ -1102,13 +1102,20 @@ function DispatcherTrain:findRoute(resumeTile, tile, ignoreOccupied)
         -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
         -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
         local target = self.schematic:getPathTarget(tile.trackID, PathMode.TRAIN)
-        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied)
+        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied, self:isElectric())
     end
     -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
     -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
     -- `:plan()` leaves no step without a track in a plan of more than one step.
     local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
-    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID))
+    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID), self:isElectric())
+end
+
+---Returns whether this train takes its power from the overhead line, so that its routes go only over electrified tracks
+---(see `TrainTracker:isElectric()`). A train whose consist is not known is taken for one which does not.
+---@return boolean
+function DispatcherTrain:isElectric()
+    return _Obj.trainTracker:isElectric(self.timetable.id) == true
 end
 
 ---Returns the lowest speed of the given route.

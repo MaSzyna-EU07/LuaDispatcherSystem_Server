@@ -121,6 +121,34 @@ function API:vehicleSetTimetable(vehicle, text, speed, shift)
     return given == true, reason
 end
 
+---Returns whether the simulator tells the couplers, the lengths and the kinds of drive of the vehicles (`dynobj_getcoupler`,
+---`dynobj_getlength`, `dynobj_getenginetype`, MaSzyna `staging` since 2026-12), so that the consists of the trains are known
+---(see `TrainTracker:getConsist()`). Otherwise the consists are guessed from the occupied tracks.
+---@return boolean
+function API:canReadConsists()
+    return api.dynobj_getcoupler ~= nil
+end
+
+---Returns the length of the specified vehicle in metres, over the buffers, and its kind of drive as its `.fiz` names it,
+---e.g. `"ElectricSeriesMotor"`, `"DieselEngine"`, `"None"` for a vehicle without one.
+---Only a simulator which can (see `:canReadConsists()`) is asked.
+---@param vehicle TDynamicObject* The vehicle.
+---@return number?, string?
+function API:vehicleGetData(vehicle)
+    return _Recorder:onVehicleData(vehicle, api.dynobj_getlength(vehicle), api.dynobj_getenginetype(vehicle))
+end
+
+---Returns what stands at the given end of the specified vehicle: the vehicle touching it, the end of that vehicle facing it, and what the coupling
+---joins, as the bits of the couplings of the scenery (`1` the coupler, `2` the brake pipe... see `TrainTracker`), `0` for vehicles which only touch.
+---Returns `nil` if nothing touches that end. Only a simulator which can (see `:canReadConsists()`) is asked.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end: `0` the front, `1` the rear.
+---@return TDynamicObject*?, integer?, integer?
+function API:vehicleGetCoupler(vehicle, vehicleEnd)
+    local other, otherEnd, couplings = api.dynobj_getcoupler(vehicle, vehicleEnd)
+    return _Recorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

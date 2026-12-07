@@ -43,6 +43,16 @@ end
 
 ---How many recently entered tracks are remembered for each vehicle. Enough for the longest train, see `:getTracks()`.
 local RECENT_TRACK_COUNT = 32
+---The bit of the coupler itself in what a coupling joins (see `API:vehicleGetCoupler()`): the vehicles coupled with it are one consist.
+---The other bits: 2 the brake pipe, 4 the control, 8 the high voltage, 16 the gangway, 32 the main reservoir pipe, 64 the heating,
+---128 permanent, 256 24 V, 512 110 V, 1024 3x400 V.
+local COUPLER = 1
+---The kinds of drive of the vehicles which take their power from the overhead line, as their `.fiz` names them.
+local ELECTRIC_ENGINES = {ElectricSeriesMotor = true, ElectricInductionMotor = true}
+
+---A vehicle of the consist of a train, see `TrainTracker:getConsist()`: the vehicle, and whether it is turned the other way,
+---i.e. its rear end faces the start of the consist.
+---@alias TrainConsistVehicle {vehicle: TDynamicObject*, reversed: boolean}
 
 ---Creates a Train Tracker.
 function TrainTracker:new()
@@ -64,6 +74,18 @@ function TrainTracker:new()
     ---see `:hasFrontEnteredSince()`.
     ---@type table<string, table<string, integer>>
     self.frontEntered = {}
+    ---The consist of each train as last read from the couplers, keyed by its timetable ID, with the moment it has been read at,
+    ---see `:getConsist()`.
+    ---@type table<string, {consist: TrainConsistVehicle[]?, set: table<TDynamicObject*, true>?, tick: integer?, change: integer}>
+    self.consistCache = {}
+    ---What the coupling of the vehicle with the driver of each train with the rest of its consist joins, as last seen,
+    ---keyed by the timetable ID, see `:getDriverCouplings()`.
+    ---@type table<string, integer>
+    self.driverCouplings = {}
+    ---Whether the consist of each train has been found to start behind the driver's vehicle (on the side of its rear end) last,
+    ---keyed by the timetable ID, see `:orderByDirection()`.
+    ---@type table<string, boolean>
+    self.consistTurned = {}
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -316,7 +338,7 @@ end
 ---@param track Track The track.
 ---@return boolean
 function TrainTracker:hasConsistVehicle(timetableID, track)
-    local consist = self.consists[timetableID]
+    local consist = self:getConsistSet(timetableID) or self.consists[timetableID]
     if not consist then
         return false
     end
@@ -442,6 +464,11 @@ end
 ---@param track Track The track.
 ---@return boolean
 function TrainTracker:isPartOfTrain(timetableID, track)
+    local consist = self:getConsistSet(timetableID)
+    if consist then
+        -- The consist is known: the track takes a part of the train if a vehicle of it is counted there.
+        return self:hasAnyVehicle(track, consist)
+    end
     local names = track:getTimetables()
     if #names == 0 then
         return track.occupied
@@ -497,6 +524,17 @@ function TrainTracker:getTrainsOnTrack(track)
     local names = track:getTimetables()
     if #names > 0 or not track.occupied then
         return names
+    end
+    if _API:canReadConsists() then
+        -- The couplers tell the train of each vehicle.
+        local found = {}
+        for i, vehicle in ipairs(track:getVehicles()) do
+            local name = self:getTrainOfVehicle(vehicle)
+            if name then
+                found[name] = true
+            end
+        end
+        return _Utils.tableGetSortedKeys(found)
     end
     -- The trains with a driver on the occupied tracks connected to this one, which may reach it.
     local found = {}
@@ -574,12 +612,236 @@ function TrainTracker:hasFrontEnteredSince(timetableID, trackID, change)
     return entered ~= nil and entered[trackID] ~= nil and entered[trackID] > change
 end
 
+---Returns the vehicle with the driver of the given train: on the track of its front, or on the first track it is counted on.
+---Returns `nil` if it is on no track.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return TDynamicObject*?
+function TrainTracker:findDriverVehicle(timetableID)
+    local data = self.heads[timetableID]
+    local track = data and _Obj:getTrack(data.track)
+    if not (track and self:isTrainOnTrack(timetableID, track)) then
+        track = self:findCountedTrack(timetableID)
+    end
+    for i, vehicle in ipairs(track and track:getVehicles() or {}) do
+        if _API:trainGetName(vehicle) == timetableID then
+            return vehicle
+        end
+    end
+end
+
+---Returns the vehicles coupled one after another from the given end of the given vehicle, outwards, while the couplings have the coupler,
+---each with the end it is coupled by to the vehicle before it. A vehicle met already ends the line.
+---@private
+---@param vehicle TDynamicObject* The vehicle to start from.
+---@param fromEnd integer The end of that vehicle to go from: `0` the front, `1` the rear.
+---@param seen table<TDynamicObject*, true> The vehicles met already.
+---@return {vehicle: TDynamicObject*, entered: integer}[], integer? # The vehicles, and what the first coupling joins.
+function TrainTracker:followCouplers(vehicle, fromEnd, seen)
+    local line = {}
+    local firstCouplings = nil
+    local current, outEnd = vehicle, fromEnd
+    while true do
+        local other, otherEnd, couplings = _API:vehicleGetCoupler(current, outEnd)
+        if not other or not couplings or couplings % (COUPLER * 2) < COUPLER or seen[other] then
+            break
+        end
+        firstCouplings = firstCouplings or couplings
+        seen[other] = true
+        table.insert(line, {vehicle = other, entered = otherEnd})
+        current, outEnd = other, 1 - otherEnd
+    end
+    return line, firstCouplings
+end
+
+---Returns the vehicles of the given train in their order along it, as the simulator tells their couplers (see `API:canReadConsists()`):
+---from the vehicle with the driver of the train through the couplings with the coupler (`COUPLER`) both ways. The consist starts at the front
+---of the train in the direction it goes, if that is known (see `:orderByDirection()`), otherwise at the end of the train in front of
+---the driver's vehicle (on the side of its front end). Returns `nil` if the simulator does not tell the couplers or the train is on no track.
+---The consist is read once in each tick, and again when a vehicle has entered a track or a track has been freed since. When it has changed,
+---the client is told it, with the length of the train (see `com.setTrainConsist()`).
+---@param timetableID string The timetable ID of the train.
+---@return TrainConsistVehicle[]?
+function TrainTracker:getConsist(timetableID)
+    if not _API:canReadConsists() then
+        return nil
+    end
+    local cached = self.consistCache[timetableID]
+    if cached and cached.tick == _Ticks and cached.change == self.changes then
+        return cached.consist
+    end
+    local consist, set = nil, nil
+    local driver = self:findDriverVehicle(timetableID)
+    if driver then
+        local seen = {[driver] = true}
+        local ahead, aheadCouplings = self:followCouplers(driver, 0, seen)
+        local behind, behindCouplings = self:followCouplers(driver, 1, seen)
+        consist = {}
+        -- In front of the driver's vehicle: a vehicle coupled by its front end faces the driver with it, so its rear faces the start.
+        for i = #ahead, 1, -1 do
+            table.insert(consist, {vehicle = ahead[i].vehicle, reversed = ahead[i].entered == 0})
+        end
+        table.insert(consist, {vehicle = driver, reversed = false})
+        -- Behind it: a vehicle coupled by its rear end faces the start with it.
+        for i, entry in ipairs(behind) do
+            table.insert(consist, {vehicle = entry.vehicle, reversed = entry.entered == 1})
+        end
+        set = {}
+        for i, entry in ipairs(consist) do
+            set[entry.vehicle] = true
+        end
+        self.driverCouplings[timetableID] = aheadCouplings or behindCouplings or self.driverCouplings[timetableID]
+    end
+    self.consistCache[timetableID] = {consist = consist, set = set, tick = _Ticks, change = self.changes}
+    if consist then
+        -- With the vehicles of the consist known, the tracks of the train are found by them, so the order comes after.
+        consist = self:orderByDirection(timetableID, consist)
+        self.consistCache[timetableID].consist = consist
+        _Com.setTrainConsist(timetableID, consist, self:getLength(timetableID))
+    end
+    return consist
+end
+
+---Returns the given consist of the given train (starting in front of the driver's vehicle) starting at the front of the train in the direction
+---it goes: turned around, with each vehicle turned too, if its last vehicle is nearer the front (on a track nearer the front of the train,
+---see `:getTracks()`) than its first one. Where it cannot be told, as the direction of the train is not known or both ends of the consist are
+---on the same track, the order found last stays, so that the consist does not turn around while the whole train is on one track.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param consist TrainConsistVehicle[] The consist.
+---@return TrainConsistVehicle[]
+function TrainTracker:orderByDirection(timetableID, consist)
+    local data = self.heads[timetableID]
+    if data and data.from and #consist >= 2 then
+        local first, last = consist[1].vehicle, consist[#consist].vehicle
+        local firstAt, lastAt = nil, nil
+        for i, trackID in ipairs(self:getTracks(timetableID)) do
+            local track = _Obj:getTrack(trackID)
+            if track and track.vehicles[first] and not firstAt then
+                firstAt = i
+            end
+            if track and track.vehicles[last] and not lastAt then
+                lastAt = i
+            end
+        end
+        if firstAt and lastAt and firstAt ~= lastAt then
+            self.consistTurned[timetableID] = lastAt < firstAt
+        end
+    end
+    if not self.consistTurned[timetableID] then
+        return consist
+    end
+    local turned = {}
+    for i = #consist, 1, -1 do
+        table.insert(turned, {vehicle = consist[i].vehicle, reversed = not consist[i].reversed})
+    end
+    return turned
+end
+
+---Returns the vehicles of the consist of the given train as a set, see `:getConsist()`, or `nil` if it is not known.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return table<TDynamicObject*, true>?
+function TrainTracker:getConsistSet(timetableID)
+    if not self:getConsist(timetableID) then
+        return nil
+    end
+    return self.consistCache[timetableID].set
+end
+
+---Returns whether any of the given vehicles is counted on the given track.
+---@private
+---@param track Track The track.
+---@param vehicles table<TDynamicObject*, true> The vehicles.
+---@return boolean
+function TrainTracker:hasAnyVehicle(track, vehicles)
+    for i, vehicle in ipairs(track:getVehicles()) do
+        if vehicles[vehicle] then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns the timetable ID of the train the given vehicle is a part of: the name of the first vehicle with a driver which has a timetable,
+---going through the couplings with the coupler both ways (see `:getConsist()`). Returns `nil` if there is none, e.g. for cars standing alone.
+---@private
+---@param vehicle TDynamicObject* The vehicle.
+---@return string?
+function TrainTracker:getTrainOfVehicle(vehicle)
+    local seen = {[vehicle] = true}
+    local candidates = {vehicle}
+    for i, entry in ipairs(self:followCouplers(vehicle, 0, seen)) do
+        table.insert(candidates, entry.vehicle)
+    end
+    for i, entry in ipairs(self:followCouplers(vehicle, 1, seen)) do
+        table.insert(candidates, entry.vehicle)
+    end
+    for i, candidate in ipairs(candidates) do
+        local name = _API:trainGetName(candidate)
+        if name and not _IsNoTimetableName(name) then
+            return name
+        end
+    end
+end
+
+---Returns the length of the given train in metres: the sum of the lengths of the vehicles of its consist (see `:getConsist()`),
+---or `nil` if the consist or the length of any of its vehicles is not known.
+---@param timetableID string The timetable ID of the train.
+---@return number?
+function TrainTracker:getLength(timetableID)
+    local cached = self.consistCache[timetableID]
+    local consist = cached and cached.consist or self:getConsist(timetableID)
+    if not consist then
+        return nil
+    end
+    local length = 0
+    for i, entry in ipairs(consist) do
+        local vehicleLength = _API:vehicleGetData(entry.vehicle)
+        if not vehicleLength then
+            return nil
+        end
+        length = length + vehicleLength
+    end
+    return length
+end
+
+---Returns whether the given train takes its power from the overhead line: any vehicle of its consist (see `:getConsist()`) has an electric drive.
+---Returns `nil` if its consist is not known.
+---@param timetableID string The timetable ID of the train.
+---@return boolean?
+function TrainTracker:isElectric(timetableID)
+    local consist = self:getConsist(timetableID)
+    if not consist then
+        return nil
+    end
+    for i, entry in ipairs(consist) do
+        local _, engineType = _API:vehicleGetData(entry.vehicle)
+        if ELECTRIC_ENGINES[engineType] then
+            return true
+        end
+    end
+    return false
+end
+
+---Returns what the coupling of the vehicle with the driver of the given train with the rest of its consist has joined when it has been
+---seen last (see `:getConsist()`), as the bits of the couplings, e.g. `99`, or `nil` if it has not been seen. It is remembered after the
+---vehicle has been uncoupled, e.g. for the locomotive to couple to the other end of its train in the same way.
+---@param timetableID string The timetable ID of the train.
+---@return integer?
+function TrainTracker:getDriverCouplings(timetableID)
+    self:getConsist(timetableID)
+    return self.driverCouplings[timetableID]
+end
+
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)
     self.heads[timetableID] = nil
     self.consists[timetableID] = nil
     self.frontEntered[timetableID] = nil
+    self.consistCache[timetableID] = nil
+    self.consistTurned[timetableID] = nil
 end
 
 return TrainTracker

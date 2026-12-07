@@ -43,6 +43,12 @@ function session.createSimulator()
 		names = {},
 		---The name in the scenery of each vehicle which has one, keyed by the vehicle name (see `SessionRecorder:onVehicleSceneryName()`).
 		sceneryNames = {},
+		---The length and the kind of drive of each vehicle, keyed by the vehicle name (see `SessionRecorder:onVehicleData()`).
+		---@type table<string, {length: number?, engineType: string?}>
+		vehicleData = {},
+		---What stands at each end of each vehicle, keyed by the vehicle name and the end (see `SessionRecorder:onVehicleCoupler()`).
+		---@type table<string, table<integer, {other: string?, otherEnd: integer?, couplings: number?}>>
+		couplers = {},
 		---The values of each memory cell, keyed by its name.
 		memcells = {},
 		---The contents of the files the server has read (the project file), keyed by their paths, `false` for a file which could not be read.
@@ -120,6 +126,24 @@ function session.createSimulator()
 			sim.vehicles[name] = setmetatable({}, {__tostring = function() return name end})
 		end
 		return sim.vehicles[name]
+	end
+	---Makes the stand-in tell the couplers, the lengths and the kinds of drive of the vehicles, as a simulator with `dynobj_getcoupler`
+	---and the rest does (see `API:canReadConsists()`), from what has been set in `vehicleData` and `couplers`. Only for a session of such
+	---a simulator: the server guesses the consists otherwise.
+	function sim.tellConsists()
+		sim.module.dynobj_getlength = function(vehicle) return (sim.vehicleData[tostring(vehicle)] or {}).length end
+		sim.module.dynobj_getenginetype = function(vehicle) return (sim.vehicleData[tostring(vehicle)] or {}).engineType end
+		sim.module.dynobj_getcoupler = function(vehicle, vehicleEnd)
+			local entry = sim.couplers[tostring(vehicle)] and sim.couplers[tostring(vehicle)][vehicleEnd]
+			if not entry then
+				unanswered(string.format("dynobj_getcoupler %s %d", tostring(vehicle), vehicleEnd))
+				return nil
+			end
+			if not entry.other then
+				return nil
+			end
+			return sim.getVehicle(entry.other), entry.otherEnd, entry.couplings
+		end
 	end
 	---Makes the stand-in take the timetables as text, as a simulator with `dynobj_settimetable` does (see `API:canSetTimetableText()`).
 	---Only for a session of such a simulator: the server gives the timetables otherwise without it.
@@ -347,10 +371,16 @@ function session.replay(projectPath, messages, scenario, version)
 		end
 	end
 	assert(projectPath, "The log file does not hold the project file (it is older than protocol 5.6), so its path must be given")
-	-- The simulator of the session has taken the timetables as text if any is written so.
+	-- The simulator of the session has taken the timetables as text if any is written so, and has told the couplers if any is written.
 	for i, message in ipairs(messages) do
 		if message.op == Op.SEND_VEHICLE_TIMETABLE then
 			sim.takeTimetableText()
+			break
+		end
+	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_VEHICLE_COUPLER or message.op == Op.SIM_VEHICLE_DATA then
+			sim.tellConsists()
 			break
 		end
 	end
@@ -391,6 +421,11 @@ function session.replay(projectPath, messages, scenario, version)
 				sim.names[message[1]] = Protocol.decodeOptionalText(message[2]) or false
 			elseif message.op == Op.SIM_VEHICLE_SCENERY_NAME and message[1] then
 				sim.sceneryNames[message[1]] = message[2]
+			elseif message.op == Op.SIM_VEHICLE_DATA and message[1] then
+				sim.vehicleData[message[1]] = {length = Protocol.decodeOptionalNumber(message[2]), engineType = Protocol.decodeOptionalText(message[3])}
+			elseif message.op == Op.SIM_VEHICLE_COUPLER and message[1] then
+				sim.couplers[message[1]] = sim.couplers[message[1]] or {}
+				sim.couplers[message[1]][message[2]] = {other = message[3], otherEnd = message[4], couplings = Protocol.decodeOptionalNumber(message[5])}
 			elseif message.op == Op.SIM_MEMCELL_VALUE then
 				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
 			elseif message.op == Op.SIM_EVENT_EXISTS then
@@ -627,6 +662,23 @@ function session.startLive(projectPath, scenario, seed)
 	end
 	function live.setSceneryName(vehicle, name)
 		sim.sceneryNames[vehicle] = name
+	end
+	---Couples the given vehicles: the given end of the first one to the given end of the second one, with the given couplings
+	---(`0` for vehicles which only touch), or uncouples the end of the first one if no second vehicle is given.
+	function live.couple(vehicle, vehicleEnd, other, otherEnd, couplings)
+		local old = sim.couplers[vehicle] and sim.couplers[vehicle][vehicleEnd]
+		if old and old.other then
+			sim.couplers[old.other][old.otherEnd] = {}
+		end
+		sim.couplers[vehicle] = sim.couplers[vehicle] or {}
+		sim.couplers[vehicle][vehicleEnd] = other and {other = other, otherEnd = otherEnd, couplings = couplings} or {}
+		if other then
+			sim.couplers[other] = sim.couplers[other] or {}
+			sim.couplers[other][otherEnd] = {other = vehicle, otherEnd = vehicleEnd, couplings = couplings}
+		end
+	end
+	function live.setVehicleData(vehicle, length, engineType)
+		sim.vehicleData[vehicle] = {length = length, engineType = engineType}
 	end
 	function live.command(text)
 		table.insert(pending, text)

@@ -394,7 +394,8 @@ end
 function RunAround:setRoute(move)
     local startTile = self.schematic.index:getSemaphore(move.start)
     local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
-    local itineraries = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT)
+    local electric = _Obj.trainTracker:isElectric(self.timetableID) == true
+    local itineraries = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric)
     if not itineraries then
         return
     end
@@ -422,12 +423,16 @@ function RunAround:setRoute(move)
     end
 end
 
----Returns the couplers the locomotive couples to the cars of its train with: the ones of the passenger cars for a passenger train,
----a regional or a long-distance one (see `Timetable:getPriority()`), otherwise the ones of the freight cars.
----The couplers of the cars cannot be read from the simulator, so the kind of the train tells them.
+---Returns the couplers the locomotive couples to the cars of its train with: the ones it has been coupled to them with before, if the simulator
+---has told them (see `TrainTracker:getDriverCouplings()`). Otherwise the kind of the train tells them: the ones of the passenger cars
+---for a passenger train, a regional or a long-distance one (see `Timetable:getPriority()`), and the ones of the freight cars for the others.
 ---@private
 ---@return integer
 function RunAround:getCouplers()
+    local seen = _Obj.trainTracker:getDriverCouplings(self.timetableID)
+    if seen then
+        return seen
+    end
     local timetable = _Obj:getTimetable(self.timetableID)
     if timetable and timetable:getPriority() >= 2 then
         return PASSENGER_COUPLERS

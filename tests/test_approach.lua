@@ -48,7 +48,7 @@ _Obj = {
 	getSwitch = function() return nil end,
 	trainTracker = TrainTracker(),
 }
-_API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
+_API = {trainGetName = function(_, vehicle) return vehicle.timetable end, canReadConsists = function() return false end}
 _Log = {write = function() end}
 _MapIndex = require("lua.MapIndex")()
 _MapIndex:generate()

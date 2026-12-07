@@ -21,6 +21,12 @@ function SessionRecorder:new()
     ---The name in the scenery written for each vehicle.
     ---@type table<TDynamicObject*, string>
     self.vehicleSceneryNames = {}
+    ---The length and the kind of drive written for each vehicle, as one text.
+    ---@type table<TDynamicObject*, string>
+    self.vehicleData = {}
+    ---What has been written to stand at each end of each vehicle, as one text, keyed by the vehicle and the end.
+    ---@type table<TDynamicObject*, table<integer, string>>
+    self.vehicleCouplers = {}
     ---The last values written for each memory cell, as one text.
     ---@type table<string, string>
     self.memcellValues = {}
@@ -132,6 +138,38 @@ function SessionRecorder:onVehicleSceneryName(vehicle, name)
         _Com.recordSimVehicleSceneryName(vehicle, name)
     end
     return name
+end
+
+---Writes the length and the kind of drive of the given vehicle, if they have changed, and returns them.
+---@param vehicle TDynamicObject* The vehicle.
+---@param length number? The length, the answer of the simulator.
+---@param engineType string? The kind of drive, the answer of the simulator.
+---@return number?, string?
+function SessionRecorder:onVehicleData(vehicle, length, engineType)
+    local text = string.format("%s\0%s", tostring(length), tostring(engineType))
+    if self.vehicleData[vehicle] ~= text then
+        self.vehicleData[vehicle] = text
+        _Com.recordSimVehicleData(vehicle, length, engineType)
+    end
+    return length, engineType
+end
+
+---Writes what stands at the given end of the given vehicle, if it has changed, and returns it.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end of the vehicle.
+---@param other TDynamicObject*? The vehicle touching that end, the answer of the simulator.
+---@param otherEnd integer? The end of that vehicle facing it.
+---@param couplings integer? What the coupling joins.
+---@return TDynamicObject*?, integer?, integer?
+function SessionRecorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+    local couplers = self.vehicleCouplers[vehicle] or {}
+    self.vehicleCouplers[vehicle] = couplers
+    local text = string.format("%s\0%s\0%s", tostring(other), tostring(otherEnd), tostring(couplings))
+    if couplers[vehicleEnd] ~= text then
+        couplers[vehicleEnd] = text
+        _Com.recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+    end
+    return other, otherEnd, couplings
 end
 
 ---Writes the values of the given memory cell, if they have changed, and returns them.

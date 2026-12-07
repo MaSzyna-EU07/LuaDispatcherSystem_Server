@@ -310,6 +310,9 @@ local com_ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, b
 ---The last timetable name sent for each vehicle, so that `setVehicleTimetable` is only sent when it changes.
 ---@type table<string, string|false>
 local com_vehicleTimetables = {}
+---The consist and the length last written for each train, as one text, keyed by its timetable ID, see `com.setTrainConsist()`.
+---@type table<string, string>
+local com_trainConsists = {}
 local com_counters = {}
 ---Whether the log file has been started (see `com.init()`). The inputs and the outputs of the simulator are written only after that,
 ---as nothing may come before the header.
@@ -910,6 +913,58 @@ function com.recordSimVehicleSceneryName(vehicle, name)
 	com.sendBytes({Protocol.Op.SIM_VEHICLE_SCENERY_NAME})
 	com.sendBytes(vehicleID)
 	com.sendText(name)
+end
+
+---Writes the length and the kind of drive the simulator has given for a vehicle, see `SessionRecorder:onVehicleData()`.
+---@param vehicle TDynamicObject* The vehicle.
+---@param length number? The length.
+---@param engineType string? The kind of drive.
+function com.recordSimVehicleData(vehicle, length, engineType)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_DATA})
+	com.sendBytes(vehicleID)
+	com.sendText(Protocol.encodeOptionalNumber(length))
+	com.sendText(Protocol.encodeOptionalText(engineType))
+end
+
+---Writes what the simulator has said to stand at an end of a vehicle, see `SessionRecorder:onVehicleCoupler()`.
+---@param vehicle TDynamicObject* The vehicle.
+---@param vehicleEnd integer The end of the vehicle.
+---@param other TDynamicObject*? The vehicle touching that end.
+---@param otherEnd integer? The end of that vehicle facing it.
+---@param couplings integer? What the coupling joins.
+function com.recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+	if not com_initialized then return end
+	local vehicleID, otherID = getVehicleID(vehicle), getVehicleID(other)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_COUPLER})
+	com.sendBytes(vehicleID)
+	com.sendBytes({vehicleEnd})
+	com.sendBytes(otherID)
+	com.sendBytes({otherEnd or 0})
+	com.sendText(Protocol.encodeOptionalNumber(couplings))
+end
+
+---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
+---@param timetableID string The timetable ID of the train.
+---@param vehicles {vehicle: TDynamicObject*, reversed: boolean}[] The vehicles, from one end of the train to the other.
+---@param length number? The length of the train in metres, if known.
+function com.setTrainConsist(timetableID, vehicles, length)
+	local entries = {}
+	for i, entry in ipairs(vehicles) do
+		getVehicleID(entry.vehicle)
+		table.insert(entries, {id = com_ids.vehicles[tostring(entry.vehicle)].id, reversed = entry.reversed})
+	end
+	local text, lengthText = Protocol.encodeConsist(entries), Protocol.encodeOptionalNumber(length)
+	if com_trainConsists[timetableID] == text .. "\0" .. lengthText then
+		return
+	end
+	com_trainConsists[timetableID] = text .. "\0" .. lengthText
+	com.initTimetable(timetableID)
+	com.sendBytes({Protocol.Op.SET_TRAIN_CONSIST})
+	com.sendBytes(com.getObjID(com_ids.timetables, timetableID))
+	com.sendText(text)
+	com.sendText(lengthText)
 end
 
 ---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.
