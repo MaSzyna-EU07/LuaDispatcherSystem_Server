@@ -149,6 +149,22 @@ function API:vehicleGetCoupler(vehicle, vehicleEnd)
     return _Recorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
 end
 
+---Returns whether the simulator tells the driver's cabs of the vehicles (`dynobj_getcabs`, MaSzyna `staging` since 2026-12),
+---so that a train changes its direction only where a cab leads it (see `TrainTracker:canReverse()`).
+---@return boolean
+function API:canReadCabs()
+    return api.dynobj_getcabs ~= nil
+end
+
+---Returns whether the specified vehicle has a driver's cab at its front end and at its rear end, and the end of the cab its driver sits in
+---(`0` the front, `1` the rear), `nil` for a vehicle without a driver. Only a simulator which can (see `:canReadCabs()`) is asked.
+---@param vehicle TDynamicObject* The vehicle.
+---@return boolean, boolean, integer?
+function API:vehicleGetCabs(vehicle)
+    local front, rear, occupied = api.dynobj_getcabs(vehicle)
+    return _Recorder:onVehicleCabs(vehicle, front == true, rear == true, occupied)
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

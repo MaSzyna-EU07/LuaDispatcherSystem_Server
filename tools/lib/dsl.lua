@@ -41,6 +41,7 @@ local PARAMETERS = {
 	[Op.SIM_VEHICLE_SCENERY_NAME] = {"id:vehicle", "text"},
 	[Op.SIM_VEHICLE_DATA] = {"id:vehicle", "text", "text"},
 	[Op.SIM_VEHICLE_COUPLER] = {"id:vehicle", "byte", "id:vehicle", "byte", "text"},
+	[Op.SIM_VEHICLE_CABS] = {"id:vehicle", "byte", "byte"},
 	[Op.DISPATCH_SIM_EVENT] = {"id:event", "id:vehicle", "text"},
 	[Op.SEND_VEHICLE_COMMAND] = {"id:vehicle", "text", "text", "text"},
 	[Op.UPDATE_SIM_MEMCELL] = {"text", "text", "text", "text"},

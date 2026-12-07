@@ -49,6 +49,9 @@ function session.createSimulator()
 		---What stands at each end of each vehicle, keyed by the vehicle name and the end (see `SessionRecorder:onVehicleCoupler()`).
 		---@type table<string, table<integer, {other: string?, otherEnd: integer?, couplings: number?}>>
 		couplers = {},
+		---The cabs of each vehicle, keyed by the vehicle name (see `SessionRecorder:onVehicleCabs()`).
+		---@type table<string, {front: boolean, rear: boolean, occupied: integer?}>
+		cabs = {},
 		---The values of each memory cell, keyed by its name.
 		memcells = {},
 		---The contents of the files the server has read (the project file), keyed by their paths, `false` for a file which could not be read.
@@ -143,6 +146,14 @@ function session.createSimulator()
 				return nil
 			end
 			return sim.getVehicle(entry.other), entry.otherEnd, entry.couplings
+		end
+	end
+	---Makes the stand-in tell the cabs of the vehicles, as a simulator with `dynobj_getcabs` does (see `API:canReadCabs()`),
+	---from what has been set in `cabs`; a vehicle not set there has none. Only for a session of such a simulator.
+	function sim.tellCabs()
+		sim.module.dynobj_getcabs = function(vehicle)
+			local entry = sim.cabs[tostring(vehicle)] or {}
+			return entry.front == true, entry.rear == true, entry.occupied
 		end
 	end
 	---Makes the stand-in take the timetables as text, as a simulator with `dynobj_settimetable` does (see `API:canSetTimetableText()`).
@@ -384,6 +395,12 @@ function session.replay(projectPath, messages, scenario, version)
 			break
 		end
 	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_VEHICLE_CABS then
+			sim.tellCabs()
+			break
+		end
+	end
 	local Random = require("lua.core.Random")
 	for i, message in ipairs(messages) do
 		if message.op == Op.SET_RANDOM_SEED then
@@ -426,6 +443,8 @@ function session.replay(projectPath, messages, scenario, version)
 			elseif message.op == Op.SIM_VEHICLE_COUPLER and message[1] then
 				sim.couplers[message[1]] = sim.couplers[message[1]] or {}
 				sim.couplers[message[1]][message[2]] = {other = message[3], otherEnd = message[4], couplings = Protocol.decodeOptionalNumber(message[5])}
+			elseif message.op == Op.SIM_VEHICLE_CABS and message[1] then
+				sim.cabs[message[1]] = {front = message[2] % 2 == 1, rear = message[2] >= 2, occupied = message[3] > 0 and message[3] - 1 or nil}
 			elseif message.op == Op.SIM_MEMCELL_VALUE then
 				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
 			elseif message.op == Op.SIM_EVENT_EXISTS then
@@ -679,6 +698,9 @@ function session.startLive(projectPath, scenario, seed)
 	end
 	function live.setVehicleData(vehicle, length, engineType)
 		sim.vehicleData[vehicle] = {length = length, engineType = engineType}
+	end
+	function live.setCabs(vehicle, front, rear, occupied)
+		sim.cabs[vehicle] = {front = front, rear = rear, occupied = occupied}
 	end
 	function live.command(text)
 		table.insert(pending, text)

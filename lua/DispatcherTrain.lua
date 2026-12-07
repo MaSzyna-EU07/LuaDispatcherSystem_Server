@@ -49,6 +49,10 @@ local NEAR_SEMAPHORES = 2
 ---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
 ---A train which does not fit on the track it stops on never clears the tracks behind it.
 local PASSING_WAIT = 60
+---How many seconds the driver of a train takes to change the cab within the vehicle, e.g. a locomotive, for the train to go the other way.
+local CAB_CHANGE_TIME = 60
+---How many seconds the driver takes to go to a cab of another vehicle, e.g. at the other end of a multiple unit or to a control car.
+local CAB_CHANGE_TIME_OTHER_VEHICLE = 180
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
@@ -86,6 +90,10 @@ function DispatcherTrain:new(schematic, timetable)
     ---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
     ---@type table<string, integer>
     self.pendingRelights = {}
+    ---The cab change the driver is making for the train to go the other way, if any: when it has started, as `Time:getInt()`, and how many
+    ---seconds it takes, see `:changeCabIfNeeded()`.
+    ---@type {since: integer, delay: number, track: string, from: string?}?
+    self.cabChange = nil
     ---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
     ---of the train has entered since, see `:hasPassedStart()`.
     self.plannedChange = 0
@@ -745,13 +753,14 @@ function DispatcherTrain:getFrontTile(tile)
     return tile
 end
 
----Returns whether this train may change its direction on the given track, i.e. it has a stop on the station this track belongs to.
+---Returns whether this train may change its direction on the given track, i.e. it has a stop on the station this track belongs to,
+---and a driver's cab leads it the other way, if that is known (see `TrainTracker:canReverse()`): otherwise its locomotive is to run around it.
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain:canReverseOn(trackID)
     local trackInfo = self.schematic.index:getTrack(trackID)
     local station = trackInfo and trackInfo.stationID
-    if not station then
+    if not station or _Obj.trainTracker:canReverse(self.timetable.id) == false then
         return false
     end
     for i, entry in ipairs(self.timetable.stations) do
@@ -857,6 +866,11 @@ function DispatcherTrain:dispatchStep()
     end
     if not resumeTile then
         self:followArrivalOnOtherTrack()
+        local turned, turnReason = self:changeCabIfNeeded()
+        if not turned then
+            _Log.write(string.format("Train %s not dispatched further: %s", id, turnReason), Severity.INFO)
+            return false
+        end
         -- If part of the route has been set already, the departure has been allowed, so the step is not checked for being ready again.
         local ready, reason = self:isStepReady()
         if not ready then
@@ -1336,6 +1350,75 @@ function DispatcherTrain:followArrivalOnOtherTrack()
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.ORANGE)
     step.tile = tile
+end
+
+---Returns whether the given route out of the current step starts behind this train: from a semaphore which is not in front of it
+---(see `Schematic:getPathStartTilesForTrain()`). Returns `false` if the direction of the train is not known or its front is not on the track
+---of the step.
+---@private
+---@param itineraries Itinerary[] The route.
+---@return boolean
+function DispatcherTrain:startsBehind(itineraries)
+    local head = self:getHead()
+    local trackID = self.steps[self.step].tile.trackID
+    local trackInfo = trackID and self.schematic.index:getTrack(trackID)
+    if not (head and head.dir and head.track == trackID and trackInfo and itineraries[1]) then
+        return false
+    end
+    assert(trackID, "Track ID must exist!")
+    for i, tile in ipairs(self.schematic:getPathStartTilesForTrain(trackID, trackInfo, PathMode.TRAIN, head, false)) do
+        if tile.semaphoreID == itineraries[1].semaphore then
+            return false
+        end
+    end
+    return true
+end
+
+---Has the driver of this train change the cab when its way out of the current step starts behind it (see `:startsBehind()`), so that the train
+---goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab,
+---`CAB_CHANGE_TIME` within the vehicle or `CAB_CHANGE_TIME_OTHER_VEHICLE` to another one (see `TrainTracker:changesCabWithinVehicle()`).
+---The train tracker turns the front of the train around when it sees the driver in the cab at the other end (see `TrainTracker:hasTurnedAround()`);
+---if it has not by then, e.g. as the cab the driver sits in is not told, the front is turned around here (see `TrainTracker:reverseHead()`).
+---The way out is looked for as soon as the train stands
+---on the track of the step, so that the cab is changed before the departure. Nothing is done if the cabs are not known
+---(see `TrainTracker:canReverse()`). Returns whether the train may be dispatched on, and why not if it may not.
+---@private
+---@return boolean, string?
+function DispatcherTrain:changeCabIfNeeded()
+    local id = self.timetable.id
+    local tracker = _Obj.trainTracker
+    local change = self.cabChange
+    if change then
+        local left = change.since + change.delay - _CurrentTime:getInt()
+        if left > 0 then
+            return false, string.format("its driver is changing the cab, %d s left", left)
+        end
+        self.cabChange = nil
+        local head = tracker:getHead(id)
+        if head and head.track == change.track and head.from == change.from then
+            tracker:reverseHead(id)
+        end
+        _Log.write(string.format("Train %s has changed its cab, it goes the other way now", id), Severity.INFO)
+        return true
+    end
+    local nextStep = self.steps[self.step + 1]
+    local track = self.steps[self.step].tile:getTrack()
+    if not nextStep or not track or tracker:canReverse(id) == nil or not self:isOnTrack(track) then
+        return true
+    end
+    local best = self:findRoute(nil, nextStep.tile, true)
+    if not (best and self:startsBehind(best)) then
+        return true
+    end
+    local head = assert(self:getHead())
+    local sent, problem = _Obj:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, id)
+    if not sent then
+        return false, string.format("the cab cannot be changed: %s", tostring(problem))
+    end
+    local delay = tracker:changesCabWithinVehicle(id) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
+    self.cabChange = {since = _CurrentTime:getInt(), delay = delay, track = head.track, from = head.from}
+    _Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
+    return false, string.format("its driver is changing the cab, %d s left", delay)
 end
 
 ---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).

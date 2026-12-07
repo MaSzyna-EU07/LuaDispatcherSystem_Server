@@ -30,6 +30,7 @@ function helper.simpleTrainTracker()
 	function tracker:hasFrontEnteredSince() return false end
 	function tracker:isElectric() return nil end
 	function tracker:getDriverCouplings() return nil end
+	function tracker:canReverse() return nil end
 	function tracker:getTrainsOnTrack(track)
 		local name = track:getTimetable()
 		return name and {name} or {}

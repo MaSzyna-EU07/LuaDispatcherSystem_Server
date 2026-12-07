@@ -1,0 +1,115 @@
+-- A train whose way out of its stop starts behind it: its driver changes the cab first, and the route is set once the driver has had the time.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+local Time = require("lua.core.Time")
+local DispatcherTrain = require("lua.DispatcherTrain")
+
+-- Station X with track 1 (st1), the way out (exitE) starting from S_back, behind the train, which faces S_ahead.
+local routes, commands, reversed, canReverse, withinVehicle, head
+local function tile(trackID)
+	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end}
+end
+local st1, exitE = tile("st1"), tile("exitE")
+exitE.warpID = "E"
+local schematic = {
+	shortcut = "TEST",
+	index = {
+		stations = {X = {tracks = {["1"] = st1}, platforms = {}}},
+		getTrack = function(_, id) return {stationID = id == "st1" and "X" or nil} end,
+		semaphoresBeforeEntrance = {},
+	},
+	pathfind = function(_, from, to) return {{semaphore = "S_back", route = from .. "->" .. to, speed = 100, trackList = {"behind"}, tracks = {behind = true}}} end,
+	-- Going one way (dir 1) the train faces S_ahead, going the other way (dir 2) S_back.
+	getPathStartTilesForTrain = function(_, trackID, info, mode, h, allowReverse)
+		local ahead, behind = "S_ahead", "S_back"
+		if h.dir == 2 then
+			ahead, behind = behind, ahead
+		end
+		return allowReverse and {{semaphoreID = ahead}, {semaphoreID = behind}} or {{semaphoreID = ahead}}
+	end,
+	dispatchItineraries = function(_, itineraries)
+		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
+		return true, #itineraries
+	end,
+	doesPathExist = function() return true end,
+}
+_Obj = {
+	trainTracker = {
+		getHead = function() return head end,
+		isOnTrack = function() return true end,
+		getChange = function() return 0 end,
+		hasFrontEnteredSince = function() return false end,
+		isElectric = function() return nil end,
+		canReverse = function() return canReverse end,
+		changesCabWithinVehicle = function() return withinVehicle end,
+		reverseHead = function()
+			reversed = reversed + 1
+			head = {track = head.track, from = "after", dir = 2, tile = st1}
+		end,
+	},
+	getRunAround = function() return nil end,
+	getSemaphore = function() return nil end,
+	assertGetTrack = function(_, id)
+		return {sendCommand = function(_, str, n1, n2, timetableID)
+			table.insert(commands, string.format("%s:%s %d %d:%s", id, str, n1, n2, timetableID))
+			return true
+		end}
+	end,
+}
+_Com = {notify = function() end}
+DispatcherTrain.getExitTile = function() return exitE end
+
+---Returns train R1 standing on track 1 of X, its stop there from 10:00 to 10:15, about to leave through exitE.
+local function newTrain()
+	routes, commands, reversed, canReverse, withinVehicle = {}, {}, 0, true, true
+	head = {track = "st1", from = "before", dir = 1, tile = st1}
+	_CurrentTime = Time.hm(10, 0)
+	local entry = {name = "X", track = "1", arrival = Time.hm(10, 0), departure = Time.hm(10, 15)}
+	local train = DispatcherTrain(schematic, {id = "R1", stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
+	train.steps = {{tile = st1, entry = entry}, {tile = exitE}}
+	train.overtakingDecided = true
+	return train
+end
+
+T.test("the driver of a locomotive changes the cab, which takes a minute, before the route behind the train is set", function()
+	local train = newTrain()
+	train:dispatch()
+	assert(#commands == 1 and commands[1] == "st1:Change_direction 0 0:R1", table.concat(commands, ","))
+	assert(#routes == 0, "no route while the driver changes the cab")
+	_CurrentTime = Time.hms(10, 0, 50)
+	train:dispatch()
+	assert(#routes == 0 and #commands == 1 and reversed == 0)
+	_CurrentTime = Time.hm(10, 1)
+	train:dispatch()
+	assert(reversed == 1, "the front is turned around, as the tracker has not seen it")
+	assert(#routes == 0, "the route out of a stop waits for the departure")
+	_CurrentTime = Time.hm(10, 14)
+	train:dispatch()
+	assert(routes[1] == "st1->exitE" and #commands == 1, table.concat(routes, ","))
+end)
+
+T.test("going to the cab of another vehicle takes three minutes, and a front turned around by the tracker is not turned again", function()
+	local train = newTrain()
+	withinVehicle = false
+	train:dispatch()
+	_CurrentTime = Time.hm(10, 2)
+	train:dispatch()
+	assert(#routes == 0 and reversed == 0, "still changing")
+	-- The tracker has seen the driver in the other cab, and turned the front around.
+	head = {track = "st1", from = "after", dir = 2, tile = st1}
+	_CurrentTime = Time.hm(10, 3)
+	train:dispatch()
+	assert(reversed == 0, "not turned again")
+end)
+
+T.test("a train which cannot go the other way may not change its direction at its stop, and one whose cabs are not known as before", function()
+	local train = newTrain()
+	canReverse = false
+	assert(train:canReverseOn("st1") == false)
+	canReverse = nil
+	assert(train:canReverseOn("st1") == true)
+	train:dispatch()
+	assert(#commands == 0, "no cab change when the cabs are not known")
+end)
+
+T.finish()

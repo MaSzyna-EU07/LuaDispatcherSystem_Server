@@ -27,6 +27,9 @@ function SessionRecorder:new()
     ---What has been written to stand at each end of each vehicle, as one text, keyed by the vehicle and the end.
     ---@type table<TDynamicObject*, table<integer, string>>
     self.vehicleCouplers = {}
+    ---The cabs written for each vehicle, as one text.
+    ---@type table<TDynamicObject*, string>
+    self.vehicleCabs = {}
     ---The last values written for each memory cell, as one text.
     ---@type table<string, string>
     self.memcellValues = {}
@@ -170,6 +173,21 @@ function SessionRecorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, 
         _Com.recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
     end
     return other, otherEnd, couplings
+end
+
+---Writes the cabs of the given vehicle, if they have changed, and returns them.
+---@param vehicle TDynamicObject* The vehicle.
+---@param front boolean Whether it has a cab at its front end.
+---@param rear boolean Whether it has a cab at its rear end.
+---@param occupied integer? The end of the cab its driver sits in.
+---@return boolean, boolean, integer?
+function SessionRecorder:onVehicleCabs(vehicle, front, rear, occupied)
+    local text = string.format("%s\0%s\0%s", tostring(front), tostring(rear), tostring(occupied))
+    if self.vehicleCabs[vehicle] ~= text then
+        self.vehicleCabs[vehicle] = text
+        _Com.recordSimVehicleCabs(vehicle, front, rear, occupied)
+    end
+    return front, rear, occupied
 end
 
 ---Writes the values of the given memory cell, if they have changed, and returns them.

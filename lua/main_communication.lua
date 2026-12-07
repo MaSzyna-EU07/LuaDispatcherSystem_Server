@@ -945,6 +945,20 @@ function com.recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, coupl
 	com.sendText(Protocol.encodeOptionalNumber(couplings))
 end
 
+---Writes the cabs the simulator has given for a vehicle, see `SessionRecorder:onVehicleCabs()`: a byte of the cabs (bit 1 the front one,
+---bit 2 the rear one) and a byte of the cab the driver sits in (`0` none, `1` the front one, `2` the rear one).
+---@param vehicle TDynamicObject* The vehicle.
+---@param front boolean Whether it has a cab at its front end.
+---@param rear boolean Whether it has a cab at its rear end.
+---@param occupied integer? The end of the cab its driver sits in.
+function com.recordSimVehicleCabs(vehicle, front, rear, occupied)
+	if not com_initialized then return end
+	local vehicleID = getVehicleID(vehicle)
+	com.sendBytes({Protocol.Op.SIM_VEHICLE_CABS})
+	com.sendBytes(vehicleID)
+	com.sendBytes({(front and 1 or 0) + (rear and 2 or 0), occupied and occupied + 1 or 0})
+end
+
 ---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
 ---@param timetableID string The timetable ID of the train.
 ---@param vehicles {vehicle: TDynamicObject*, reversed: boolean}[] The vehicles, from one end of the train to the other.

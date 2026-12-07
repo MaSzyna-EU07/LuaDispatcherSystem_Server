@@ -169,7 +169,6 @@ end
 ---Returns the semaphore tiles on the given track which a path in the given mode can start from, the one in front of the train first.
 ---If the direction of the train is not known, all of them are returned, in the same order as in `:getPathStartTiles()`.
 ---If it is known, the semaphores behind the train are returned only if `allowReverse` is set.
----@private
 ---@param trackID string The ID of the track.
 ---@param trackInfo TrackIndexData The track to get the semaphores from.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
