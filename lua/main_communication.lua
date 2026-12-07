@@ -170,6 +170,18 @@ local COM_COMMANDS = {
 			blockade:setDirection(direction)
 		end
 	},
+	bc = {
+		description = "Closes the track of a blockade (`1`), so that no train is let onto it and the trains take the other track, or opens it (`0`). Only an empty track can be closed.",
+		parameters = {
+			{name = "blockade", type = "blockade"},
+			{name = "1|0", type = "enum", values = {["1"] = true, ["0"] = false}, optional = true, default = true},
+		},
+		---@param blockade Blockade The blockade whose track is to be closed or opened.
+		---@param closed boolean Whether to close the track.
+		execute = function(blockade, closed)
+			_Obj:setBlockadeClosed(blockade, closed)
+		end
+	},
 	p = {
 		description = "Pathfinds and dispatches a route between two tracks: `t` - train, `s` - shunting.",
 		parameters = {
@@ -655,6 +667,15 @@ function com.setBlockade(id, direction)
 	com.sendBytes({Protocol.Op.SET_BLOCKADE})
 	com.sendBytes(com.getObjID(com_ids.blockades, id))
 	com.sendBytes({direction})
+end
+
+---Sends whether the track of a blockade is closed, see `Blockade:setClosed()`.
+---@param id string The blockade ID.
+---@param closed boolean Whether the track is closed.
+function com.setBlockadeClosed(id, closed)
+	com.sendBytes({Protocol.Op.SET_BLOCKADE_CLOSED})
+	com.sendBytes(com.getObjID(com_ids.blockades, id))
+	com.sendBytes({closed and 1 or 0})
 end
 
 function com.setTrackReservation(id, semaphoreID)

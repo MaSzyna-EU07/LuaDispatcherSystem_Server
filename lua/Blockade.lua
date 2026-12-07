@@ -22,6 +22,8 @@ function Blockade:new(id, data)
     self.blockadeType = data.type -- Not `type`, as that would overwrite the class type field.
     self.bidirectional = data.bidirectional
     self.direction = BlockadeDirection.FORWARD
+    ---Whether the track of this blockade is closed, so that no train is let onto it, see `:setClosed()`.
+    self.closed = false
     ---@type table<integer, true>
     self.occupiedBlocks = {}
     ---@type BlockadeBlockData[]
@@ -162,6 +164,9 @@ end
 ---@param direction BlockadeDirection The way the train goes, `FORWARD` or `BACKWARD`.
 ---@return boolean, string?
 function Blockade:letIn(direction)
+    if self.closed then
+        return false, string.format("the track of blockade %s is closed", self.id)
+    end
     if self.direction == direction then
         return true
     end
@@ -177,6 +182,34 @@ function Blockade:letIn(direction)
     end
     self:setDirection(direction)
     return true
+end
+
+---Returns why the track of this blockade cannot be closed now, or `nil` if it can: only an empty track is closed, with no train on it
+---and no route set onto it from either end (see `:getEntryTrack()`).
+---@return string?
+function Blockade:getClosingProblem()
+    if not self:isFree() then
+        return "a train is on it"
+    end
+    for i, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
+        local track = self:getEntryTrack(direction)
+        if track.reserved then
+            return string.format("a route has been set onto it, to %s", track.id)
+        end
+    end
+    return nil
+end
+
+---Closes or opens the track of this blockade, and tells the client. No train is let onto a closed track (see `:letIn()`), and the ways
+---of the trains do not lead onto it (see `MapPathfinder`). Whether it may be closed is checked by `:getClosingProblem()`.
+---@param closed boolean Whether the track is to be closed.
+function Blockade:setClosed(closed)
+    if self.closed == closed then
+        return
+    end
+    self:say(closed and "Closed" or "Opened", Severity.INFO)
+    self.closed = closed
+    _Com.setBlockadeClosed(self.id, closed)
 end
 
 ---Sends the current blockade state to the log.

@@ -52,7 +52,7 @@ end
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
 ---If a blockade with this name already exists (e.g. when reloading the schematic), it is destroyed first,
 ---so that it stops controlling the semaphores together with the new one.
----A bidirectional blockade keeps the direction of the old one, as the simulator still has it set.
+---A bidirectional blockade keeps the direction of the old one, as the simulator still has it set, and a closed track stays closed.
 ---Returns the created object.
 ---@param id string The blockade ID (shortcut).
 ---@param data table The blockade data.
@@ -66,8 +66,34 @@ function Objects:addBlockade(id, data)
     if oldBlockade then
         -- Also tells the client, which knows the blockade as a new one, with the default direction.
         blockade:setDirection(oldBlockade.direction)
+        blockade:setClosed(oldBlockade.closed)
     end
     return self.blockades:set(id, blockade)
+end
+
+---Closes or opens the track of the given blockade (see `Blockade:setClosed()`), if it may be (see `Blockade:getClosingProblem()`),
+---and tells the client either way. The dispatchers make the plans of all trains again, so that their ways do not lead onto the closed track,
+---or lead onto the opened one again: the trains go on their own tracks then, and the blockades are turned back for them.
+---@param blockade Blockade The blockade.
+---@param closed boolean Whether the track is to be closed.
+function Objects:setBlockadeClosed(blockade, closed)
+    if blockade.closed == closed then
+        return
+    end
+    local problem = closed and blockade:getClosingProblem()
+    if problem then
+        local text = string.format("The track of blockade %s cannot be closed: %s", blockade.id, problem)
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.ORANGE)
+        return
+    end
+    blockade:setClosed(closed)
+    for i, name in ipairs(self:getSchematicList()) do
+        self:assertGetSchematic(name).dispatcher:forgetTrains()
+    end
+    local text = string.format("The track of blockade %s is %s", blockade.id, closed and "closed" or "open")
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text, NotificationColor.GREEN)
 end
 
 ---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.

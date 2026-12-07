@@ -25,13 +25,14 @@ local function isExitUsable(tile, schematic)
     return tile.trackID ~= nil or not schematic.index.hasControllableSemaphores
 end
 
----Returns whether a train may leave through the given exit onto the line behind it: not onto a blockade which leads only the other way
----(see `MapIndex:getBlockadeEntry()`), as the train would never be let onto it (see `DispatcherTrain:letOntoLine()`).
+---Returns whether a train may leave through the given exit onto the line behind it: not onto a closed track (see `Blockade:setClosed()`),
+---nor onto a blockade which leads only the other way (see `MapIndex:getBlockadeEntry()`), as the train would never be let onto it
+---(see `DispatcherTrain:letOntoLine()`).
 ---@param tile Tile The exit tile the train leaves through.
 ---@return boolean
 local function canLeaveOntoLine(tile)
     local blockade, direction = _MapIndex:getBlockadeEntry(tile.trackID)
-    return not blockade or blockade.bidirectional or blockade.direction == direction
+    return not blockade or not blockade.closed and (blockade.bidirectional or blockade.direction == direction)
 end
 
 ---@class MapPathfinder : Class

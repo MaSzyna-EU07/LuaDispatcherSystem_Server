@@ -270,7 +270,7 @@ T.test("MapPathfinder: a way does not lead through an exit without a track on a 
 	assert(exitFor(nil, nil, {}) == "W", "no routes are set on either schematic, e.g. lines")
 end)
 
-T.test("MapPathfinder: a way does not lead onto a blockade which leads only the other way", function()
+T.test("MapPathfinder: a way does not lead onto a blockade which leads only the other way, nor onto a closed track", function()
 	local blockade = {bidirectional = false, direction = 0}
 	local function exitFor(bidirectional, direction)
 		blockade.bidirectional, blockade.direction = bidirectional, direction
@@ -283,6 +283,8 @@ T.test("MapPathfinder: a way does not lead onto a blockade which leads only the 
 	assert(exitFor(false, 0) == "E", "the blockade leads only forward")
 	assert(exitFor(false, 1) == "W", "the blockade leads only backward, the way of the train")
 	assert(exitFor(true, 0) == "W", "the blockade can be turned for the train")
+	blockade.closed = true
+	assert(exitFor(true, 1) == "E", "the track of the blockade is closed")
 	_MapIndex.getBlockadeEntry = getBlockadeEntry
 end)
 

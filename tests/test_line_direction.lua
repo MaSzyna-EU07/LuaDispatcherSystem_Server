@@ -9,6 +9,9 @@ require("lua.main")
 print = realPrint
 _Log = {write = function() end}
 _Com = T.noop()
+local notifications = {}
+---@diagnostic disable-next-line: duplicate-set-field
+_Com.notify = function(text) table.insert(notifications, text) end
 _API = setmetatable({trainGetName = function() return "none" end}, {__index = function() return function() end end})
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
@@ -102,6 +105,44 @@ T.test("a blockade which leads one way only is not turned", function()
 	local letIn, reason = blockade:letIn(BlockadeDirection.BACKWARD)
 	assert(letIn == false and tostring(reason):find("leads only the other way", 1, true), tostring(reason))
 	assert(blockade.direction == BlockadeDirection.FORWARD)
+end)
+
+T.test("a track with a train on it, or with a route set onto it from either end, is not closed, and the client is told why", function()
+	local blockade = load(true)
+	_Obj:assertGetTrack("L2"):busy()
+	_Obj:setBlockadeClosed(blockade, true)
+	assert(blockade.closed == false)
+	assert(notifications[#notifications]:find("a train is on it", 1, true), notifications[#notifications])
+	_Obj:assertGetTrack("L2"):free()
+	for i, trackID in ipairs({"A1", "L2"}) do
+		_Obj:assertGetTrack(trackID):reserve()
+		_Obj:setBlockadeClosed(blockade, true)
+		assert(blockade.closed == false, trackID)
+		assert(notifications[#notifications]:find("a route has been set onto it, to " .. trackID, 1, true), notifications[#notifications])
+		_Obj:assertGetTrack(trackID):unreserve()
+	end
+end)
+
+T.test("no train is let onto a closed track, and the dispatchers make the plans of the trains again when it is closed and opened", function()
+	local blockade = load(true)
+	local dispatcher = _Obj:assertGetSchematic("ST1").dispatcher
+	dispatcher.trains["R1"] = {}
+	_Obj:setBlockadeClosed(blockade, true)
+	assert(blockade.closed == true and next(dispatcher.trains) == nil, "closed, and the plans forgotten")
+	local letIn, reason = blockade:letIn(BlockadeDirection.FORWARD)
+	assert(letIn == false and tostring(reason):find("is closed", 1, true), tostring(reason))
+	dispatcher.trains["R1"] = {}
+	_Obj:setBlockadeClosed(blockade, false)
+	assert(blockade.closed == false and next(dispatcher.trains) == nil, "opened, and the plans forgotten")
+	assert(blockade:letIn(BlockadeDirection.FORWARD) == true)
+end)
+
+T.test("a closed track stays closed when its blockade is generated again", function()
+	local blockade = load(true)
+	_Obj:setBlockadeClosed(blockade, true)
+	_LoadSchematics("LN")
+	local generated = assert(_Obj:getBlockade("B"))
+	assert(generated ~= blockade and generated.closed == true)
 end)
 
 T.finish()
