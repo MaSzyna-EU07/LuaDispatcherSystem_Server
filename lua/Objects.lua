@@ -9,6 +9,7 @@ local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local TrainWays = require("lua.TrainWays")
+local LineTraffic = require("lua.LineTraffic")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 
@@ -32,6 +33,8 @@ function Objects:new()
     self.semaphores = Registry("semaphore", true)
     ---Knows where the trains are and which way they are going.
     self.trainTracker = TrainTracker()
+    ---Which trains are let onto the line tracks, see `LineTraffic:letIn()`.
+    self.lineTraffic = LineTraffic()
     ---The run-arounds in progress, keyed by the timetable IDs of their trains.
     ---@type table<string, RunAround>
     self.runArounds = {}

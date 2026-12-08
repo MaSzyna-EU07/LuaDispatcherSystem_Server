@@ -6,6 +6,7 @@ local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.
@@ -906,6 +907,8 @@ function DispatcherTrain:dispatchStep()
         end
     end
     if not itineraries and nextStep.tile.warpID then
+        -- The way out may be taken by a train coming the other way along the line: this train waits for the line all the same.
+        self:waitForLine(nextStep.tile)
         -- Only the way out of the schematic may be taken, e.g. the block section behind the exit semaphore by the train in front:
         -- the train comes in up to that semaphore and waits there, rather than in front of the station.
         local partial = self:findRouteUpToLastSemaphore(resumeTile, nextStep.tile)
@@ -915,7 +918,7 @@ function DispatcherTrain:dispatchStep()
         end
     end
     if not itineraries then
-        _Log.write("Could not find the path!")
+        _Log.write(string.format("Train %s not dispatched further: no route to %s is free", id, nextStep.tile:getLocation()), Severity.INFO)
         return false
     end
     if nextStep.tile.warpID then
@@ -936,8 +939,12 @@ end
 
 ---Returns whether this train may go out through the given exit onto the line behind it now, and why not if it may not.
 ---The line track behind an exit at an end of a blockade (see `MapIndex:getBlockadeEntry()`) takes the trains going one way at a time:
----the blockade is set in the direction of the train, or turned for it if it is free (see `Blockade:letIn()`), e.g. for a train going
+---the blockade is set in the direction of the train, or turned for it if it is free (see `LineTraffic:letIn()`), e.g. for a train going
 ---on the track of the other direction (W24), or for a train on its own track after a train has gone the other way on it.
+---The train waits its turn among the trains waiting at both ends of the blockade. On a blockade used both ways (see `LineTraffic:isUsedBothWays()`),
+---or going the other way than forward on it, it goes only if the station at the other end has a track for it (see `:findRoomBehindLine()`),
+---so that the stations at both ends do not fill up with trains waiting for each other. On a track of a double-track line used one way,
+---the train may wait in front of the station at the other end, as there is no train to wait for it.
 ---@private
 ---@param exitTile Tile The exit tile.
 ---@return boolean, string?
@@ -946,7 +953,125 @@ function DispatcherTrain:letOntoLine(exitTile)
     if not blockade or not direction then
         return true
     end
-    return blockade:letIn(direction)
+    local problem = self:waitForLine(exitTile)
+    if problem then
+        return false, problem
+    end
+    return _Obj.lineTraffic:letIn(blockade, direction, self.timetable.id, self.timetable:getPriority())
+end
+
+---Notes that this train, ready to leave, waits to go out through the given exit onto the line behind it (see `LineTraffic:noteRequest()`),
+---also while its way to the exit is taken, e.g. by a train coming the other way along the line, so that it is waited for at the other end.
+---Returns why it could not go even if it was let onto the line, or `nil` if it could: on a blockade used both ways
+---(see `LineTraffic:isUsedBothWays()`), or going the other way than forward on it, the station at the other end must have a track for it
+---(see `:findRoomBehindLine()`). A train which could not go does not keep the trains from the other end waiting, as one of them leaving
+---may make the room for it. Nothing is noted for an exit without a blockade behind it.
+---@private
+---@param exitTile Tile The exit tile.
+---@return string?
+function DispatcherTrain:waitForLine(exitTile)
+    local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
+    if not blockade or not direction then
+        return nil
+    end
+    local traffic = _Obj.lineTraffic
+    local bothWays = direction ~= BlockadeDirection.FORWARD or traffic:isUsedBothWays(blockade)
+    local problem = bothWays and self:findRoomBehindLine(exitTile, blockade, direction) or nil
+    traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil)
+    return problem
+end
+
+---Returns why the station at the other end of the given blockade, which this train goes onto through the given exit the given way,
+---has no track for this train, or `nil` if it has one. The tracks of that station (the first one on the way of this train behind
+---the exit where routes are set, see `TrainWays.getMapPath()`) which can be reached from its entrance from the line are counted
+---if they are clear, or will be cleared (see `:willBeCleared()`): only the ones with a platform for a train which stops there on a track
+---with a platform, as for an alternative track (see `:findRouteToAlternativeTrack()`). Each train on its way along the blockade takes one
+---(see `LineTraffic:countTrainsOnWay()`).
+---A train passing through needs a track too, as its way out of that station may be taken. Nothing is checked if the way of this train
+---behind the exit or that station is not known, or if no track of it can be reached at all, e.g. as the schematic of a stop has none.
+---@private
+---@param exitTile Tile The exit tile.
+---@param blockade Blockade The blockade behind it.
+---@param direction BlockadeDirection The way this train goes onto it.
+---@return string?
+function DispatcherTrain:findRoomBehindLine(exitTile, blockade, direction)
+    local destination = exitTile:getWarpDestination()
+    local path = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
+    local node = nil
+    for i, pathNode in ipairs(path or {}) do
+        if pathNode.schematic.index.hasControllableSemaphores then
+            node = pathNode
+            break
+        end
+    end
+    local entrance = node and node.exitIn and node.schematic.index:getExit(node.exitIn)
+    if not node or not entrance then
+        return nil
+    end
+    local free, reachable, shown = 0, 0, nil
+    for i, name in ipairs(_Utils.tableGetSortedKeys(node.schematic.index.stations)) do
+        local station = node.schematic.index.stations[name]
+        local needsPlatform = self:stopsAtPlatform(name, station)
+        shown = shown or name
+        for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+            local tile = station.tracks[trackName]
+            local track = tile:getTrack()
+            if track and (not needsPlatform or station.platforms[trackName]) and node.schematic:doesPathExist({entrance, tile}, PathMode.TRAIN) then
+                reachable = reachable + 1
+                if track:isClear() or self:willBeCleared(track, node.schematic, blockade, direction) then
+                    free = free + 1
+                end
+            end
+        end
+    end
+    local onWay = _Obj.lineTraffic:countTrainsOnWay(blockade, direction)
+    if reachable == 0 or free > onWay then
+        return nil
+    end
+    return string.format("station %s behind blockade %s has no track for it (%d free, %d trains on their way there)", shown, blockade.id, free, onWay)
+end
+
+---Returns whether the given occupied track of the station at the other end of the given blockade will be cleared, so that this train,
+---going onto the blockade the given way, may count on it: only trains stand on it which leave that station through another exit than
+---onto the blockade, by the plans of its dispatcher. A track with a train which waits for the blockade, ends its run there, has no plan
+---(e.g. a train without a timetable), or with a route set onto it, is not.
+---@private
+---@param track Track The track.
+---@param schematic Schematic The schematic of the station.
+---@param blockade Blockade The blockade.
+---@param direction BlockadeDirection The way this train goes onto the blockade.
+---@return boolean
+function DispatcherTrain:willBeCleared(track, schematic, blockade, direction)
+    local trainIDs = track:getTimetables()
+    if track.reserved or #trainIDs == 0 then
+        return false
+    end
+    local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
+    local lineTrack = blockade:getEntryTrack(otherWay)
+    for i, id in ipairs(trainIDs) do
+        local train = schematic.dispatcher.trains[id]
+        local last = train and train.steps[#train.steps]
+        if not last or not last.tile.warpID or not last.tile.trackID or _Obj:getTrack(last.tile.trackID) == lineTrack then
+            return false
+        end
+    end
+    return true
+end
+
+---Returns whether this train stops at the given station, which it has not left yet, on a track of it with a platform, as its timetable
+---gives that track: for some time, or as its final station.
+---@private
+---@param name string The station name.
+---@param station StationIndexData The station on its schematic.
+---@return boolean
+function DispatcherTrain:stopsAtPlatform(name, station)
+    for i, entry in ipairs(self.timetable.stations) do
+        if entry.name == name and not entry.departureAct then
+            local stops = entry.arrival ~= nil and (entry.departure == nil or entry.departure ~= entry.arrival)
+            return stops and entry.track ~= nil and station.platforms[entry.track] ~= nil
+        end
+    end
+    return false
 end
 
 ---Returns the given route up to its last semaphore, with the semaphore where the rest starts as the `rest` field of the list,

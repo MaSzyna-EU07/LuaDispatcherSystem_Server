@@ -1,5 +1,6 @@
--- The direction of a blockade, set for the trains let onto it: a train going the other way than the blockade is set turns it only if it
--- is free and no route has been set onto it from its other end, and a blockade which leads one way only is never turned.
+-- The blockades and the traffic on them (`LineTraffic`): a train going the other way than the blockade is set turns it only if it is free
+-- and no route has been set onto it from its other end, a blockade which leads one way only is never turned, the trains at both ends take
+-- turns in batches, and a track is closed only when it is empty.
 local T = dofile("tests/helper.lua")
 local json = require("lua.core.json")
 -- `main.lua` sets up the real logger when loaded; keep the test output quiet.
@@ -68,41 +69,41 @@ end)
 T.test("a train going the way the blockade is set is let in, also behind another train", function()
 	local blockade = load(true)
 	_Obj:assertGetTrack("L2"):busy()
-	assert(blockade:letIn(BlockadeDirection.FORWARD) == true)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.FORWARD) == true)
 	assert(blockade.direction == BlockadeDirection.FORWARD)
 end)
 
 T.test("a train going the other way waits while a train is on the blockade, and turns it once it is free", function()
 	local blockade = load(true)
 	_Obj:assertGetTrack("A1"):busy()
-	local letIn, reason = blockade:letIn(BlockadeDirection.BACKWARD)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD)
 	assert(letIn == false and tostring(reason):find("goes the other way", 1, true), tostring(reason))
 	assert(blockade.direction == BlockadeDirection.FORWARD)
 	_Obj:assertGetTrack("A1"):free()
-	assert(blockade:letIn(BlockadeDirection.BACKWARD) == true)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD) == true)
 	assert(blockade.direction == BlockadeDirection.BACKWARD)
 	-- A train going forward again, e.g. on its own track after the other one, turns it back.
-	assert(blockade:letIn(BlockadeDirection.FORWARD) == true and blockade.direction == BlockadeDirection.FORWARD)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.FORWARD) == true and blockade.direction == BlockadeDirection.FORWARD)
 end)
 
 T.test("a train going the other way waits while a route has been set onto the free blockade from its other end", function()
 	local blockade = load(true)
 	_Obj:assertGetTrack("A1"):reserve()
-	local letIn, reason = blockade:letIn(BlockadeDirection.BACKWARD)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD)
 	assert(letIn == false and tostring(reason):find("has a route onto", 1, true), tostring(reason))
 	_Obj:assertGetTrack("A1"):unreserve()
-	assert(blockade:letIn(BlockadeDirection.BACKWARD) == true)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD) == true)
 end)
 
 T.test("a blockade set off by hand is turned for the train", function()
 	local blockade = load(true)
 	blockade:setDirection(BlockadeDirection.OFF)
-	assert(blockade:letIn(BlockadeDirection.BACKWARD) == true and blockade.direction == BlockadeDirection.BACKWARD)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD) == true and blockade.direction == BlockadeDirection.BACKWARD)
 end)
 
 T.test("a blockade which leads one way only is not turned", function()
 	local blockade = load(false)
-	local letIn, reason = blockade:letIn(BlockadeDirection.BACKWARD)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, BlockadeDirection.BACKWARD)
 	assert(letIn == false and tostring(reason):find("leads only the other way", 1, true), tostring(reason))
 	assert(blockade.direction == BlockadeDirection.FORWARD)
 end)
@@ -129,12 +130,12 @@ T.test("no train is let onto a closed track, and the dispatchers make the plans 
 	dispatcher.trains["R1"] = {}
 	_Obj:setBlockadeClosed(blockade, true)
 	assert(blockade.closed == true and next(dispatcher.trains) == nil, "closed, and the plans forgotten")
-	local letIn, reason = blockade:letIn(BlockadeDirection.FORWARD)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, BlockadeDirection.FORWARD)
 	assert(letIn == false and tostring(reason):find("is closed", 1, true), tostring(reason))
 	dispatcher.trains["R1"] = {}
 	_Obj:setBlockadeClosed(blockade, false)
 	assert(blockade.closed == false and next(dispatcher.trains) == nil, "opened, and the plans forgotten")
-	assert(blockade:letIn(BlockadeDirection.FORWARD) == true)
+	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.FORWARD) == true)
 end)
 
 T.test("a closed track stays closed when its blockade is generated again", function()
@@ -143,6 +144,128 @@ T.test("a closed track stays closed when its blockade is generated again", funct
 	_LoadSchematics("LN")
 	local generated = assert(_Obj:getBlockade("B"))
 	assert(generated ~= blockade and generated.closed == true)
+end)
+
+local Time = require("lua.core.Time")
+local FORWARD, BACKWARD = BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD
+---Sets the time to the given number of minutes after 10:00.
+local function at(minutes)
+	_CurrentTime = Time.hm(10, 0) + minutes * 60
+end
+---Has the given train ask to go onto the blockade every half a minute from the current time up to the given minute, as its dispatcher does,
+---so that it is still taken for waiting (see `LineTraffic:noteRequest()`).
+local function keepAsking(blockade, id, direction, priority, untilMinute)
+	local minute = (_CurrentTime:getInt() - Time.hm(10, 0):getInt()) / 60
+	while minute <= untilMinute do
+		at(minute)
+		_Obj.lineTraffic:noteRequest(blockade, id, direction, priority, true)
+		minute = minute + 0.5
+	end
+	at(untilMinute)
+end
+
+T.test("the trains going the way of the blockade go on while the train from the other end has not waited longer than it may", function()
+	local blockade = load(true)
+	at(0)
+	_Obj:assertGetTrack("L2"):busy()
+	-- O waits at the far end, while F1 is on the blockade.
+	assert(_Obj.lineTraffic:letIn(blockade, BACKWARD, "O", 2) == false)
+	keepAsking(blockade, "O", BACKWARD, 2, 5)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F2", 2) == true, "O has waited 5 minutes")
+	keepAsking(blockade, "O", BACKWARD, 2, 10.5)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, FORWARD, "F3", 2)
+	assert(letIn == false and tostring(reason):find("O waits at the other end", 1, true), tostring(reason))
+	_Obj:assertGetTrack("L2"):free()
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F3", 2) == false, "the blockade is free, but O goes first")
+	assert(_Obj.lineTraffic:letIn(blockade, BACKWARD, "O", 2) == true and blockade.direction == BACKWARD)
+	assert(_Obj.lineTraffic.requests["B"]["O"] == nil, "let in, and no longer waiting")
+end)
+
+T.test("a more important train from the other end waits 5 minutes, and a less important one 15", function()
+	local blockade = load(true)
+	at(0)
+	keepAsking(blockade, "O", BACKWARD, 3, 5.5)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == false, "a more important train has waited longer than 5 minutes")
+	blockade = load(true)
+	at(0)
+	keepAsking(blockade, "O", BACKWARD, 1, 14.5)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == true, "a less important train waits up to 15 minutes")
+	keepAsking(blockade, "O", BACKWARD, 1, 15.5)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F2", 2) == false)
+end)
+
+T.test("a free blockade is turned for a train from the other end only once it has waited longer than it may, or no train goes the way it is set", function()
+	local blockade = load(true)
+	at(0)
+	_Obj.lineTraffic:noteRequest(blockade, "F", FORWARD, 2, true)
+	local letIn, reason = _Obj.lineTraffic:letIn(blockade, BACKWARD, "O", 2)
+	assert(letIn == false and tostring(reason):find("F goes onto blockade B from the other end first", 1, true), tostring(reason))
+	at(1)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == true and blockade.direction == FORWARD)
+	-- With no train waiting the way the blockade is set, the train from the other end turns it at once.
+	assert(_Obj.lineTraffic:letIn(blockade, BACKWARD, "O", 2) == true and blockade.direction == BACKWARD)
+end)
+
+T.test("a train which has not asked for a while, or could not go anyway, keeps no train waiting", function()
+	local blockade = load(true)
+	at(0)
+	_Obj.lineTraffic:noteRequest(blockade, "O", BACKWARD, 2, true)
+	at(20)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == true, "O has not asked for 20 minutes")
+	assert(_Obj.lineTraffic.requests["B"]["O"] == nil, "forgotten")
+	at(0)
+	for minute = 0, 11, 0.5 do
+		at(minute)
+		_Obj.lineTraffic:noteRequest(blockade, "O", BACKWARD, 2, false)
+	end
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F2", 2) == true, "O has no track at this end")
+end)
+
+T.test("a blockade set off is turned for the train which has waited the longest", function()
+	local blockade = load(true)
+	blockade:setDirection(BlockadeDirection.OFF)
+	at(0)
+	_Obj.lineTraffic:noteRequest(blockade, "F", FORWARD, 2, true)
+	at(1)
+	assert(_Obj.lineTraffic:letIn(blockade, BACKWARD, "O", 3) == false, "F has waited longer")
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == true and blockade.direction == FORWARD)
+end)
+
+T.test("a blockade is used both ways while it is set backward, and for half an hour after a train has gone or waited to go backward", function()
+	local blockade = load(true)
+	at(0)
+	assert(_Obj.lineTraffic:isUsedBothWays(blockade) == false)
+	_Obj.lineTraffic:noteRequest(blockade, "O", BACKWARD, 2, false)
+	assert(_Obj.lineTraffic:isUsedBothWays(blockade) == true)
+	at(31)
+	assert(_Obj.lineTraffic:isUsedBothWays(blockade) == false)
+	blockade:setDirection(BACKWARD)
+	at(100)
+	assert(_Obj.lineTraffic:isUsedBothWays(blockade) == true, "set backward")
+	blockade:setDirection(FORWARD)
+	assert(_Obj.lineTraffic:isUsedBothWays(blockade) == false, "set backward over half an hour ago")
+end)
+
+T.test("the trains on their way along a blockade are counted, and one with a route onto it which has not entered it yet", function()
+	local blockade = load(true)
+	assert(_Obj.lineTraffic:countTrainsOnWay(blockade, FORWARD) == 0)
+	_Obj:assertGetTrack("A1"):reserve()
+	assert(_Obj.lineTraffic:countTrainsOnWay(blockade, FORWARD) == 1 and _Obj.lineTraffic:countTrainsOnWay(blockade, BACKWARD) == 0)
+	-- A train on the blockade set forward does not go backward, to the station at the other end.
+	local getTimetables = blockade.blocks[2].track.getTimetables
+	blockade.blocks[2].track.getTimetables = function() return {"F1"} end
+	assert(_Obj.lineTraffic:countTrainsOnWay(blockade, FORWARD) == 2 and _Obj.lineTraffic:countTrainsOnWay(blockade, BACKWARD) == 0)
+	blockade.blocks[2].track.getTimetables = getTimetables
+end)
+
+T.test("a train waits from the time it is ready, not from the time it has first asked without a track at the other end", function()
+	local blockade = load(true)
+	for minute = 0, 20, 0.5 do
+		at(minute)
+		_Obj.lineTraffic:noteRequest(blockade, "O", BACKWARD, 2, false)
+	end
+	keepAsking(blockade, "O", BACKWARD, 2, 25)
+	assert(_Obj.lineTraffic:letIn(blockade, FORWARD, "F", 2) == true, "O ready for 5 minutes only")
 end)
 
 T.finish()
