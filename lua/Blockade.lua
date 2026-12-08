@@ -173,8 +173,9 @@ function Blockade:getClosingProblem()
     return nil
 end
 
----Closes or opens the track of this blockade, and tells the client. No train is let onto a closed track (see `LineTraffic:letIn()`),
----and the ways of the trains do not lead onto it (see `MapPathfinder`). Whether it may be closed is checked by `:getClosingProblem()`.
+---Closes or opens the track of this blockade, and tells the client. A closed track has its blockade set off, with no direction.
+---No train is let onto a closed track unless it is admitted (see `LineTraffic:letIn()`), and the ways of the other trains do not lead
+---onto it (see `MapPathfinder`). Whether it may be closed is checked by `:getClosingProblem()`.
 ---@param closed boolean Whether the track is to be closed.
 function Blockade:setClosed(closed)
     if self.closed == closed then
@@ -183,6 +184,9 @@ function Blockade:setClosed(closed)
     self:say(closed and "Closed" or "Opened", Severity.INFO)
     self.closed = closed
     _Com.setBlockadeClosed(self.id, closed)
+    if closed then
+        self:setDirection(BlockadeDirection.OFF)
+    end
 end
 
 ---Sends the current blockade state to the log.

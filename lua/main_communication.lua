@@ -185,6 +185,20 @@ local COM_COMMANDS = {
 			blockade:setDirection(direction)
 		end
 	},
+	bca = {
+		description = "Admits a train onto the closed track of a blockade (`1`), e.g. a work train, so that it is let onto it, or takes the admission back (`0`). The admission ends when the train has left the track.",
+		parameters = {
+			{name = "blockade", type = "blockade"},
+			{name = "train", type = "string"},
+			{name = "1|0", type = "enum", values = {["1"] = true, ["0"] = false}, optional = true, default = true},
+		},
+		---@param blockade Blockade The blockade whose closed track the train is admitted onto.
+		---@param timetableID string The timetable ID of the train.
+		---@param admitted boolean Whether to admit the train.
+		execute = function(blockade, timetableID, admitted)
+			_Obj:setBlockadeAdmitted(blockade, timetableID, admitted)
+		end
+	},
 	bc = {
 		description = "Closes the track of a blockade (`1`), so that no train is let onto it and the trains take the other track, or opens it (`0`). Only an empty track can be closed.",
 		parameters = {
@@ -687,6 +701,15 @@ function com.setBlockade(id, direction)
 	com.sendBytes({Protocol.Op.SET_BLOCKADE})
 	com.sendBytes(com.getObjID(com_ids.blockades, id))
 	com.sendBytes({direction})
+end
+
+---Sends the trains admitted onto the closed track of a blockade, see `LineTraffic:setAdmitted()`.
+---@param id string The blockade ID.
+---@param timetableIDs string[] The timetable IDs of the trains, in alphabetical order.
+function com.setBlockadeAdmitted(id, timetableIDs)
+	com.sendBytes({Protocol.Op.SET_BLOCKADE_ADMITTED})
+	com.sendBytes(com.getObjID(com_ids.blockades, id))
+	com.sendText(table.concat(timetableIDs, ","))
 end
 
 ---Sends whether the track of a blockade is closed, see `Blockade:setClosed()`.

@@ -91,10 +91,35 @@ function Objects:setBlockadeClosed(blockade, closed)
         return
     end
     blockade:setClosed(closed)
+    if not closed then
+        self.lineTraffic:clearAdmissions(blockade)
+    end
     for i, name in ipairs(self:getSchematicList()) do
         self:assertGetSchematic(name).dispatcher:forgetTrains()
     end
     local text = string.format("The track of blockade %s is %s", blockade.id, closed and "closed" or "open")
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text, NotificationColor.GREEN)
+end
+
+---Admits the given train onto the closed track of the given blockade, e.g. a work train, or takes the admission back
+---(see `LineTraffic:setAdmitted()`), and tells the client. A train is admitted only onto a closed track. The dispatchers make the plan
+---of the train again, so that its way may lead onto the track.
+---@param blockade Blockade The blockade.
+---@param timetableID string The timetable ID of the train.
+---@param admitted boolean Whether the train is admitted.
+function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
+    if admitted and not blockade.closed then
+        local text = string.format("Train %s is not admitted onto the track of blockade %s: the track is not closed", timetableID, blockade.id)
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.ORANGE)
+        return
+    end
+    self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
+    for i, name in ipairs(self:getSchematicList()) do
+        self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
+    end
+    local text = string.format(admitted and "Train %s is admitted onto the closed track of blockade %s" or "Train %s is no longer admitted onto the closed track of blockade %s", timetableID, blockade.id)
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.GREEN)
 end
@@ -404,6 +429,11 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)
     _Com.notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+end
+
+---Ends the admissions of the trains which have left the closed tracks, see `LineTraffic:update()`. Called every second.
+function Objects:updateLineTraffic()
+    self.lineTraffic:update()
 end
 
 ---Advances the run-arounds in progress and forgets the finished ones. Called every second.

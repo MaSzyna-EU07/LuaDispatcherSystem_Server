@@ -19,6 +19,7 @@ local PARAMETERS = {
 	[Op.SET_SEMAPHORE] = {"id:semaphore", "byte", "byte", "byte"},
 	[Op.SET_BLOCKADE] = {"id:blockade", "byte"},
 	[Op.SET_BLOCKADE_CLOSED] = {"id:blockade", "byte"},
+	[Op.SET_BLOCKADE_ADMITTED] = {"id:blockade", "text"},
 	[Op.SET_SEMAPHORE_SIGNS] = {"id:semaphore", "byte"},
 	[Op.SET_TRACK_RESERVATION] = {"id:track", "id:semaphore"},
 	[Op.INC_TRACK_VEHICLE] = {"id:track", "id:vehicle"},

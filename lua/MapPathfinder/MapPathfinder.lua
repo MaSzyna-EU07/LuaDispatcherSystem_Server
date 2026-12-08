@@ -25,14 +25,21 @@ local function isExitUsable(tile, schematic)
     return tile.trackID ~= nil or not schematic.index.hasControllableSemaphores
 end
 
----Returns whether a train may leave through the given exit onto the line behind it: not onto a closed track (see `Blockade:setClosed()`),
----nor onto a blockade which leads only the other way (see `MapIndex:getBlockadeEntry()`), as the train would never be let onto it
----(see `DispatcherTrain:letOntoLine()`).
+---Returns whether the given train may leave through the given exit onto the line behind it: not onto a closed track
+---(see `Blockade:setClosed()`), unless it is admitted onto it (see `LineTraffic:isAdmitted()`), nor onto a blockade which leads only
+---the other way (see `MapIndex:getBlockadeEntry()`), as the train would never be let onto it (see `DispatcherTrain:letOntoLine()`).
 ---@param tile Tile The exit tile the train leaves through.
+---@param timetableID string? The timetable ID of the train, if it is known.
 ---@return boolean
-local function canLeaveOntoLine(tile)
+local function canLeaveOntoLine(tile, timetableID)
     local blockade, direction = _MapIndex:getBlockadeEntry(tile.trackID)
-    return not blockade or not blockade.closed and (blockade.bidirectional or blockade.direction == direction)
+    if not blockade then
+        return true
+    end
+    if blockade.closed and not (timetableID and _Obj.lineTraffic:isAdmitted(blockade, timetableID)) then
+        return false
+    end
+    return blockade.bidirectional or blockade.direction == direction
 end
 
 ---@class MapPathfinder : Class
@@ -62,6 +69,9 @@ function MapPathfinder:new(start, target)
     self.mode = PathMode.TRAIN
     self.electrified = false
     self.bidirectional = true
+    ---The timetable ID of the train, if it is known, for the closed tracks it is admitted onto, see `:setTrain()`.
+    ---@type string?
+    self.timetableID = nil
 
     -- Each entry in this table is an exploration possibility.
     --
@@ -153,6 +163,7 @@ end
 function MapPathfinder:setTrain(timetable)
     self:setSpeed(timetable:getMaxSpeed())
     self:setSuburban(timetable:isRegional())
+    self.timetableID = timetable.id
 end
 
 ---Sets the dispatching mode for this MapPathfinder. This affects the possible paths and the displayed signal.
@@ -251,7 +262,7 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         -- TODO: Fetch the list of tiles to be traversed on that schematic. It can be more than just the exits.
         local passable, reverses = false, false
         if nextTile and nextSchematic and nextExit and isExitUsable(tile, schematic) and isExitUsable(nextTile, nextSchematic)
-            and canLeaveOntoLine(tile) then
+            and canLeaveOntoLine(tile, self.timetableID) then
             passable, reverses = self:canPassSchematic(schematic, exitIn, exit)
         end
         if passable and nextTile and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed

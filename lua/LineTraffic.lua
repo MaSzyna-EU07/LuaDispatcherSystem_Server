@@ -1,5 +1,7 @@
 local Class = require("lua.core.class")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local Severity = require("lua.core.Utils.LogSeverity")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 ---The traffic on the line tracks between the stations: which train the dispatchers let onto a blockade (see `Blockade`) and when.
 ---A line track takes the trains going one way at a time, so a train going the other way than its blockade is set turns it once it is free,
@@ -35,6 +37,71 @@ function LineTraffic:new()
     ---as `Time:getInt()`, keyed by the blockade ID, see `:isUsedBothWays()`.
     ---@type table<string, integer>
     self.backwardUsed = {}
+    ---The trains admitted onto the closed track of each blockade, keyed by the blockade ID and the timetable ID (see `:setAdmitted()`):
+    ---whether the train has been let onto it, and whether it has been seen on it since.
+    ---@type table<string, table<string, {letIn: boolean, entered: boolean}>>
+    self.admissions = {}
+end
+
+---Admits the given train onto the closed track of the given blockade, as a work train, or takes the admission back, and tells the client
+---which trains are admitted. An admitted train is let onto the track (see `:letIn()`) and its way may lead onto it (see `MapPathfinder`),
+---and a route by hand may lead onto it while any train is admitted (see `Itinerary:getLineProblem()`). The admission ends when the train
+---has left the track (see `:update()`), or when the track is opened (see `:clearAdmissions()`).
+---@param blockade Blockade The blockade.
+---@param timetableID string The timetable ID of the train.
+---@param admitted boolean Whether the train is admitted.
+function LineTraffic:setAdmitted(blockade, timetableID, admitted)
+    self.admissions[blockade.id] = self.admissions[blockade.id] or {}
+    self.admissions[blockade.id][timetableID] = admitted and {letIn = false, entered = false} or nil
+    _Com.setBlockadeAdmitted(blockade.id, self:getAdmitted(blockade))
+end
+
+---Returns whether the given train is admitted onto the closed track of the given blockade, see `:setAdmitted()`.
+---@param blockade Blockade The blockade.
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function LineTraffic:isAdmitted(blockade, timetableID)
+    local admissions = self.admissions[blockade.id]
+    return admissions ~= nil and admissions[timetableID] ~= nil
+end
+
+---Returns the timetable IDs of the trains admitted onto the closed track of the given blockade, in alphabetical order.
+---@param blockade Blockade The blockade.
+---@return string[]
+function LineTraffic:getAdmitted(blockade)
+    return _Utils.tableGetSortedKeys(self.admissions[blockade.id] or {})
+end
+
+---Takes back the admissions of all trains onto the track of the given blockade, e.g. as it is opened, and tells the client.
+---@param blockade Blockade The blockade.
+function LineTraffic:clearAdmissions(blockade)
+    if not self.admissions[blockade.id] then
+        return
+    end
+    self.admissions[blockade.id] = nil
+    _Com.setBlockadeAdmitted(blockade.id, {})
+end
+
+---Ends the admissions of the trains which have left the closed track they have been admitted onto: let onto it, seen on it (the blockade
+---not free), and the blockade free again. The client is told. Called every second.
+function LineTraffic:update()
+    for i, blockadeID in ipairs(_Utils.tableGetSortedKeys(self.admissions)) do
+        local blockade = _Obj:getBlockade(blockadeID)
+        local admissions = self.admissions[blockadeID]
+        for j, timetableID in ipairs(_Utils.tableGetSortedKeys(admissions)) do
+            local admission = admissions[timetableID]
+            if not blockade then
+                admissions[timetableID] = nil
+            elseif admission.letIn and not blockade:isFree() then
+                admission.entered = true
+            elseif admission.entered and blockade:isFree() then
+                local text = string.format("Train %s has left the closed track of blockade %s, and is no longer admitted onto it", timetableID, blockadeID)
+                _Log.write(text, Severity.INFO)
+                _Com.notify(text, NotificationColor.GREEN)
+                self:setAdmitted(blockade, timetableID, false)
+            end
+        end
+    end
 end
 
 ---Returns the trains waiting to go onto the given blockade, keyed by the timetable ID.
@@ -59,7 +126,8 @@ end
 ---@param priority integer? The importance of the train, see `Timetable:getPriority()`.
 ---@return boolean, string?
 function LineTraffic:letIn(blockade, direction, timetableID, priority)
-    if blockade.closed then
+    local admitted = timetableID ~= nil and self:isAdmitted(blockade, timetableID)
+    if blockade.closed and not admitted then
         return false, string.format("the track of blockade %s is closed", blockade.id)
     end
     local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
@@ -73,6 +141,7 @@ function LineTraffic:letIn(blockade, direction, timetableID, priority)
             end
             requests[assert(timetableID)] = nil
         end
+        self:noteLetIn(blockade, timetableID)
         return true
     end
     if not blockade.bidirectional then
@@ -95,7 +164,20 @@ function LineTraffic:letIn(blockade, direction, timetableID, priority)
     if direction == BlockadeDirection.BACKWARD then
         self.backwardUsed[blockade.id] = _CurrentTime:getInt()
     end
+    self:noteLetIn(blockade, timetableID)
     return true
+end
+
+---Notes that the given train, if it is admitted onto the closed track of the given blockade, has been let onto it, see `:update()`.
+---@private
+---@param blockade Blockade The blockade.
+---@param timetableID string? The timetable ID of the train.
+function LineTraffic:noteLetIn(blockade, timetableID)
+    local admissions = self.admissions[blockade.id]
+    local admission = admissions and timetableID and admissions[timetableID]
+    if admission then
+        admission.letIn = true
+    end
 end
 
 ---Notes that the given train waits to go onto the given blockade the given way, and returns its request. It has waited since it has asked

@@ -270,12 +270,14 @@ T.test("MapPathfinder: a way does not lead through an exit without a track on a 
 	assert(exitFor(nil, nil, {}) == "W", "no routes are set on either schematic, e.g. lines")
 end)
 
-T.test("MapPathfinder: a way does not lead onto a blockade which leads only the other way, nor onto a closed track", function()
+T.test("MapPathfinder: a way does not lead onto a blockade which leads only the other way, nor onto a closed track unless the train is admitted", function()
 	local blockade = {bidirectional = false, direction = 0}
-	local function exitFor(bidirectional, direction)
+	local function exitFor(bidirectional, direction, timetableID)
 		blockade.bidirectional, blockade.direction = bidirectional, direction
 		local start, target = exitTrackSetup("s_w", "t_w", {S = true, T = true})
-		return assert(MapPathfinder(start, target):findPath())[1].exitOut
+		local pathfinder = MapPathfinder(start, target)
+		pathfinder.timetableID = timetableID
+		return assert(pathfinder:findPath())[1].exitOut
 	end
 	local getBlockadeEntry = _MapIndex.getBlockadeEntry
 	-- The train enters the blockade from the track of the exit W going backward (1).
@@ -285,6 +287,12 @@ T.test("MapPathfinder: a way does not lead onto a blockade which leads only the 
 	assert(exitFor(true, 0) == "W", "the blockade can be turned for the train")
 	blockade.closed = true
 	assert(exitFor(true, 1) == "E", "the track of the blockade is closed")
+	-- The work train WRK1 is admitted onto the closed track.
+	local obj = _Obj
+	_Obj = {lineTraffic = {isAdmitted = function(_, _, id) return id == "WRK1" end}}
+	assert(exitFor(true, 1, "WRK1") == "W", "admitted")
+	assert(exitFor(true, 1, "IC1") == "E", "not admitted")
+	_Obj = obj
 	_MapIndex.getBlockadeEntry = getBlockadeEntry
 end)
 

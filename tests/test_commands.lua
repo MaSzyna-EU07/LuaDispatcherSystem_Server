@@ -21,7 +21,7 @@ local function mock(kind, id)
 end
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
 local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
-_Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end}
+_Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end, setBlockadeAdmitted = function(_, blockade, id, admitted) record("setBlockadeAdmitted", blockade, id, admitted) end}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end
 _SetRandomSeed = function(seed) record("setRandomSeed", seed) end
@@ -89,6 +89,10 @@ test("bc Bl", {{"setBlockadeClosed", "Bl", true}})
 test("bc Bl 1", {{"setBlockadeClosed", "Bl", true}})
 test("bc Bl 0", {{"setBlockadeClosed", "Bl", false}})
 test("bc Bl 2", E)
+-- bca
+test("bca Bl WRK1", {{"setBlockadeAdmitted", "Bl", "WRK1", true}})
+test("bca Bl WRK1 0", {{"setBlockadeAdmitted", "Bl", "WRK1", false}})
+test("bca Bl", E)
 -- p, pm
 test("p Sch t1 t2", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.TRAIN, false}, {"dispatchItineraries"}})
 test("p Sch t1 t2 s", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.SHUNT, false}, {"dispatchItineraries"}})
@@ -118,6 +122,7 @@ T.test("usage strings", function()
 	assert(com.getCommandUsage("st") == "st <trainset...>")
 	assert(com.getCommandUsage("b") == "b <blockade> [p|n|x]")
 	assert(com.getCommandUsage("bc") == "bc <blockade> [1|0]")
+	assert(com.getCommandUsage("bca") == "bca <blockade> <train> [1|0]")
 end)
 
 T.test("error messages name the parameter and the usage", function()
