@@ -26,7 +26,7 @@ _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrai
 _LoadSchematics = function(id) record("loadSchematics", id) end
 _SetRandomSeed = function(seed) record("setRandomSeed", seed) end
 objects.schematic.Sch.dispatchItineraries = function() record("dispatchItineraries") return true end
-objects.schematic.Sch.assertGetTile = function(_, x, y) return "tile" .. x .. "," .. y end
+objects.schematic.Sch.assertGetTile = function(_, x, y) return {id = "tile" .. x .. "," .. y, getLocation = function(self) return self.id end} end
 
 local function fmt(v) if type(v) == "table" then return v.id or "table" end return tostring(v) end
 local function dump(list)
@@ -90,10 +90,10 @@ test("bc Bl 1", {{"setBlockadeClosed", "Bl", true}})
 test("bc Bl 0", {{"setBlockadeClosed", "Bl", false}})
 test("bc Bl 2", E)
 -- p, pm
-test("p Sch t1 t2", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.TRAIN}, {"dispatchItineraries"}})
-test("p Sch t1 t2 s", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.SHUNT}, {"dispatchItineraries"}})
+test("p Sch t1 t2", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.TRAIN, false}, {"dispatchItineraries"}})
+test("p Sch t1 t2 s", {{"schematic:pathfind", "Sch", "t1", "t2", PathMode.SHUNT, false}, {"dispatchItineraries"}})
 test("p Sch t1", E)
-test("pm Sch 1 2 3 4", {{"schematic:pathfindTiles", "Sch", "tile1,2", "tile3,4", PathMode.TRAIN}, {"dispatchItineraries"}})
+test("pm Sch 1 2 3 4", {{"schematic:pathfindTiles", "Sch", "tile1,2", "tile3,4", PathMode.TRAIN, false}, {"dispatchItineraries"}})
 test("pm Sch 1 2 3 x", E)
 -- r, e, st, tt, ttd
 test("r", {{"loadSchematics", nil}})

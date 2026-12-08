@@ -20,13 +20,28 @@ local com = {}
 ---Describes a single command. `execute` is called with the parsed parameters, in order.
 ---@alias CommandManifest {description: string, parameters: CommandParameterManifest[], execute: fun(...)}
 
----Dispatches the given itineraries, or notifies the client if that is not possible.
----@param schematic Schematic The schematic the itineraries are on.
----@param itineraries Itinerary[]? The itineraries to be dispatched. `nil` means the path has not been found.
-local function dispatchOrNotify(schematic, itineraries)
-	if not itineraries or not schematic:dispatchItineraries(itineraries) then
-		com.notify("Pathfinding failed... :(", NotificationColor.RED)
+---Sets the route asked for by hand, or tells the client what keeps it from being set (see `Schematic:reportRouteProblems()`).
+---If no route is free, the best one, as if no track was occupied or reserved, tells what is in the way; if there is none either,
+---no route leads there in the given mode.
+---@param schematic Schematic The schematic of the route.
+---@param from string What the route starts from, e.g. the track or the semaphore, for the client.
+---@param to string What the route leads to, e.g. the track ID, for the client.
+---@param mode PathMode Whether it is a train or a shunting route.
+---@param find fun(ignoreOccupied: boolean): Itinerary[]? Finds the route.
+local function setRouteByHand(schematic, from, to, mode, find)
+	local itineraries = find(false)
+	if itineraries then
+		schematic:dispatchItineraries(itineraries, to)
+		return
 	end
+	local best = find(true)
+	if best then
+		schematic:reportRouteProblems(best[1].semaphore, to, schematic.getRouteProblems(best))
+		return
+	end
+	local text = string.format("No %s route leads from %s to %s", mode == PathMode.SHUNT and "shunting" or "train", from, to)
+	_Log.write(text, Severity.INFO)
+	com.notify(text, NotificationColor.RED)
 end
 
 ---The commands of the last read which wait for the next one, as they came after a command which has spawned a trainset that the simulator
@@ -195,7 +210,9 @@ local COM_COMMANDS = {
 		---@param track2 string The ID of the track to pathfind to.
 		---@param mode PathMode Whether to display a train or a shunting signal.
 		execute = function(schematic, track1, track2, mode)
-			dispatchOrNotify(schematic, schematic:pathfind(track1, track2, mode))
+			setRouteByHand(schematic, track1, track2, mode, function(ignoreOccupied)
+				return schematic:pathfind(track1, track2, mode, ignoreOccupied)
+			end)
 		end
 	},
 	pm = {
@@ -215,7 +232,10 @@ local COM_COMMANDS = {
 		---@param y2 integer The Y coordinate of the tile to pathfind to.
 		---@param mode PathMode Whether to display a train or a shunting signal.
 		execute = function(schematic, x1, y1, x2, y2, mode)
-			dispatchOrNotify(schematic, schematic:pathfindTiles(schematic:assertGetTile(x1, y1), schematic:assertGetTile(x2, y2), mode))
+			local tile1, tile2 = schematic:assertGetTile(x1, y1), schematic:assertGetTile(x2, y2)
+			setRouteByHand(schematic, tile1.semaphoreID or tile1:getLocation(), tile2.trackID or tile2:getLocation(), mode, function(ignoreOccupied)
+				return schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied)
+			end)
 		end
 	},
 	r = {

@@ -4,6 +4,8 @@ require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 -- The signs sent to the client.
 local sentSigns = {}
+-- No blockades behind the exits.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 _Com = setmetatable({setSemaphoreSigns = function(id, w24, w26) table.insert(sentSigns, string.format("%s %s %s", id, tostring(w24), tostring(w26))) end}, {__index = function() return function() end end})
 local events = {}
 _API = setmetatable({

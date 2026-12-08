@@ -20,13 +20,15 @@ local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 
 -- Station ST1 with the generator of the blockade B, the line LN, and station ST2 with the entrance semaphore S2_A, which ends the blockade.
 -- The blockade has the block sections A1 and L2, with the block semaphore L_1 going forward, and N1 going backward if it leads both ways:
--- ST1: S1 | gen A1 | exit E  ->  LN: A1 (N1) L_1 L2 exit W2  ->  ST2: exit E (L2) | S2_A X2 | S2
+-- The exit semaphore S1_E of ST1 leads onto A1.
+-- ST1: S1 | S1_E A1 | gen A1 | exit E  ->  LN: A1 (N1) L_1 L2 exit W2  ->  ST2: exit E (L2) | S2_A X2 | S2
 local function project(bidirectional)
 	return {version = 6, stations = {
-		ST1 = {name = "One", shortcut = "ST1", w = 3, h = 1, tiles = {
+		ST1 = {name = "One", shortcut = "ST1", w = 4, h = 1, tiles = {
 			["1,1"] = {id = "track-", trackID = "S1", stationName = "One", stationTrack = "1", trainTarget = true},
-			["2,1"] = {id = "blockade3", trackID = "A1", blockadeID = "B"},
-			["3,1"] = {id = "arrow3", trackID = "A1", warpID = "E", warp = "LN", warpTargetID = "W"},
+			["2,1"] = {id = "semaphore3", trackID = "A1", semaphoreID = "S1_E", semaphoreAllowTrain = true},
+			["3,1"] = {id = "blockade3", trackID = "A1", blockadeID = "B"},
+			["4,1"] = {id = "arrow3", trackID = "A1", warpID = "E", warp = "LN", warpTargetID = "W"},
 		}},
 		LN = {name = "Line", shortcut = "LN", w = 5, h = 1, tiles = {
 			["1,1"] = {id = "arrow7", trackID = "A1", warpID = "W", warp = "ST1", warpTargetID = "E"},
@@ -144,6 +146,29 @@ T.test("a closed track stays closed when its blockade is generated again", funct
 	_LoadSchematics("LN")
 	local generated = assert(_Obj:getBlockade("B"))
 	assert(generated ~= blockade and generated.closed == true)
+end)
+
+T.test("a route by hand onto the line is set only onto a blockade set the way of the train or set off, and not onto a closed track", function()
+	local blockade = load(true)
+	local schematic = _Obj:assertGetSchematic("ST1")
+	local PathMode = require("lua.core.Enums.PathMode")
+	---Asks for the route from S1_E to the exit, as by hand, and cancels it after.
+	local function setRoute()
+		local itineraries = assert(schematic:pathfindTiles(assert(schematic.index:getSemaphore("S1_E")), assert(schematic.index:getExit("E")), PathMode.TRAIN))
+		local success = schematic:dispatchItineraries(itineraries, "E")
+		_Obj:assertGetSemaphore("S1_E"):stop()
+		_Obj:assertGetTrack("A1"):unreserve()
+		return success
+	end
+	assert(setRoute() == true, "set forward, the way of the train")
+	blockade:setDirection(BlockadeDirection.BACKWARD)
+	assert(setRoute() == false, "set the other way")
+	assert(notifications[#notifications]:find("blockade B is set the other way", 1, true), notifications[#notifications])
+	blockade:setDirection(BlockadeDirection.OFF)
+	assert(setRoute() == true, "set off")
+	blockade:setClosed(true)
+	assert(setRoute() == false, "closed")
+	assert(notifications[#notifications]:find("the track of blockade B is closed", 1, true), notifications[#notifications])
 end)
 
 local Time = require("lua.core.Time")

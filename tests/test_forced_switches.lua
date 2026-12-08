@@ -46,6 +46,8 @@ T.test("the `j` command reports a forced switch", function()
 end)
 
 -------------------------------------------------- Itinerary
+-- No blockades behind the exits.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 -- Tracks, switches and semaphores for the itinerary and pathfinder tests.
 local tracks, switches = {}, {}
 local function newTrack(id) tracks[id] = {id = id, occupied = false, reserved = false, isClear = function(self) return not (self.occupied or self.reserved) end} end

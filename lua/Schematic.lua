@@ -7,6 +7,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Protocol = require("lua.core.Protocol")
 
 ---Represents a station schematic, comprised of tiles (see `TileGrid`).
 ---@class Schematic : TileGrid
@@ -254,27 +255,78 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied, electrified
 end
 
 ---Reserves all tracks, sets all switches and displays a clear signal on the semaphore.
----Returns `true` if all itineraries have been successfully dispatched, `false` otherwise,
----and the number of itineraries which have been dispatched.
+---Returns `true` if all itineraries have been successfully dispatched, `false` otherwise, the number of itineraries which have been
+---dispatched, and what has kept the first one which has not from being dispatched (see `Itinerary:getProblem()`).
+---For a route asked for by hand, given with what it leads to, the client is told what keeps the rest of the route from being set
+---(see `:reportRouteProblems()`); for the routes of the dispatchers, it is only written to the log, as they wait for their routes often.
 ---@param itineraries Itinerary[] The list of itineraries to be dispatched.
----@return boolean, integer
-function Schematic:dispatchItineraries(itineraries)
+---@param byHandTo string? What the route asked for by hand leads to, e.g. the track ID, for the client.
+---@return boolean, integer, ItineraryProblem?
+function Schematic:dispatchItineraries(itineraries, byHandTo)
     local dispatched = 0
     for i, itinerary in ipairs(itineraries) do
         -- Itineraries are dispatched in order until the first one which cannot be dispatched,
         -- so that the dispatched part always starts where the train is. The rest starts on the semaphore where that part ends.
-        if not itinerary:canBeDispatched() then
-            if dispatched == 0 then
-                _Com.notify("None of the itineraries could be dispatched... Check log for details.", NotificationColor.RED)
+        local problem = itinerary:getProblem()
+        if problem then
+            if byHandTo then
+                local rest = {}
+                for j = i, #itineraries do
+                    table.insert(rest, itineraries[j])
+                end
+                self:reportRouteProblems(itineraries[1].semaphore, byHandTo, Schematic.getRouteProblems(rest), dispatched > 0 and itinerary.semaphore or nil)
             else
-                _Com.notify(string.format("Dispatched only %s out of %s itineraries! Check log for details.", dispatched, #itineraries), NotificationColor.ORANGE)
+                _Log.write(string.format("Route from %s not set: %s", itinerary.semaphore, problem.text), Severity.INFO)
             end
-            return false, dispatched
+            return false, dispatched, problem
         end
         itinerary:dispatch()
         dispatched = dispatched + 1
     end
 	return true, dispatched
+end
+
+---Returns everything which keeps the given route from being set now, in its order: the problems of each itinerary
+---(see `Itinerary:getProblems()`), each one once.
+---@param itineraries Itinerary[] The route.
+---@return ItineraryProblem[]
+function Schematic.getRouteProblems(itineraries)
+    local problems, seen = {}, {}
+    for i, itinerary in ipairs(itineraries) do
+        for j, problem in ipairs(itinerary:getProblems()) do
+            if not seen[problem.text] then
+                seen[problem.text] = true
+                table.insert(problems, problem)
+            end
+        end
+    end
+    return problems
+end
+
+---Tells the client what keeps the route asked for by hand from the given semaphore to the given target from being set: the problems
+---in the notification, or only their number if there are more than three, and each of them highlighted on this schematic.
+---@param from string What the route starts from, e.g. the semaphore ID.
+---@param to string What the route leads to, e.g. the track ID.
+---@param problems ItineraryProblem[] The problems, see `Schematic.getRouteProblems()`.
+---@param upTo string? The semaphore up to which the route has been set, if it has been set in part.
+function Schematic:reportRouteProblems(from, to, problems, upTo)
+    local reason = #problems > 3 and string.format("%d obstacles, shown on the schematic", #problems) or nil
+    if not reason then
+        local texts = {}
+        for i, problem in ipairs(problems) do
+            table.insert(texts, problem.text)
+        end
+        reason = #texts > 0 and table.concat(texts, "; ") or "its way is taken"
+    end
+    local text = upTo and string.format("Route from %s to %s set only up to %s: %s", from, to, upTo, reason)
+        or string.format("Route from %s to %s not set: %s", from, to, reason)
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text, NotificationColor.RED)
+    for i, problem in ipairs(problems) do
+        for j, tile in ipairs(problem.tiles) do
+            _Com.highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)
+        end
+    end
 end
 
 ---Returns `true` if the schematic can find a path between all tiles in this order.

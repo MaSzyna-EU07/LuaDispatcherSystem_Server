@@ -53,6 +53,8 @@ local function reset()
 		}
 	end
 end
+-- No blockades behind the exits.
+_MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	assertGetTrack = function(_, id) return assert(tracks[id]) end,

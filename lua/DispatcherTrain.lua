@@ -1120,7 +1120,10 @@ function DispatcherTrain:dispatchRoute(itineraries, rest, reason)
         _Log.write(string.format("Train %s not dispatched further: %s", id, tostring(reason)), Severity.INFO)
         return false
     end
-    local success, dispatched = self.schematic:dispatchItineraries(part)
+    local success, dispatched, problem = self.schematic:dispatchItineraries(part)
+    if not success and dispatched == 0 then
+        _Log.write(string.format("Train %s not dispatched further: %s", id, problem and problem.text or "its route cannot be set"), Severity.INFO)
+    end
     for i = 1, dispatched do
         local semaphoreID = part[i].semaphore
         if semaphoreID then
