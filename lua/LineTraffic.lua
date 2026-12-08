@@ -322,16 +322,20 @@ function LineTraffic:findRival(blockade, direction, request)
 end
 
 ---Returns how many trains are on their way along the given blockade the given way: the trains on its tracks, if it is set that way,
----and one more if a route has been set onto it from the end where a train going that way enters it, for a train which has not entered it yet.
+---which meet the given condition, if one is given, and one more if a route has been set onto it from the end where a train going that way
+---enters it, for a train which has not entered it yet.
 ---@param blockade Blockade The blockade.
 ---@param direction BlockadeDirection The way.
+---@param counts (fun(timetableID: string): boolean)? Whether a train on the blockade is counted.
 ---@return integer
-function LineTraffic:countTrainsOnWay(blockade, direction)
+function LineTraffic:countTrainsOnWay(blockade, direction, counts)
     local trains = {}
     if blockade.direction == direction then
         for i, block in ipairs(blockade.blocks) do
             for j, id in ipairs(block.track:getTimetables()) do
-                trains[id] = true
+                if not counts or counts(id) then
+                    trains[id] = true
+                end
             end
         end
     end

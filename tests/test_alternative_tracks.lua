@@ -32,7 +32,11 @@ local schematic = {
 		getSemaphore = function(_, id) return {semaphore = id} end,
 		getTrackDistance = function(_, id1, id2) return math.abs(rows[id1] - rows[id2]) end,
 		semaphoresBeforeEntrance = {},
+		-- No exits: no train comes through the station, see `DispatcherTrain:getTrainNeedingTrack()`.
+		exits = {},
 	},
+	-- No other train is planned here.
+	dispatcher = {trains = {}},
 	getPathTarget = function(self, id) return self.index:getTrack(id).trainTarget end,
 	pathfind = function(_, from, to) return not blocked[to] and {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = {}}} or nil end,
 	pathfindTiles = function(_, from, target) return not blocked[target.target] and {{semaphore = from.semaphore, route = from.semaphore .. "->" .. target.target, speed = 100, trackList = {}}} or nil end,
@@ -64,6 +68,17 @@ T.test("a train goes to another free track if its track is occupied", function()
 	train:dispatch()
 	assert(train.steps[2].tile == st3 and routes[1] == "exitW->st3", tostring(routes[1]))
 	assert(#notifications == 1 and notifications[1]:find("track 3"), notifications[1])
+end)
+
+T.test("a free track another train will go over soon is tried after the other ones", function()
+	local train = newTrain()
+	rows = {st1 = 1, st2 = 2, st3 = 3}
+	taken.st1, occupant.st1 = "occupied", "R2"
+	-- R3 is planned here over track 2, the nearest one.
+	schematic.dispatcher.trains.R3 = {willGoOver = function(_, trackID) return trackID == "st2" end}
+	train:dispatch()
+	schematic.dispatcher.trains.R3 = nil
+	assert(train.steps[2].tile == st3, "got track " .. train.steps[2].tile.stationTrack)
 end)
 
 T.test("the free track drawn nearest to the planned one is tried first, the ones as near as each other in random order", function()

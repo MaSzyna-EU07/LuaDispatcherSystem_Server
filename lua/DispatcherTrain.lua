@@ -348,7 +348,7 @@ end
 ---@param exitOut string The exit the train leaves the station through.
 ---@param distance number How many kilometers the train has to go to leave the station.
 function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
-    local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance)
+    local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance, self:getTrainsWaitingForThis())
     if not decision.by then
         return
     end
@@ -364,6 +364,22 @@ function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
     end
     local hold = {exitOut = exitOut, by = decision.by.id, expected = decision.expected, done = {}, fastTracks = fastTracks}
     self:placeHold(hold, exitIn)
+end
+
+---Returns the trains of this schematic which wait to let this one pass, keyed by their timetable IDs, so that this one does not wait
+---for them in turn, see `:planOvertaking()`.
+---@private
+---@return table<string, true>
+function DispatcherTrain:getTrainsWaitingForThis()
+    local waiting = {}
+    for id, train in pairs(self.schematic.dispatcher.trains) do
+        for i, step in ipairs(train.steps) do
+            if step.hold and step.hold.by == self.timetable.id then
+                waiting[id] = true
+            end
+        end
+    end
+    return waiting
 end
 
 ---Makes this train wait in its plan to let a faster train pass, see `:planOvertaking()`: on its last stop on this station,
@@ -1023,8 +1039,9 @@ end
 ---has no track for this train, or `nil` if it has one. The tracks of that station (the first one on the way of this train behind
 ---the exit where routes are set, see `TrainWays.getMapPath()`) which can be reached from its entrance from the line are counted
 ---if they are clear, or will be cleared (see `:willBeCleared()`): only the ones with a platform for a train which stops there on a track
----with a platform, as for an alternative track (see `:findRouteToAlternativeTrack()`). Each train on its way along the blockade takes one
----(see `LineTraffic:countTrainsOnWay()`).
+---with a platform, as for an alternative track (see `:findRouteToAlternativeTrack()`). Each train on its way along the blockade which ends
+---its run there takes one (see `LineTraffic:countTrainsOnWay()`): the other ones leave the station, so this train can wait for them in front
+---of it, if it has to.
 ---A train passing through needs a track too, as its way out of that station may be taken. Nothing is checked if the way of this train
 ---behind the exit or that station is not known, or if no track of it can be reached at all, e.g. as the schematic of a stop has none.
 ---@private
@@ -1063,7 +1080,11 @@ function DispatcherTrain:findRoomBehindLine(exitTile, blockade, direction)
             end
         end
     end
-    local onWay = _Obj.lineTraffic:countTrainsOnWay(blockade, direction)
+    -- Only a train which ends its run at that station takes a track there for good; the other ones leave it.
+    local onWay = _Obj.lineTraffic:countTrainsOnWay(blockade, direction, function(timetableID)
+        local timetable = _Obj:getTimetable(timetableID)
+        return not timetable or not timetable:hasStations() or node.schematic.index.stations[timetable:getFinalStationName()] ~= nil
+    end)
     if reachable == 0 or free > onWay then
         return nil
     end
@@ -1257,6 +1278,43 @@ function DispatcherTrain:onSubstituteSignalGone(semaphoreID, trackIDs)
         self.pendingRelights[semaphoreID] = stepIndex
     end
     local text = string.format("The substitute signal of %s has gone out before train %s has passed it: it is lit again", semaphoreID, self.timetable.id)
+    _Log.write(text, Severity.INFO)
+    _Com.notify(text, NotificationColor.ORANGE)
+end
+
+---Sets the route from the given semaphore again, if it has been set for this train and cut before the train has passed the semaphore,
+---as another train has entered a track of it, e.g. a train rolling back onto the track this train was to stop on: the semaphore has
+---shown its stop signal then (see `Track:busy()`). The rest of the route, still reserved, is unreserved, and the train goes back
+---in its plan to that semaphore, as when a substitute signal has gone out (see `:onSubstituteSignalGone()`): the route is set again
+---once its way is free, maybe to another track. Nothing is done if any vehicle of this train is on a track of that route, or on the track
+---entered, as it is this train which has entered it.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackID string The track entered by the other train.
+function DispatcherTrain:onRouteCut(semaphoreID, trackID)
+    local stepIndex = self.dispatchedSteps[semaphoreID]
+    if not stepIndex or stepIndex > self.step or (stepIndex == self.step and not self.steps[stepIndex].resumeSemaphore) then
+        return
+    end
+    local semaphore = _Obj:getSemaphore(semaphoreID)
+    local tracks = semaphore and semaphore:getReservedTracks() or {}
+    -- This train itself may have come onto the track another way, e.g. by a route set by hand.
+    table.insert(tracks, _Obj:getTrack(trackID))
+    for i, track in ipairs(tracks) do
+        if self:isOnTrack(track) then
+            return
+        end
+    end
+    if semaphore then
+        semaphore:unreserveAllTracks()
+    end
+    if stepIndex >= self.step - 1 then
+        self.step = stepIndex
+        local step = self.steps[stepIndex]
+        step.resumeSemaphore, step.relight = semaphoreID, nil
+    else
+        self.pendingRelights[semaphoreID] = stepIndex
+    end
+    local text = string.format("The route of train %s from %s has been cut, as another train has entered %s: it is set again once its way is free", self.timetable.id, semaphoreID, trackID)
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.ORANGE)
 end
@@ -1488,9 +1546,15 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     _Random:derive("alternative_track", self.timetable.id, step.entry.name):shuffle(candidates)
     local order = {}
     for i, tile in ipairs(candidates) do
-        order[tile] = {distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}
+        -- A track another train will go over soon comes after the others, so that this train standing there does not hold it up
+        -- or make it go round, see `:getTrainNeedingTrack()`.
+        local needed = self:getTrainNeedingTrack(tile.trackID) ~= nil
+        order[tile] = {needed = needed, distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}
     end
     table.sort(candidates, function(a, b)
+        if order[a].needed ~= order[b].needed then
+            return order[b].needed
+        end
         if order[a].distance ~= order[b].distance then
             return order[a].distance < order[b].distance
         end

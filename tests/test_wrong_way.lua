@@ -84,9 +84,18 @@ T.test("a train standing the wrong way on a line, whose rear end a cab leads, ge
 	assert(#commands == 1, "checked once for the place of its front")
 end)
 
+T.test("the scan of the exit takes a train whose driver changes the cab for an approaching one, so that the train behind it gets no route", function()
+	-- TMS1 goes away from the exit W of ST now, and its driver changes the cab to come back.
+	local st = _Obj:assertGetSchematic("ST")
+	assert(_Obj.trainTracker:getCabChangeLeft("TMS1"), "changing the cab")
+	assert(st.dispatcher:getApproachingTrainTimetableForExit(st.index:assertGetExit("W")) == "TMS1")
+end)
+
 T.test("a train standing the wrong way without a cab to lead it the other way is reported", function()
 	_Obj.wrongWayChecked["TMS1"] = nil
 	_Obj.trainTracker.cabChanges["TMS1"] = nil
+	-- The dispatcher of ST leads TMS1 by now, as it was coming through the exit while its driver was changing the cab.
+	_Obj:assertGetSchematic("ST").dispatcher:removeTrain("TMS1")
 	local canReverse = _Obj.trainTracker.canReverse
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return false end

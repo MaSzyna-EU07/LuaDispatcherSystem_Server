@@ -137,6 +137,13 @@ T.test("the ways are measured in kilometers, by the semaphores where the schemat
 	assert(near(Overtaking.getCommonWay(slow.after, fast.after), 5 * km), "the five block sections of LE, up to Fin which has one track")
 end)
 
+---Has the slow train come onto track 4 through the switches in front of it, as a train does: their track first, then track 4.
+local function arriveOnSideTrack()
+	_Obj:assertGetTrack("TW1"):busy()
+	_Obj:assertGetTrack("T4"):busy()
+	_Obj:assertGetTrack("TW1"):free()
+end
+
 T.test("a slow train waits on a side track for a fast train behind it, and goes on once it has left the station", function()
 	setup(160)
 	place("TMS1", "L3", "L2")
@@ -154,7 +161,7 @@ T.test("a slow train waits on a side track for a fast train behind it, and goes 
 	assert(train.step == 2, "still on the station")
 	-- The fast train has left the station: the slow one goes on.
 	place("EIC1", "M2", "M1")
-	_Obj:assertGetTrack("T4"):busy()
+	arriveOnSideTrack()
 	train:dispatch()
 	assert(train.step == 3, "the route out is set")
 end)
@@ -165,7 +172,7 @@ T.test("a slow train waits until the rear of the fast train has left the station
 	place("EIC1", "L2", "L1")
 	local train = registerSlow()
 	train:dispatch()
-	_Obj:assertGetTrack("T4"):busy()
+	arriveOnSideTrack()
 	-- The front of the fast train is on the line behind the station, and its wagons are still on the last track of the station.
 	_Obj:assertGetTrack("M1").vehicles[{timetable = "EIC1"}] = 1
 	_Obj:assertGetTrack("M1").occupied = true
@@ -322,6 +329,18 @@ local function registerStanding(stopMinutes)
 	return st.dispatcher.trains.ROJ5
 end
 
+T.test("a train does not wait for a train which waits for it", function()
+	setup(50)
+	place("TMS1", "L3", "L2")
+	local standing = registerStanding(7)
+	-- The standing train waits to let the slow one pass, e.g. as it is faster by its speed only, by chance.
+	standing.steps[1].hold = {exitOut = "E", by = "TMS1", done = {}}
+	local train = registerSlow()
+	for i, step in ipairs(train.steps) do
+		assert(not (step.hold and step.hold.by == "ROJ5"), "waits for ROJ5")
+	end
+end)
+
 T.test("a faster train standing on the station is let through if it leaves soon enough, and is waited for until it has left", function()
 	setup(50)
 	place("TMS1", "L3", "L2")
@@ -332,7 +351,7 @@ T.test("a faster train standing on the station is let through if it leaves soon 
 	local train = registerSlow()
 	assert(#train.steps == 3 and train.steps[2].tile.stationTrack == "4" and train.steps[2].hold.by == "ROJ5", "steps: " .. #train.steps)
 	train:dispatch()
-	_Obj:assertGetTrack("T4"):busy()
+	arriveOnSideTrack()
 	train:dispatch()
 	assert(train.step == 2, "the standing train has not left yet")
 	-- It has left the station.

@@ -351,6 +351,8 @@ T.test("the trains on their way along a blockade are counted, and one with a rou
 	local getTimetables = blockade.blocks[2].track.getTimetables
 	blockade.blocks[2].track.getTimetables = function() return {"F1"} end
 	assert(_Obj.lineTraffic:countTrainsOnWay(blockade, FORWARD) == 2 and _Obj.lineTraffic:countTrainsOnWay(blockade, BACKWARD) == 0)
+	-- Only the trains for which the condition holds, e.g. the ones ending their run at the other end, are counted.
+	assert(_Obj.lineTraffic:countTrainsOnWay(blockade, FORWARD, function(id) return id ~= "F1" end) == 1, "the route only")
 	blockade.blocks[2].track.getTimetables = getTimetables
 end)
 

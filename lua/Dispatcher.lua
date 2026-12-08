@@ -111,15 +111,18 @@ end
 ---so the scan may find the rear of an approaching train behind its front.
 ---The train is leaving if its front is on another track (the scan has found the rear of a train already further away),
 ---or if it has come to the found track from the side of this schematic.
----If the front of the train is not known, returns `false`.
+---If the front of the train is not known, returns `false`, and so it does while its driver changes the cab (see `TrainTracker:getCabChangeLeft()`),
+---as the train is about to go the other way: e.g. a train standing on the line the wrong way, which will come through the exit, and whose way
+---must not be given to the train behind it.
 ---@param timetableID string The timetable ID of the train.
 ---@param trackID string The track the train has been found on.
 ---@param prevTrackID string? The track next to it, on the side of this schematic.
 ---@param scanned table<string, true> The tracks outside this schematic the scan has gone through before it, between it and the exit.
 ---@return boolean
 function Dispatcher:isTrainLeavingThrough(timetableID, trackID, prevTrackID, scanned)
+    local changingCab = _Obj.trainTracker:getCabChangeLeft(timetableID) ~= nil
     local head = _Obj.trainTracker:getHead(timetableID)
-    if not head then
+    if not head or changingCab then
         return false
     end
     if head.track ~= trackID then
@@ -139,6 +142,15 @@ function Dispatcher:isComingThrough(timetable, exitID)
         return true
     end
     return TrainWays.getMapPath(timetable, self.schematic, exitID) ~= nil
+end
+
+---Tells the trains that the route from the given semaphore has been cut, see `DispatcherTrain:onRouteCut()`.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackID string The track entered.
+function Dispatcher:onRouteCut(semaphoreID, trackID)
+    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
+        self.trains[timetableID]:onRouteCut(semaphoreID, trackID)
+    end
 end
 
 ---Tells the trains that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.

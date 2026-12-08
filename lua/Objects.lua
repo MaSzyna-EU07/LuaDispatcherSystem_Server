@@ -357,6 +357,16 @@ function Objects:stopRunAround(track)
 	end
 end
 
+---Tells the dispatchers that the route from the given semaphore has been cut, as another train has entered a track of it,
+---see `DispatcherTrain:onRouteCut()`.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackID string The track entered.
+function Objects:onRouteCut(semaphoreID, trackID)
+	for i, name in ipairs(self:getSchematicList()) do
+		self:assertGetSchematic(name).dispatcher:onRouteCut(semaphoreID, trackID)
+	end
+end
+
 ---Tells the dispatchers that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackIDs string[] The tracks of the route which it has led to, now unreserved.

@@ -88,8 +88,15 @@ function Track:busy()
 	-- Sz ("Sygnał zastępczy") is exempt, because it times out naturally.
 	-- Ms2 is exempt, since it uses a different mechanism of going back to the stop signal.
 	if self.semaphore and self.semaphore:getDisplayedSpeed() ~= Speed.SZ and self.semaphore:getDisplayedSpeed() ~= Speed.MS2 then
+		-- A track further on the route than the first one, entered while the route from the semaphore up to it is unbroken, has been
+		-- entered by another train than the one the route is for, e.g. one rolling back: that train is told (see `Objects:onRouteCut()`).
+		local semaphore = assert(self.semaphore)
+		local cut = self.routePrev ~= nil and self:isReservedFromSemaphore()
 		self:shutSemaphore()
 		self:setSemaphore()
+		if cut then
+			_Obj:onRouteCut(semaphore.id, self.id)
+		end
 	end
 	self:call("busy")
 end
