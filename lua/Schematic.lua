@@ -275,8 +275,8 @@ function Schematic:setRoute(route, byHandTo)
             return false, dispatched, problem
         end
         itinerary:dispatch()
-        -- A new route from the semaphore: the train it has been set for before does not own it any longer.
-        _Obj:setRouteOwner(itinerary.semaphore, nil)
+        -- A new route from the semaphore: it is no longer for the train the route before has been set for, see `SetRoutes`.
+        _Obj.setRoutes:forget(itinerary.semaphore)
         dispatched = dispatched + 1
     end
 	return true, dispatched

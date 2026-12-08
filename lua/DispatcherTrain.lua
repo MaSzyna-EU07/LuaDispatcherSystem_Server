@@ -77,12 +77,9 @@ function DispatcherTrain:new(schematic, timetable)
     self.lastSeenApproaching = nil
     ---Whether the scan of that exit has seen this train at the last tick, i.e. it is the first train coming through it.
     self.seenApproaching = false
-    ---The semaphores of the routes set for the train.
-    ---@type string[]
-    self.dispatchedSemaphores = {}
-    ---The step out of which the route from each of those semaphores has been set, keyed by the semaphore IDs.
-    ---@type table<string, integer>
-    self.dispatchedSteps = {}
+    ---Whether any route has been set for the train, so that a train removed before it has gone through its plan is removed early,
+    ---see `:getRemovalReason()`. The routes set and still to be passed are in `SetRoutes`.
+    self.routesSet = false
     ---Whether it has been decided if the train waits on the station to let a faster train pass, see `:decideOvertaking()`.
     self.overtakingDecided = false
     ---The semaphores whose substitute signal has gone out before this train has passed them, to be lit again, keyed by their IDs,
@@ -1164,9 +1161,8 @@ function DispatcherTrain:dispatchRoute(route, reason)
     for i = 1, dispatched do
         local semaphoreID = part.itineraries[i].semaphore
         if semaphoreID then
-            table.insert(self.dispatchedSemaphores, semaphoreID)
-            self.dispatchedSteps[semaphoreID] = self.step
-            _Obj:setRouteOwner(semaphoreID, id)
+            self.routesSet = true
+            _Obj.setRoutes:note(semaphoreID, id, self.schematic, self.step)
         end
     end
     if success and not part.rest then
@@ -1223,50 +1219,73 @@ function DispatcherTrain:isFrontOn(trackID)
     return track ~= nil and self:isOnTrack(track)
 end
 
----Lights the substitute signal of the given semaphore again, if it has gone out before this train has passed that semaphore,
----as the route from it has been unreserved. Nothing is done if any vehicle of this train is on any track of that route,
----as it has passed the semaphore then. If the route has been set out of the last step dispatched, or only partially out of the
----current one, the train goes back in its plan to that semaphore, and the rest of the route is set again from there on the next tick.
+---Returns the step out of which the route from the given semaphore has been set for this train (see `SetRoutes`), if it has been,
+---and this train has not gone on past that step yet: out of an earlier step, or out of the current one in part, the rest to be set from
+---a semaphore further on. Returns `nil` otherwise, e.g. for a route set for another train, or one this train has passed.
+---@private
+---@param semaphoreID string The ID of the semaphore.
+---@return integer?
+function DispatcherTrain:getStepOfOwnRoute(semaphoreID)
+    local stepIndex = _Obj.setRoutes:getStep(semaphoreID, self.timetable.id, self.schematic)
+    if not stepIndex or stepIndex > self.step or (stepIndex == self.step and not self.steps[stepIndex].resumeSemaphore) then
+        return nil
+    end
+    return stepIndex
+end
+
+---Takes this train back in its plan to the given semaphore, the route from it having been set out of the given step, so that the route
+---is set again from there: if the route has been set out of the last step dispatched, or only partially out of the current one,
+---the train goes back in its plan to that step, and the rest of the route is set again from that semaphore on the next tick.
 ---If routes out of later steps have been set already, e.g. as the next stop is passed without a wait, only that route is set again,
 ---see `:relightPending()`, as going back in the plan would set the later routes again.
+---@private
+---@param semaphoreID string The ID of the semaphore.
+---@param stepIndex integer The step the route from it leads out of.
+---@param relight boolean Whether the semaphore is to show its substitute signal again at once, see `TrainStep.relight`.
+function DispatcherTrain:takeBackTo(semaphoreID, stepIndex, relight)
+    if stepIndex >= self.step - 1 then
+        self.step = stepIndex
+        local step = self.steps[stepIndex]
+        step.resumeSemaphore, step.relight = semaphoreID, relight and semaphoreID or nil
+    else
+        self.pendingRelights[semaphoreID] = stepIndex
+    end
+end
+
+---Lights the substitute signal of the given semaphore again, if it has gone out before this train has passed that semaphore,
+---as the route from it has been unreserved: only for a route set for this train (see `:getStepOfOwnRoute()`). Nothing is done
+---if any vehicle of this train is on any track of that route, as it has passed the semaphore then, and the route is forgotten.
+---The train goes back in its plan to that semaphore, see `:takeBackTo()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackIDs string[] The tracks of the route from it, now unreserved.
 function DispatcherTrain:onSubstituteSignalGone(semaphoreID, trackIDs)
-    local stepIndex = self.dispatchedSteps[semaphoreID]
-    if not stepIndex or stepIndex > self.step or (stepIndex == self.step and not self.steps[stepIndex].resumeSemaphore) then
+    local stepIndex = self:getStepOfOwnRoute(semaphoreID)
+    if not stepIndex then
         return
     end
     for i, trackID in ipairs(trackIDs) do
         local track = _Obj:getTrack(trackID)
         if track and self:isOnTrack(track) then
+            _Obj.setRoutes:forget(semaphoreID)
             return
         end
     end
-    if stepIndex >= self.step - 1 then
-        self.step = stepIndex
-        local step = self.steps[stepIndex]
-        step.resumeSemaphore, step.relight = semaphoreID, semaphoreID
-    else
-        self.pendingRelights[semaphoreID] = stepIndex
-    end
+    self:takeBackTo(semaphoreID, stepIndex, true)
     local text = string.format("The substitute signal of %s has gone out before train %s has passed it: it is lit again", semaphoreID, self.timetable.id)
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.ORANGE)
 end
 
----Sets the route from the given semaphore again, if it has been set for this train (see `Objects:getRouteOwner()`) and cut before the train
----has passed the semaphore,
----as another train has entered a track of it, e.g. a train rolling back onto the track this train was to stop on: the semaphore has
----shown its stop signal then (see `Track:busy()`). The rest of the route, still reserved, is unreserved, and the train goes back
----in its plan to that semaphore, as when a substitute signal has gone out (see `:onSubstituteSignalGone()`): the route is set again
----once its way is free, maybe to another track. Nothing is done if any vehicle of this train is on a track of that route, or on the track
----entered, as it is this train which has entered it.
+---Sets the route from the given semaphore again, if it has been set for this train (see `:getStepOfOwnRoute()`) and cut before the train
+---has passed the semaphore, as another train has entered a track of it, e.g. a train rolling back onto the track this train was to stop on:
+---the semaphore has shown its stop signal then (see `Track:busy()`). The rest of the route, still reserved, is unreserved, and the train
+---goes back in its plan to that semaphore (see `:takeBackTo()`): the route is set again once its way is free, maybe to another track.
+---Nothing is done if any vehicle of this train is on a track of that route, or on the track entered, as it is this train which has entered it.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackID string The track entered by the other train.
 function DispatcherTrain:onRouteCut(semaphoreID, trackID)
-    local stepIndex = self.dispatchedSteps[semaphoreID]
-    if not stepIndex or stepIndex > self.step or (stepIndex == self.step and not self.steps[stepIndex].resumeSemaphore)
-        or _Obj:getRouteOwner(semaphoreID) ~= self.timetable.id then
+    local stepIndex = self:getStepOfOwnRoute(semaphoreID)
+    if not stepIndex then
         return
     end
     local semaphore = _Obj:getSemaphore(semaphoreID)
@@ -1281,51 +1300,42 @@ function DispatcherTrain:onRouteCut(semaphoreID, trackID)
     if semaphore then
         semaphore:unreserveAllTracks()
     end
-    if stepIndex >= self.step - 1 then
-        self.step = stepIndex
-        local step = self.steps[stepIndex]
-        step.resumeSemaphore, step.relight = semaphoreID, nil
-    else
-        self.pendingRelights[semaphoreID] = stepIndex
-    end
+    self:takeBackTo(semaphoreID, stepIndex, false)
     local text = string.format("The route of train %s from %s has been cut, as another train has entered %s: it is set again once its way is free", self.timetable.id, semaphoreID, trackID)
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.ORANGE)
 end
 
----Takes this train back in its plan to the given semaphore, if the route from it has been set for this train (see `Objects:getRouteOwner()`),
----and another train has passed
----the semaphore along it, entering its first track: e.g. a train turned around in front of this one on the line, which has taken
----the route set into the station for this one. The route stays reserved for the train on it, and is set for this one again once its way
----is free. Nothing is done unless another train is known for sure to be on that track (see `TrainTracker:getKnownTrainsOnTrack()`),
----as the vehicles at the front of this train, e.g. the wagons it pushes, may not tell their train; nor if this train is on that track.
+---Notes that a train has passed the given semaphore along the route from it, entering its first track, if the route has been set for this
+---train (see `:getStepOfOwnRoute()`). If it is this train, the route is forgotten, as it has been passed. If it is another train, known
+---for sure to be on that track (see `TrainTracker:getKnownTrainsOnTrack()`), e.g. a train turned around in front of this one on the line,
+---which has taken the route set into the station for this one, this train goes back in its plan to that semaphore (see `:takeBackTo()`):
+---the route stays reserved for the train on it, and is set for this one again once its way is free. Nothing is done if no train is known
+---for sure to be on the track, as the vehicles at the front of this train, e.g. the wagons it pushes, may not tell their train.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackID string The first track of the route.
 function DispatcherTrain:onSemaphorePassed(semaphoreID, trackID)
     local id = self.timetable.id
-    local stepIndex = self.dispatchedSteps[semaphoreID]
+    local stepIndex = self:getStepOfOwnRoute(semaphoreID)
     local track = _Obj:getTrack(trackID)
-    if not stepIndex or stepIndex > self.step or (stepIndex == self.step and not self.steps[stepIndex].resumeSemaphore)
-        or _Obj:getRouteOwner(semaphoreID) ~= id or not track or self:isOnTrack(track) then
+    if not stepIndex or not track then
         return
     end
+    local known = _Obj.trainTracker:getKnownTrainsOnTrack(track)
     local other = nil
-    for i, name in ipairs(_Obj.trainTracker:getKnownTrainsOnTrack(track)) do
-        if name == id then
-            return
+    for i, name in ipairs(known) do
+        if name ~= id then
+            other = other or name
         end
-        other = other or name
+    end
+    if self:isOnTrack(track) or (#known > 0 and not other) then
+        _Obj.setRoutes:forget(semaphoreID)
+        return
     end
     if not other then
         return
     end
-    if stepIndex >= self.step - 1 then
-        self.step = stepIndex
-        local step = self.steps[stepIndex]
-        step.resumeSemaphore, step.relight = semaphoreID, nil
-    else
-        self.pendingRelights[semaphoreID] = stepIndex
-    end
+    self:takeBackTo(semaphoreID, stepIndex, false)
     local text = string.format("Train %s has taken the route from %s set for train %s: it is set again for %s once its way is free", other, semaphoreID, id, id)
     _Log.write(text, Severity.INFO)
     _Com.notify(text, NotificationColor.ORANGE)
@@ -1348,7 +1358,7 @@ function DispatcherTrain:relightPending()
         elseif route then
             local _, dispatched = self.schematic:setRoute(route)
             for j = 1, dispatched do
-                _Obj:setRouteOwner(route.itineraries[j].semaphore, self.timetable.id)
+                _Obj.setRoutes:note(route.itineraries[j].semaphore, self.timetable.id, self.schematic, self.pendingRelights[semaphoreID])
             end
             if dispatched > 0 then
                 self.pendingRelights[semaphoreID] = nil
@@ -1793,14 +1803,14 @@ function DispatcherTrain:getRemovalReason()
     if self.entered then
         if not self:isOnSchematic() then
             -- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
-            return "it has left the schematic", self.step < #self.steps and #self.dispatchedSemaphores > 0
+            return "it has left the schematic", self.step < #self.steps and self.routesSet
         end
     elseif self.approachExit and _CurrentTime:getInt() - self.lastSeenApproaching:getInt() >= APPROACH_TIMEOUT then
         -- A train for which a route is still set may still come. It stays until it does or the route is cancelled.
         if #self:getSemaphoresStillSet() == 0 and not self:isStillComing() then
             -- It is removed early only if some of its routes have been set: otherwise nothing has been dispatched for it, e.g. for a train
             -- which has turned out to go away from the schematic, or which has gone back for a while before coming again.
-            return "it is no longer approaching exit " .. self.approachExit, #self.steps > 1 and #self.dispatchedSemaphores > 0
+            return "it is no longer approaching exit " .. self.approachExit, #self.steps > 1 and self.routesSet
         end
     end
 end
@@ -1816,11 +1826,11 @@ function DispatcherTrain:isStillComing()
     return TrainWays.leadsInThrough(self.timetable, self.schematic, self.approachExit)
 end
 
----Returns the semaphores of the routes set for this train which still display a signal other than stop.
+---Returns the semaphores of the routes set for this train and still to be passed (see `SetRoutes`), which still display a signal other than stop.
 ---@return string[]
 function DispatcherTrain:getSemaphoresStillSet()
     local semaphores = {}
-    for i, semaphoreID in ipairs(self.dispatchedSemaphores) do
+    for i, semaphoreID in ipairs(_Obj.setRoutes:getSemaphoresOf(self.timetable.id, self.schematic)) do
         local semaphore = _Obj:getSemaphore(semaphoreID)
         if semaphore and not semaphore:isStop() then
             table.insert(semaphores, semaphoreID)

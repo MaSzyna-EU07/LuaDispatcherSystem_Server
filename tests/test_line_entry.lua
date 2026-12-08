@@ -71,7 +71,7 @@ local schematic = {
 T.routeSchematic(schematic)
 _Obj = {
 	trainTracker = T.simpleTrainTracker(),
-	getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end,
+	getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 	getSemaphore = function() return nil end,
 	getTrack = function(_, id) return ({lineW = lineTrack, otherE = otherTrack})[id] end,
 	lineTraffic = {

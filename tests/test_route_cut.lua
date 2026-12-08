@@ -135,4 +135,29 @@ T.test("a route is not set again when the train itself goes along it", function(
 	end
 end)
 
+T.test("a route the train has passed is forgotten, so that a substitute signal going out there later does not take the train back", function()
+	local train = setup()
+	train:dispatch()
+	assert(_Obj.setRoutes:getStep("S_W", "IC1", _Obj:assertGetSchematic("ST")) == 1, "set for IC1")
+	-- IC1 passes S_W.
+	local tw1 = _Obj:assertGetTrack("TW1")
+	tw1.vehicles[{timetable = "IC1"}] = 1
+	tw1:busy()
+	assert(_Obj.setRoutes:getStep("S_W", "IC1", _Obj:assertGetSchematic("ST")) == nil, "passed, and forgotten")
+	-- IC1 has gone on, and the substitute signal of S_W goes out, e.g. after a route by hand.
+	tw1.vehicles = {}
+	tw1:free()
+	_Obj:onSubstituteSignalGone("S_W", {"TW1", "T1W", "T1"})
+	assert(train.step == 2 and not train.steps[1].resumeSemaphore, "not taken back")
+end)
+
+T.test("the routes of a train are forgotten when its dispatcher no longer leads it", function()
+	local train = setup()
+	train:dispatch()
+	local st = _Obj:assertGetSchematic("ST")
+	assert(#_Obj.setRoutes:getSemaphoresOf("IC1", st) == 1)
+	st.dispatcher:removeTrain("IC1")
+	assert(#_Obj.setRoutes:getSemaphoresOf("IC1", st) == 0)
+end)
+
 T.finish()

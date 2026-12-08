@@ -29,6 +29,7 @@ end
 ---@param timetableID string The timetable ID.
 function Dispatcher:removeTrain(timetableID)
     self.trains[timetableID] = nil
+    _Obj.setRoutes:forgetTrain(self.schematic, timetableID)
 end
 
 ---Given an exit tile, attempts to find an approaching train and returns its timetable ID.
@@ -180,6 +181,7 @@ function Dispatcher:forgetTrains()
         _Log.write(string.format("%s: the plans of %d trains are made again", self.schematic.shortcut, count), Severity.INFO)
     end
     self.trains = {}
+    _Obj.setRoutes:forgetTrain(self.schematic)
 end
 
 ---Registers the given train and makes its plan, unless it is registered already or its timetable is finished.
@@ -229,10 +231,11 @@ function Dispatcher:removeGoneTrains(approaching)
         end
         local reason, early = train:getRemovalReason()
         if reason then
+            -- Before the dispatcher forgets the routes set for the train.
+            local leftSet = early and train:getSemaphoresStillSet() or {}
             self:removeTrain(timetableID)
             _Log.write(string.format("Train %s removed from schematic %s: %s", timetableID, self.schematic.shortcut, reason), early and Severity.ERROR or Severity.INFO)
             if early then
-                local leftSet = train:getSemaphoresStillSet()
                 if #leftSet > 0 then
                     local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))
                     _Log.write(text, Severity.ERROR)

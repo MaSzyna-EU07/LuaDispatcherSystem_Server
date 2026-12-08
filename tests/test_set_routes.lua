@@ -1,0 +1,40 @@
+-- SetRoutes: the routes the dispatchers have set for their trains, until a new route is set from the semaphore or the train passes it.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+local SetRoutes = require("lua.SetRoutes")
+
+local st1, st2 = {shortcut = "ST1"}, {shortcut = "ST2"}
+
+T.test("a route set for a train is for that train, on the schematic of its dispatcher, out of the given step", function()
+	local routes = SetRoutes()
+	routes:note("S_A", "IC1", st1, 2)
+	assert(routes:getStep("S_A", "IC1", st1) == 2)
+	assert(routes:getStep("S_A", "IC2", st1) == nil, "another train")
+	assert(routes:getStep("S_A", "IC1", st2) == nil, "another schematic")
+	assert(routes:getStep("S_B", "IC1", st1) == nil, "another semaphore")
+end)
+
+T.test("a new route from the semaphore, or a route set for another train, replaces the one before", function()
+	local routes = SetRoutes()
+	routes:note("S_A", "IC1", st1, 2)
+	routes:forget("S_A")
+	assert(routes:getStep("S_A", "IC1", st1) == nil)
+	routes:note("S_A", "IC1", st1, 2)
+	routes:note("S_A", "IC2", st1, 1)
+	assert(routes:getStep("S_A", "IC1", st1) == nil and routes:getStep("S_A", "IC2", st1) == 1)
+end)
+
+T.test("the routes of a train are listed, and forgotten with the train or with all trains of the schematic", function()
+	local routes = SetRoutes()
+	routes:note("S_B", "IC1", st1, 2)
+	routes:note("S_A", "IC1", st1, 1)
+	routes:note("S_C", "IC2", st1, 1)
+	routes:note("S_D", "IC1", st2, 1)
+	assert(table.concat(routes:getSemaphoresOf("IC1", st1), ",") == "S_A,S_B")
+	routes:forgetTrain(st1, "IC1")
+	assert(#routes:getSemaphoresOf("IC1", st1) == 0 and #routes:getSemaphoresOf("IC2", st1) == 1 and #routes:getSemaphoresOf("IC1", st2) == 1)
+	routes:forgetTrain(st1)
+	assert(#routes:getSemaphoresOf("IC2", st1) == 0 and #routes:getSemaphoresOf("IC1", st2) == 1, "only the schematic given")
+end)
+
+T.finish()

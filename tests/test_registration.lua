@@ -132,7 +132,7 @@ local function hideBehindAnotherTrain()
 	st.dispatcher:tick()
 	assert(st.dispatcher.trains.IC1, "registered while seen")
 	-- No route is held for it, so only being out of sight matters here: a train with a route set stays anyway.
-	st.dispatcher.trains.IC1.dispatchedSemaphores = {}
+	_Obj.setRoutes:forgetTrain(st, "IC1")
 	st.dispatcher.trains.IC1.step = 1
 	occupy("L3", "X1")
 	place("X1", "L3", "L2")

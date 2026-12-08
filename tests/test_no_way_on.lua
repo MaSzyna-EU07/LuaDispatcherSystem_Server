@@ -314,7 +314,7 @@ T.test("a substitute signal which goes out after routes out of later steps have 
 	local st = _Obj:assertGetSchematic("ST")
 	table.insert(train.steps, 2, {tile = assert(st.index:getTrack("T1")).trainTarget})
 	train.step = 3
-	train.dispatchedSteps.S_E1 = 2
+	_Obj.setRoutes:note("S_E1", "IC1", st, 2)
 	-- The signal of S_W goes out before the train has passed it.
 	local semaphore = _Obj:assertGetSemaphore("S_W")
 	semaphore:unreserveAllTracks()

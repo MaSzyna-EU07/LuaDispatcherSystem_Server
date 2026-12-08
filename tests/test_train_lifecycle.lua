@@ -45,7 +45,7 @@ _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	getSemaphore = function(_, id) return semaphores[id] end,
 	trainTracker = T.simpleTrainTracker(),
-	getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end,
+	getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
 _Com = {notify = function(text) table.insert(notifications, text) end}
@@ -167,7 +167,7 @@ T.test("leaving with unfinished steps is an error only if routes have been set f
 	train.steps, train.entered = {{tile = exitW}, {tile = exitE}}, true
 	local reason, early = train:getRemovalReason()
 	assert(reason == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
-	train.dispatchedSemaphores = {"S_exitW"}
+	train.routesSet = true
 	reason, early = train:getRemovalReason()
 	assert(early == true)
 end)
@@ -184,7 +184,7 @@ T.test("a train which does not come is removed with an error only if some of its
 	reason, early = train:getRemovalReason()
 	assert(reason and early == false, "no route has been set for it, e.g. it has gone away for a while")
 	-- A route has been set for it, and its semaphore displays a stop signal again.
-	train.dispatchedSemaphores = {"S_GONE"}
+	train.routesSet = true
 	reason, early = train:getRemovalReason()
 	assert(reason and early == true)
 end)
