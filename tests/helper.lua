@@ -32,6 +32,7 @@ function helper.simpleTrainTracker()
 	function tracker:getDriverCouplings() return nil end
 	function tracker:canReverse() return nil end
 	function tracker:getCabChangeLeft() return nil end
+	function tracker:getLength() return nil end
 	function tracker:getTrainsOnTrack(track)
 		local name = track:getTimetable()
 		return name and {name} or {}

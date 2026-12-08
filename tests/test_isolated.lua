@@ -24,6 +24,7 @@ local live = session.startLive(projectPath, "test", 1)
 live.sim.tellConsists()
 live.sim.tellCabs()
 live.sim.tellIsolated()
+live.sim.tellTrackLengths()
 local notify = _Com.notify
 ---@diagnostic disable-next-line: duplicate-set-field
 _Com.notify = function(text, color)
@@ -92,6 +93,23 @@ T.test("a train going from the end of the tracks to the circuit past its front e
 	for _, text in ipairs(notifications) do
 		assert(not text:find("D1", 1, true), text)
 	end
+end)
+
+T.test("the length of an isolated circuit is asked for once, and written to the session", function()
+	live.setTrackLength("T1", 123.5)
+	assert(_MapIndex:getTrackLength("T1") == 123.5)
+	assert(_MapIndex:getTrackLength("T1") == 123.5, "asked again")
+	local logPath = os.tmpname() .. ".dsl"
+	local out = assert(io.open(logPath, "wb"))
+	out:write(live.getLog())
+	out:close()
+	local written = 0
+	for i, message in ipairs((require("tools.lib.dsl").read(logPath))) do
+		if message.op == require("lua.core.Protocol").Op.SIM_ISOLATED_LENGTH and message[1] == "T1" then
+			written = written + 1
+		end
+	end
+	assert(written == 1, "written " .. written .. " times")
 end)
 
 T.test("the replay of the session reads the circuits too, and is the same", function()

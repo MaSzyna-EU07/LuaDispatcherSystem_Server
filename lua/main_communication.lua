@@ -1013,6 +1013,16 @@ function com.recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
 	com.sendText(Protocol.encodeOptionalText(name))
 end
 
+---Writes the length of an isolated circuit the simulator has given, see `SessionRecorder:onIsolatedLength()`.
+---@param name string The name of the isolated circuit.
+---@param length number? The length in metres, `nil` for none.
+function com.recordSimIsolatedLength(name, length)
+	if not com_initialized then return end
+	com.sendBytes({Protocol.Op.SIM_ISOLATED_LENGTH})
+	com.sendText(name)
+	com.sendText(Protocol.encodeOptionalNumber(length))
+end
+
 ---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
 ---@param timetableID string The timetable ID of the train.
 ---@param vehicles {vehicle: TDynamicObject*, reversed: boolean}[] The vehicles, from one end of the train to the other.

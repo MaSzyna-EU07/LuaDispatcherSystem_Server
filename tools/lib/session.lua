@@ -56,6 +56,9 @@ function session.createSimulator()
 		---(see `SessionRecorder:onVehicleNextIsolated()`).
 		---@type table<string, table<integer, string|false>>
 		nextIsolated = {},
+		---The length of each isolated circuit, keyed by its name, `false` for none (see `SessionRecorder:onIsolatedLength()`).
+		---@type table<string, number|false>
+		isolatedLengths = {},
 		---The values of each memory cell, keyed by its name.
 		memcells = {},
 		---The contents of the files the server has read (the project file), keyed by their paths, `false` for a file which could not be read.
@@ -170,6 +173,18 @@ function session.createSimulator()
 				return nil
 			end
 			return ends[vehicleEnd] or nil
+		end
+	end
+	---Makes the stand-in tell the lengths of the isolated circuits, as a simulator with `isolated_getlength` does
+	---(see `API:canReadTrackLength()`), from what has been set in `isolatedLengths`. Only for a session of such a simulator.
+	function sim.tellTrackLengths()
+		sim.module.isolated_getlength = function(name)
+			local length = sim.isolatedLengths[name]
+			if length == nil then
+				unanswered(string.format("isolated_getlength %s", name))
+				return nil
+			end
+			return length or nil
 		end
 	end
 	---Makes the stand-in take the timetables as text, as a simulator with `dynobj_settimetable` does (see `API:canSetTimetableText()`).
@@ -423,6 +438,12 @@ function session.replay(projectPath, messages, scenario, version)
 			break
 		end
 	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_ISOLATED_LENGTH then
+			sim.tellTrackLengths()
+			break
+		end
+	end
 	local Random = require("lua.core.Random")
 	for i, message in ipairs(messages) do
 		if message.op == Op.SET_RANDOM_SEED then
@@ -470,6 +491,8 @@ function session.replay(projectPath, messages, scenario, version)
 			elseif message.op == Op.SIM_VEHICLE_NEXT_ISOLATED and message[1] then
 				sim.nextIsolated[message[1]] = sim.nextIsolated[message[1]] or {}
 				sim.nextIsolated[message[1]][message[2]] = Protocol.decodeOptionalText(message[3]) or false
+			elseif message.op == Op.SIM_ISOLATED_LENGTH then
+				sim.isolatedLengths[message[1]] = Protocol.decodeOptionalNumber(message[2]) or false
 			elseif message.op == Op.SIM_MEMCELL_VALUE then
 				sim.memcells[message[1]] = {str = Protocol.decodeOptionalText(message[2]), num1 = Protocol.decodeOptionalNumber(message[3]), num2 = Protocol.decodeOptionalNumber(message[4])}
 			elseif message.op == Op.SIM_EVENT_EXISTS then
@@ -730,6 +753,9 @@ function session.startLive(projectPath, scenario, seed)
 	function live.setNextIsolated(vehicle, vehicleEnd, name)
 		sim.nextIsolated[vehicle] = sim.nextIsolated[vehicle] or {}
 		sim.nextIsolated[vehicle][vehicleEnd] = name or false
+	end
+	function live.setTrackLength(name, length)
+		sim.isolatedLengths[name] = length or false
 	end
 	function live.command(text)
 		table.insert(pending, text)

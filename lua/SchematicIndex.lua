@@ -32,7 +32,7 @@ end
 ---@param schematic Schematic The station schematic this Index is of.
 function SchematicIndex:new(schematic)
     self.schematic = schematic
-    ---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphores: Semaphore[], stationID: string?, tiles: Tile[]}
+    ---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphores: Semaphore[], stationID: string?, tiles: Tile[], length: number?}
     ---@type table<string, TrackIndexData>
     self.tracks = {}
     ---@type table<string, Tile>
@@ -123,6 +123,8 @@ function SchematicIndex:indexTrack(tile)
     end
     local trackData = self:getTrackData(tile.trackID)
     table.insert(trackData.tiles, tile)
+    -- The usable length given in the editor, on any tile of the track.
+    trackData.length = trackData.length or tile.trackLength
     trackData.trainTarget = tile.trainTarget and tile or trackData.trainTarget
     trackData.shuntTarget = tile.shuntTarget and tile or trackData.shuntTarget
     trackData.stationID = tile.stationName or trackData.stationID

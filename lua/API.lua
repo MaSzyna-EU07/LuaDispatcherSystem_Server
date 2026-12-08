@@ -182,6 +182,21 @@ function API:vehicleGetNextIsolated(vehicle, vehicleEnd)
     return _Recorder:onVehicleNextIsolated(vehicle, vehicleEnd, api.dynobj_getnextisolated(vehicle, vehicleEnd))
 end
 
+---Returns whether the simulator tells the length of an isolated circuit (`isolated_getlength`, MaSzyna `staging` since 2026-12),
+---so that the length of a track whose usable length is not given in the editor is known (see `MapIndex:getTrackLength()`).
+---@return boolean
+function API:canReadTrackLength()
+    return api.isolated_getlength ~= nil
+end
+
+---Returns the length of the isolated circuit of the given name in metres, the sum of the lengths of the pieces of track in it,
+---or `nil` if no track is in it. Only a simulator which can (see `:canReadTrackLength()`) is asked.
+---@param name string The name of the isolated circuit, the track ID.
+---@return number?
+function API:isolatedGetLength(name)
+    return _Recorder:onIsolatedLength(name, api.isolated_getlength(name))
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

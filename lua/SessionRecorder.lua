@@ -33,6 +33,9 @@ function SessionRecorder:new()
     ---The isolated circuit written past each end of each vehicle, `false` for none.
     ---@type table<TDynamicObject*, table<integer, string|false>>
     self.vehicleNextIsolated = {}
+    ---The length written for each isolated circuit, `false` for none.
+    ---@type table<string, number|false>
+    self.isolatedLengths = {}
     ---The last values written for each memory cell, as one text.
     ---@type table<string, string>
     self.memcellValues = {}
@@ -206,6 +209,18 @@ function SessionRecorder:onVehicleNextIsolated(vehicle, vehicleEnd, name)
         _Com.recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
     end
     return name
+end
+
+---Writes the length of the given isolated circuit, if it has changed, and returns it.
+---@param name string The name of the isolated circuit.
+---@param length number? The answer of the simulator.
+---@return number?
+function SessionRecorder:onIsolatedLength(name, length)
+    if self.isolatedLengths[name] ~= (length or false) then
+        self.isolatedLengths[name] = length or false
+        _Com.recordSimIsolatedLength(name, length)
+    end
+    return length
 end
 
 ---Writes the values of the given memory cell, if they have changed, and returns them.

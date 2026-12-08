@@ -36,6 +36,12 @@ function MapIndex:clear()
     ---see `:getBlockadeEntry()`.
     ---@type table<string, {blockadeID: string, direction: BlockadeDirection}>
     self.blockadeEntries = {}
+    ---The usable length of each track given in the editor, in metres, keyed by the track ID, see `:getTrackLength()`.
+    ---@type table<string, number>
+    self.trackLengths = {}
+    ---The length of each track the simulator has given, `false` for none, keyed by the track ID, see `:getTrackLength()`.
+    ---@type table<string, number|false>
+    self.simTrackLengths = {}
 end
 
 ---Generates this index from the schematics which are loaded now.
@@ -59,6 +65,7 @@ function MapIndex:generate()
                 if trackData.stationID then
                     self.trackStations[trackID] = self.trackStations[trackID] or trackData.stationID
                 end
+                self.trackLengths[trackID] = self.trackLengths[trackID] or trackData.length
             end
             for trackID, boundaries in pairs(index.boundaries) do
                 for neighborID, _ in pairs(boundaries) do
@@ -128,6 +135,25 @@ end
 ---@return string?
 function MapIndex:getStationForTrack(trackID)
     return self.trackStations[trackID]
+end
+
+---Returns the length of the given track in metres, to tell whether a train fits on it: its usable length given in the editor
+---(`Tile.trackLength`), or else the length of its isolated circuit, if the simulator tells it (see `API:isolatedGetLength()`),
+---which may be longer, as it reaches up to the switches. Returns `nil` if it is not known.
+---@param trackID string The track ID.
+---@return number?
+function MapIndex:getTrackLength(trackID)
+    local length = self.trackLengths[trackID]
+    if length then
+        return length
+    end
+    if not _API:canReadTrackLength() then
+        return nil
+    end
+    if self.simTrackLengths[trackID] == nil then
+        self.simTrackLengths[trackID] = _API:isolatedGetLength(trackID) or false
+    end
+    return self.simTrackLengths[trackID] or nil
 end
 
 ---Returns the IDs of the tracks the given track meets, on any schematic or through an exit, in alphabetical order.

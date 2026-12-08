@@ -50,6 +50,8 @@ local NEAR_SEMAPHORES = 2
 ---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
 ---A train which does not fit on the track it stops on never clears the tracks behind it.
 local PASSING_WAIT = 60
+---How many metres longer than a train a track must be for the train to fit on it, as the AI does not stop exactly at the semaphore.
+local FIT_MARGIN = 10
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
@@ -121,6 +123,7 @@ function DispatcherTrain:plan(tile)
     local random = _Random:derive("station_track", timetable.id, self.schematic.shortcut)
     local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
     picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
+    picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
     local stationTiles = picker:pick()
     if exitTile and not picker.exitReachable then
         -- A step which can never be dispatched would hold the train on its last station forever.
@@ -139,6 +142,7 @@ function DispatcherTrain:plan(tile)
             if entry.track and stationTile.stationTrack ~= entry.track then
                 _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
             end
+            self:reportTrackLength(entry, stationTile)
             if not _IsSameTrack(stationTile, self.steps[#self.steps].tile) then
                 table.insert(self.steps, {tile = stationTile, entry = entry})
             else
@@ -462,7 +466,7 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
     for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
         for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
             local tile = index.stations[station].tracks[trackName]
-            if not mainTracks[tile.trackID] and not self:isTrackTaken(tile)
+            if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
                 and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
                 local distance = math.huge
                 for trackID, _ in pairs(mainTracks) do
@@ -937,6 +941,40 @@ function DispatcherTrain:dispatchStep()
     return self:dispatchRoute(itineraries)
 end
 
+---Returns whether this train fits on the track of the given tile: it is at least `FIT_MARGIN` metres longer than the train
+---(see `TrainTracker:getLength()`, `MapIndex:getTrackLength()`). A train or a track whose length is not known is taken to fit.
+---@param tile Tile The tile.
+---@return boolean
+function DispatcherTrain:fitsOn(tile)
+    local trainLength = _Obj.trainTracker:getLength(self.timetable.id)
+    local trackLength = trainLength and tile.trackID and _MapIndex:getTrackLength(tile.trackID)
+    return not trackLength or trainLength + FIT_MARGIN <= trackLength
+end
+
+---Tells the client when this train does not fit on the track of the given timetable entry (see `:fitsOn()`), on which it was to stop,
+---and stops on the track of the given tile instead, or when it fits on no track of that station, and stops on that track all the same.
+---@private
+---@param entry TimetableEntry The timetable entry.
+---@param stationTile Tile The tile of the track the train stops on.
+function DispatcherTrain:reportTrackLength(entry, stationTile)
+    local id = self.timetable.id
+    local trainLength = _Obj.trainTracker:getLength(id)
+    local station = self.schematic.index.stations[entry.name]
+    local planned = entry.track and station and station.tracks[entry.track]
+    local text = nil
+    if not self:fitsOn(stationTile) then
+        text = string.format("Train %s (%d m) fits on no track of %s, and stops on track %s (%d m)", id, trainLength, entry.name,
+            tostring(stationTile.stationTrack), _MapIndex:getTrackLength(stationTile.trackID))
+    elseif planned and not _IsSameTrack(planned, stationTile) and not self:fitsOn(planned) then
+        text = string.format("Train %s (%d m) does not fit on track %s of %s (%d m), and goes to track %s", id, trainLength, tostring(entry.track),
+            entry.name, _MapIndex:getTrackLength(planned.trackID), tostring(stationTile.stationTrack))
+    end
+    if text then
+        _Log.write(text, Severity.INFO)
+        _Com.notify(text, NotificationColor.ORANGE)
+    end
+end
+
 ---Returns whether this train may go out through the given exit onto the line behind it now, and why not if it may not.
 ---The line track behind an exit at an end of a blockade (see `MapIndex:getBlockadeEntry()`) takes the trains going one way at a time:
 ---the blockade is set in the direction of the train, or turned for it if it is free (see `LineTraffic:letIn()`), e.g. for a train going
@@ -1016,7 +1054,8 @@ function DispatcherTrain:findRoomBehindLine(exitTile, blockade, direction)
         for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
             local tile = station.tracks[trackName]
             local track = tile:getTrack()
-            if track and (not needsPlatform or station.platforms[trackName]) and node.schematic:doesPathExist({entrance, tile}, PathMode.TRAIN) then
+            if track and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile)
+                and node.schematic:doesPathExist({entrance, tile}, PathMode.TRAIN) then
                 reachable = reachable + 1
                 if track:isClear() or self:willBeCleared(track, node.schematic, blockade, direction) then
                     free = free + 1
@@ -1442,7 +1481,7 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     local candidates = {}
     for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
         local tile = station.tracks[trackName]
-        if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) then
+        if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile) then
             table.insert(candidates, tile)
         end
     end

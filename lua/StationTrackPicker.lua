@@ -7,6 +7,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---Track occupancy is ignored, as this is a plan and not dispatching.
 ---
 ---The track specified in the timetable is preferred. If it is missing or cannot be reached, another track of that station is picked instead.
+---The tracks the train fits on (see `:setFits()`) come before the ones it does not, which are taken only if no other one can be.
 ---If no track of a station fits, that station is skipped.
 ---If even the exit cannot be reached, the tracks are picked as if there was no exit, and `exitReachable` is set to `false`.
 ---If the direction of the train is known, the first move from the start tile must respect it (see `:setStartDirection()`).
@@ -42,6 +43,15 @@ function StationTrackPicker:new(schematic, startTile, entries, exitTile, random)
     ---@type TrainHead?
     self.startHead = nil
     self.startAllowReverse = false
+    ---Whether the train fits on the track of a tile, see `:setFits()`.
+    ---@type fun(tile: Tile): boolean
+    self.fits = function() return true end
+end
+
+---Sets how to tell whether the train fits on the track of a tile, see `DispatcherTrain:fitsOn()`. Must be called before `:pick()`.
+---@param fits fun(tile: Tile): boolean Whether the train fits on the track of the given tile.
+function StationTrackPicker:setFits(fits)
+    self.fits = fits
 end
 
 ---Sets the direction of the train on the start tile, so that the first move respects it like the dispatching will.
@@ -155,7 +165,15 @@ function StationTrackPicker:getCandidates(entry, prevTile)
     for i, stationTile in ipairs(others) do
         table.insert(candidates, stationTile)
     end
-    return candidates
+    -- The tracks the train does not fit on go last, in the same order.
+    local fitting, tooShort = {}, {}
+    for i, stationTile in ipairs(candidates) do
+        table.insert(self.fits(stationTile) and fitting or tooShort, stationTile)
+    end
+    for i, stationTile in ipairs(tooShort) do
+        table.insert(fitting, stationTile)
+    end
+    return fitting
 end
 
 return StationTrackPicker
