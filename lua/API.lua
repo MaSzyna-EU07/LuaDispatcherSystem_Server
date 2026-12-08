@@ -191,7 +191,7 @@ end
 
 ---Returns the length of the isolated circuit of the given name in metres, the sum of the lengths of the pieces of track in it,
 ---or `nil` if no track is in it. Only a simulator which can (see `:canReadTrackLength()`) is asked.
----@param name string The name of the isolated circuit, the track ID.
+---@param name string The name of the isolated circuit in lowercase, as the simulator keeps it: the track ID in lowercase.
 ---@return number?
 function API:isolatedGetLength(name)
     return _Recorder:onIsolatedLength(name, api.isolated_getlength(name))

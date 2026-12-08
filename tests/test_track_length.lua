@@ -108,7 +108,8 @@ T.test("the length of a track given in the editor is taken, and else the one the
 	setup(350, nil, nil, false)
 	assert(_MapIndex:getTrackLength("T1") == 350)
 	assert(_MapIndex:getTrackLength("T2") == nil, "the simulator does not tell it")
-	simLengths = {T1 = 999, T2 = 420}
+	-- The simulator keeps the names of the isolated circuits in lowercase.
+	simLengths = {t1 = 999, t2 = 420}
 	setup(350, nil, nil, false)
 	assert(_MapIndex:getTrackLength("T1") == 350, "the editor first")
 	assert(_MapIndex:getTrackLength("T2") == 420)

@@ -96,7 +96,8 @@ T.test("a train going from the end of the tracks to the circuit past its front e
 end)
 
 T.test("the length of an isolated circuit is asked for once, and written to the session", function()
-	live.setTrackLength("T1", 123.5)
+	-- The simulator keeps the names of the isolated circuits in lowercase.
+	live.setTrackLength("t1", 123.5)
 	assert(_MapIndex:getTrackLength("T1") == 123.5)
 	assert(_MapIndex:getTrackLength("T1") == 123.5, "asked again")
 	local logPath = os.tmpname() .. ".dsl"
@@ -105,7 +106,7 @@ T.test("the length of an isolated circuit is asked for once, and written to the 
 	out:close()
 	local written = 0
 	for i, message in ipairs((require("tools.lib.dsl").read(logPath))) do
-		if message.op == require("lua.core.Protocol").Op.SIM_ISOLATED_LENGTH and message[1] == "T1" then
+		if message.op == require("lua.core.Protocol").Op.SIM_ISOLATED_LENGTH and message[1] == "t1" then
 			written = written + 1
 		end
 	end

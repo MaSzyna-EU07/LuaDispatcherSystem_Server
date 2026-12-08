@@ -151,7 +151,8 @@ function MapIndex:getTrackLength(trackID)
         return nil
     end
     if self.simTrackLengths[trackID] == nil then
-        self.simTrackLengths[trackID] = _API:isolatedGetLength(trackID) or false
+        -- The simulator keeps the names of the isolated circuits in lowercase, as it reads the scenery so.
+        self.simTrackLengths[trackID] = _API:isolatedGetLength(string.lower(trackID)) or false
     end
     return self.simTrackLengths[trackID] or nil
 end
