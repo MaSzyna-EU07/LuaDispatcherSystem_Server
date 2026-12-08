@@ -101,7 +101,7 @@ local function newTrain()
 	trainsOnY1, farPlans = {}, {}
 	_CurrentTime = Time.hm(10, 0)
 	local entry = {name = "X", track = "1", arrival = Time.hm(9, 55), departure = Time.hm(10, 0)}
-	local train = DispatcherTrain(schematic, {id = "R1", getPriority = function() return 2 end,
+	local train = DispatcherTrain(schematic, {id = "R1", getPriority = function() return 2 end, getMaxSpeed = function() return 120 end,
 		stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "Y", track = "1", arrival = Time.hm(10, 40)}}})
 	train.steps = {{tile = st1, entry = entry}, {tile = exitE}}
 	train.overtakingDecided = true

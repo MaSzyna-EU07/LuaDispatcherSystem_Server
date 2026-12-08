@@ -10,12 +10,10 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 ---@overload fun(): LineTraffic
 local LineTraffic = Class:derive("LineTraffic")
 
----How many seconds a train waiting to go onto a blockade from its other end may wait while the trains going the way the blockade is set
----go on onto it, see `LineTraffic:letIn()`: when it is of the same importance as the train which would go next
----(see `Timetable:getPriority()`), more important, or less important.
-local WAIT_LIMIT_SAME = 10 * 60
-local WAIT_LIMIT_MORE_IMPORTANT = 5 * 60
-local WAIT_LIMIT_LESS_IMPORTANT = 15 * 60
+---How many seconds a train waiting to go onto a blockade from its other end may wait while the trains of the same importance
+---(see `Timetable:getPriority()`) going the way the blockade is set go on onto it, see `LineTraffic:letIn()`. Between trains of different
+---importance, the more important one always goes first, however long the other one waits.
+local WAIT_LIMIT = 10 * 60
 ---After how many seconds without being asked again a train is no longer taken for waiting, e.g. as it has got another plan.
 ---The dispatchers ask for their trains each time their stations tick, at least every half a minute.
 local REQUEST_STALE_TIME = 90
@@ -23,9 +21,10 @@ local REQUEST_STALE_TIME = 90
 ---both ways, see `LineTraffic:isUsedBothWays()`.
 local BOTH_WAYS_TIME = 30 * 60
 
----A train waiting to go onto a blockade: the way it goes, its importance (see `Timetable:getPriority()`), when it has started waiting
----and when it has asked last, as `Time:getInt()`, and whether it could go if it was let in (see `LineTraffic:noteRequest()`).
----@alias LineTrafficRequest {direction: BlockadeDirection, priority: integer, since: integer, asked: integer, ready: boolean}
+---A train waiting to go onto a blockade: the way it goes, its importance (see `Timetable:getPriority()`) and its speed in km/h
+---(see `Timetable:getMaxSpeed()`), when it has started waiting and when it has asked last, as `Time:getInt()`, and whether it could go
+---if it was let in (see `LineTraffic:noteRequest()`).
+---@alias LineTrafficRequest {direction: BlockadeDirection, priority: integer, speed: number, since: integer, asked: integer, ready: boolean}
 
 ---Creates the traffic on the line tracks, with no train waiting.
 function LineTraffic:new()
@@ -37,6 +36,10 @@ function LineTraffic:new()
     ---as `Time:getInt()`, keyed by the blockade ID, see `:isUsedBothWays()`.
     ---@type table<string, integer>
     self.backwardUsed = {}
+    ---The train let onto each blockade last, keyed by the blockade ID: the way it goes, its importance and its speed,
+    ---see `:canFollow()`.
+    ---@type table<string, {direction: BlockadeDirection, priority: integer, speed: number}>
+    self.lastLetIn = {}
     ---The trains admitted onto the closed track of each blockade, keyed by the blockade ID and the timetable ID (see `:setAdmitted()`):
     ---whether the train has been let onto it, and whether it has been seen on it since.
     ---@type table<string, table<string, {letIn: boolean, entered: boolean}>>
@@ -117,31 +120,34 @@ end
 ---It may if the blockade is set in its direction, as a train in front goes the same way (the block signals keep them apart).
 ---Otherwise the blockade is turned for it, if it can go both ways, it is free, and no route has been set onto it from its other end
 ---(see `Blockade:getEntryTrack()`): a train from there has not entered it yet, but it is on its way. No train is let onto a closed track.
----A train given by its timetable ID waits its turn among the trains waiting at both ends (see `:noteRequest()`), in batches: the trains
----going the way the blockade is set go on onto it while no train from the other end has waited longer than it may (see `getWaitLimit()`),
----and then the blockade is turned for that one once it is free. A blockade set off is turned for the train which has waited the longest.
+---A train given by its timetable ID waits its turn among the trains waiting at both ends (see `:noteRequest()`): a more important train
+---always goes first (see `:findBlockingRequest()`, `:findRival()`), and the trains of the same importance take turns in batches: the trains
+---going the way the blockade is set go on onto it while no train from the other end has waited longer than `WAIT_LIMIT`, and then
+---the blockade is turned for that one once it is free. A blockade set off is turned for the most important train, of them the one
+---which has waited the longest.
 ---@param blockade Blockade The blockade.
 ---@param direction BlockadeDirection The way the train goes, `FORWARD` or `BACKWARD`.
 ---@param timetableID string? The timetable ID of the train, to wait its turn.
 ---@param priority integer? The importance of the train, see `Timetable:getPriority()`.
+---@param speed number? The speed of the train in km/h, see `Timetable:getMaxSpeed()`.
 ---@return boolean, string?
-function LineTraffic:letIn(blockade, direction, timetableID, priority)
+function LineTraffic:letIn(blockade, direction, timetableID, priority, speed)
     local admitted = timetableID ~= nil and self:isAdmitted(blockade, timetableID)
     if blockade.closed and not admitted then
         return false, string.format("the track of blockade %s is closed", blockade.id)
     end
     local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
-    local request = timetableID and self:noteRequest(blockade, timetableID, direction, priority or 1, true)
+    local request = timetableID and self:noteRequest(blockade, timetableID, direction, priority or 1, true, speed)
     local requests = self:getRequests(blockade)
     if blockade.direction == direction then
         if request then
-            local waitingID, overdue = self:findMostOverdue(blockade, otherWay, request.priority)
-            if waitingID and overdue > 0 then
-                return false, string.format("%s waits at the other end of blockade %s longer than it may", waitingID, blockade.id)
+            local waitingID, reason = self:findBlockingRequest(blockade, otherWay, request)
+            if waitingID then
+                return false, string.format("%s waits at the other end of blockade %s, %s", waitingID, blockade.id, reason)
             end
             requests[assert(timetableID)] = nil
         end
-        self:noteLetIn(blockade, timetableID)
+        self:noteLetIn(blockade, direction, timetableID, request)
         return true
     end
     if not blockade.bidirectional then
@@ -164,15 +170,19 @@ function LineTraffic:letIn(blockade, direction, timetableID, priority)
     if direction == BlockadeDirection.BACKWARD then
         self.backwardUsed[blockade.id] = _CurrentTime:getInt()
     end
-    self:noteLetIn(blockade, timetableID)
+    self:noteLetIn(blockade, direction, timetableID, request)
     return true
 end
 
----Notes that the given train, if it is admitted onto the closed track of the given blockade, has been let onto it, see `:update()`.
+---Notes that the given train has been let onto the given blockade the given way: the train the next ones going that way follow
+---(see `:canFollow()`), and, if it is admitted onto the closed track, that it has been let onto it (see `:update()`).
 ---@private
 ---@param blockade Blockade The blockade.
+---@param direction BlockadeDirection The way the train goes.
 ---@param timetableID string? The timetable ID of the train.
-function LineTraffic:noteLetIn(blockade, timetableID)
+---@param request LineTrafficRequest? Its request, with its importance and speed, if it is known.
+function LineTraffic:noteLetIn(blockade, direction, timetableID, request)
+    self.lastLetIn[blockade.id] = request and {direction = direction, priority = request.priority, speed = request.speed} or nil
     local admissions = self.admissions[blockade.id]
     local admission = admissions and timetableID and admissions[timetableID]
     if admission then
@@ -189,8 +199,9 @@ end
 ---@param direction BlockadeDirection The way it goes.
 ---@param priority integer Its importance, see `Timetable:getPriority()`.
 ---@param ready boolean Whether it could go if it was let in.
+---@param speed number? Its speed in km/h, see `Timetable:getMaxSpeed()`.
 ---@return LineTrafficRequest
-function LineTraffic:noteRequest(blockade, timetableID, direction, priority, ready)
+function LineTraffic:noteRequest(blockade, timetableID, direction, priority, ready, speed)
     local now = _CurrentTime:getInt()
     local requests = self:getRequests(blockade)
     local request = requests[timetableID]
@@ -198,7 +209,7 @@ function LineTraffic:noteRequest(blockade, timetableID, direction, priority, rea
         request = {direction = direction, since = now}
         requests[timetableID] = request
     end
-    request.priority, request.asked, request.ready = priority, now, ready
+    request.priority, request.asked, request.ready, request.speed = priority, now, ready, speed or 0
     if direction == BlockadeDirection.BACKWARD then
         self.backwardUsed[blockade.id] = now
     end
@@ -216,19 +227,6 @@ function LineTraffic:isUsedBothWays(blockade)
     end
     local used = self.backwardUsed[blockade.id]
     return used ~= nil and _CurrentTime:getInt() - used <= BOTH_WAYS_TIME
-end
-
----Returns how many seconds the given waiting train may wait while a train of the given importance goes onto the blockade the other way.
----@param request LineTrafficRequest The waiting train.
----@param otherPriority integer The importance of the other train.
----@return integer
-local function getWaitLimit(request, otherPriority)
-    if request.priority > otherPriority then
-        return WAIT_LIMIT_MORE_IMPORTANT
-    elseif request.priority < otherPriority then
-        return WAIT_LIMIT_LESS_IMPORTANT
-    end
-    return WAIT_LIMIT_SAME
 end
 
 ---Returns the timetable IDs of the trains waiting to go onto the given blockade the given way, which are ready (see `:noteRequest()`),
@@ -252,30 +250,52 @@ function LineTraffic:getReadyRequests(blockade, direction)
     return ids
 end
 
----Returns the train waiting to go onto the given blockade the given way which has waited the most beyond its limit (see `getWaitLimit()`)
----while a train of the given importance would go the other way, and by how many seconds, or `nil` if no ready train waits.
+---Returns a train waiting to go onto the given blockade the given way, which keeps the given train from going onto it the other way,
+---the way the blockade is set, and why, or `nil` if none does: a more important train always does, unless the given train follows
+---a more important one at least as fast (see `:canFollow()`), and one of the same importance once it has waited longer than `WAIT_LIMIT`.
+---A less important one never does, however long it waits. Of several, the most important one which has waited the longest is given.
 ---@private
 ---@param blockade Blockade The blockade.
 ---@param direction BlockadeDirection The way the waiting trains go.
----@param otherPriority integer The importance of the train which would go the other way.
----@return string?, integer?
-function LineTraffic:findMostOverdue(blockade, direction, otherPriority)
+---@param request LineTrafficRequest The request of the given train.
+---@return string?, string?
+function LineTraffic:findBlockingRequest(blockade, direction, request)
     local now = _CurrentTime:getInt()
     local requests = self:getRequests(blockade)
-    local bestID, bestOverdue = nil, nil
+    local follows = self:canFollow(blockade, request)
+    local bestID, best = nil, nil
     for i, id in ipairs(self:getReadyRequests(blockade, direction)) do
-        local request = requests[id]
-        local overdue = now - request.since - getWaitLimit(request, otherPriority)
-        if not bestOverdue or overdue > bestOverdue then
-            bestID, bestOverdue = id, overdue
+        local waiting = requests[id]
+        local blocks = waiting.priority > request.priority and not follows
+            or waiting.priority == request.priority and now - waiting.since > WAIT_LIMIT
+        if blocks and (not best or waiting.priority > best.priority or waiting.priority == best.priority and waiting.since < best.since) then
+            bestID, best = id, waiting
         end
     end
-    return bestID, bestOverdue
+    if not best then
+        return nil
+    end
+    return bestID, best.priority > request.priority and "more important" or "longer than it may"
+end
+
+---Returns whether the given train may follow the train let onto the given blockade last (see `:noteLetIn()`), while a more important
+---train waits at the other end: that train goes the same way, is more important than the given one, and still goes along the blockade
+---(it is not free, or a route has been set onto it), and the given train is at least as fast, so that it does not hold that one up longer.
+---@private
+---@param blockade Blockade The blockade.
+---@param request LineTrafficRequest The request of the given train.
+---@return boolean
+function LineTraffic:canFollow(blockade, request)
+    local front = self.lastLetIn[blockade.id]
+    if not front or front.direction ~= request.direction or front.priority <= request.priority or request.speed < front.speed then
+        return false
+    end
+    return not blockade:isFree() or blockade:getEntryTrack(request.direction).reserved
 end
 
 ---Returns a train waiting to go onto the given free blockade the given way, which goes first instead of the given train, which would turn
----the blockade: one going the way the blockade is set, as long as the given train has not waited longer than it may while that one goes
----(see `getWaitLimit()`), or, if the blockade is set off, one which has waited longer. Returns `nil` if the given train may go.
+---the blockade: a more important one; of the same importance, one going the way the blockade is set, as long as the given train has not
+---waited longer than `WAIT_LIMIT`, or, if the blockade is set off, one which has waited longer. Returns `nil` if the given train may go.
 ---@private
 ---@param blockade Blockade The blockade.
 ---@param direction BlockadeDirection The way the other trains go.
@@ -286,12 +306,16 @@ function LineTraffic:findRival(blockade, direction, request)
     local requests = self:getRequests(blockade)
     for i, id in ipairs(self:getReadyRequests(blockade, direction)) do
         local rival = requests[id]
-        if blockade.direction == direction then
-            if now - request.since <= getWaitLimit(request, rival.priority) then
+        if rival.priority > request.priority then
+            return id
+        elseif rival.priority == request.priority then
+            if blockade.direction == direction then
+                if now - request.since <= WAIT_LIMIT then
+                    return id
+                end
+            elseif rival.since < request.since then
                 return id
             end
-        elseif rival.since < request.since then
-            return id
         end
     end
     return nil

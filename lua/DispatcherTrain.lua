@@ -995,7 +995,7 @@ function DispatcherTrain:letOntoLine(exitTile)
     if problem then
         return false, problem
     end
-    return _Obj.lineTraffic:letIn(blockade, direction, self.timetable.id, self.timetable:getPriority())
+    return _Obj.lineTraffic:letIn(blockade, direction, self.timetable.id, self.timetable:getPriority(), self.timetable:getMaxSpeed())
 end
 
 ---Notes that this train, ready to leave, waits to go out through the given exit onto the line behind it (see `LineTraffic:noteRequest()`),
@@ -1015,7 +1015,7 @@ function DispatcherTrain:waitForLine(exitTile)
     local traffic = _Obj.lineTraffic
     local bothWays = direction ~= BlockadeDirection.FORWARD or traffic:isUsedBothWays(blockade)
     local problem = bothWays and self:findRoomBehindLine(exitTile, blockade, direction) or nil
-    traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil)
+    traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil, self.timetable:getMaxSpeed())
     return problem
 end
 
