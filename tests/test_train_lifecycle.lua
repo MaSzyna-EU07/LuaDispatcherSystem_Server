@@ -9,7 +9,7 @@ local DispatcherTrain = require("lua.DispatcherTrain")
 -- A schematic with two exits (W, E) and one station track between them: exitW -> st1 -> exitE.
 local tracks, timetables, semaphores, approaching, notifications = {}, {}, {}, {}, {}
 local function tile(trackID, extra)
-	local t = {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return tracks[trackID] end}
+	local t = {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return tracks[trackID] end, isSceneryEnd = function() return false end}
 	for k, v in pairs(extra or {}) do t[k] = v end
 	return t
 end

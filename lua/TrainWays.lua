@@ -9,6 +9,10 @@ local TrainWays = {}
 ---@field tile Tile A tile of the track the front of the train is on.
 ---@field dir integer The direction the train goes on that tile.
 
+---@class TrainTarget
+---@field schematic Schematic The schematic of the final station of the train, or of the end of the scenery it leaves through.
+---@field exits string[]? The exits of that end the train may leave through, if its final station is not on the map, see `MapIndex:getSceneryEnd()`.
+
 ---@class TrainWay
 ---@field km number How many kilometers there are from the front of the train to the exit of the schematic it leaves it through.
 ---@field schematics Schematic[] The schematics the train goes through on that way, including that schematic.
@@ -64,6 +68,33 @@ function TrainWays.getPositions(timetable)
     return positions
 end
 
+---Returns where the way of the given train through the schematics ends: on the schematic of its final station, or, if that station is not
+---on the map, at the end of the scenery it leaves through (see `MapIndex:getSceneryEnd()`). Returns `nil` if neither is known.
+---@param timetable Timetable The timetable of the train.
+---@return TrainTarget?
+function TrainWays.getTarget(timetable)
+    if not timetable:hasStations() then
+        return nil
+    end
+    local schematic = _MapIndex:getSchematicForStation(timetable:getFinalStationName())
+    if schematic then
+        return {schematic = schematic}
+    end
+    local endSchematic, exits = _MapIndex:getSceneryEnd(timetable)
+    if endSchematic then
+        return {schematic = endSchematic, exits = exits}
+    end
+    return nil
+end
+
+---Returns whether the final station of the given train is on the given schematic, so that its dispatcher leads the train there.
+---@param timetable Timetable The timetable of the train.
+---@param schematic Schematic The schematic.
+---@return boolean
+function TrainWays.endsOn(timetable, schematic)
+    return timetable:hasStations() and _MapIndex:getSchematicForStation(timetable:getFinalStationName()) == schematic
+end
+
 ---Returns the tiles of the tracks of the final station of the given train on the given schematic, in the order they are tried as the end of its way:
 ---the track from its timetable first, then the other tracks of that station in the order of their names.
 ---Returns the track from the timetable as the second value, or `nil` if it has none or it is not on that station.
@@ -96,9 +127,17 @@ end
 ---@param exitIn string The exit it enters that schematic through.
 ---@return MapPath?
 function TrainWays.getMapPath(timetable, schematic, exitIn)
-    local target = _MapIndex:getSchematicForStation(timetable:getFinalStationName())
-    if not target then
+    local trainTarget = TrainWays.getTarget(timetable)
+    if not trainTarget then
         return nil
+    end
+    local target = trainTarget.schematic
+    if trainTarget.exits then
+        local pathfinder = MapPathfinder(schematic, target)
+        pathfinder:setTrain(timetable)
+        pathfinder:setInboundExit(exitIn)
+        pathfinder:setTargetExits(trainTarget.exits)
+        return pathfinder:findPath()
     end
     local candidates = TrainWays.getFinalTileCandidates(timetable, target)
     for i = 1, #candidates + 1 do
@@ -122,11 +161,16 @@ end
 ---@return boolean
 function TrainWays.leadsOnFrom(timetable, position)
     local schematic = position.tile.schematic
-    if _MapIndex:getSchematicForStation(timetable:getFinalStationName()) == schematic then
+    if TrainWays.endsOn(timetable, schematic) then
         return true
     end
     local _, exit = schematic.index:countSemaphoresToExit(position.tile, position.dir)
     local exitTile = exit and schematic.index:getExit(exit)
+    if exitTile and exitTile:isSceneryEnd() then
+        -- The way leads out of the scenery there only for a train which leaves it through that end.
+        local target = TrainWays.getTarget(timetable)
+        return target ~= nil and target.schematic == schematic and _Utils.iTableGetValueIndex(target.exits or {}, exit) ~= nil
+    end
     local destination = exitTile and exitTile:getWarpDestination()
     return destination ~= nil and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID) ~= nil
 end

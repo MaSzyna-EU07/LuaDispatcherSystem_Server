@@ -42,6 +42,10 @@ function MapIndex:clear()
     ---The length of each track the simulator has given, `false` for none, keyed by the track ID, see `:getTrackLength()`.
     ---@type table<string, number|false>
     self.simTrackLengths = {}
+    ---The ends of the scenery the trains may leave through towards each station behind them, keyed by the station name,
+    ---see `:getSceneryEnd()`.
+    ---@type table<string, Tile[]>
+    self.sceneryEnds = {}
 end
 
 ---Generates this index from the schematics which are loaded now.
@@ -78,6 +82,28 @@ function MapIndex:generate()
                     self:addTrackNeighbors(tile.trackID, destination.trackID)
                 end
             end
+            -- In the order of the exit IDs, so that the ends are tried in the same order each time.
+            for j, exitID in ipairs(_Utils.tableGetSortedKeys(index.exits)) do
+                local tile = index.exits[exitID]
+                if tile:isSceneryEnd() and tile.sceneryEndOut then
+                    for k, station in ipairs(tile.sceneryEndStations or {}) do
+                        self.sceneryEnds[station] = self.sceneryEnds[station] or {}
+                        table.insert(self.sceneryEnds[station], tile)
+                    end
+                end
+            end
+        end
+    end
+    for i, station in ipairs(_Utils.tableGetSortedKeys(self.sceneryEnds)) do
+        local tiles = self.sceneryEnds[station]
+        for j = 2, #tiles do
+            if tiles[j].schematic ~= tiles[1].schematic then
+                _Log.write(string.format("Station %s is behind the ends of the scenery on schematics %s and %s: the trains towards it leave through the ones on %s", station, tiles[1].schematic.shortcut, tiles[j].schematic.shortcut, tiles[1].schematic.shortcut), Severity.ERROR)
+                break
+            end
+        end
+        if self.stationSchematics[station] then
+            _Log.write(string.format("Station %s is behind an end of the scenery on schematic %s, but it is on schematic %s too: the trains go to the one on the map", station, tiles[1].schematic.shortcut, self.stationSchematics[station].shortcut), Severity.ERROR)
         end
     end
     self.trackIDs = _Utils.tableGetSortedKeys(self.trackNeighbors)
@@ -117,6 +143,40 @@ end
 ---@return Schematic?
 function MapIndex:getSchematicForStation(station)
     return self.stationSchematics[station]
+end
+
+---Returns the end of the scenery the given train leaves through, as its final station is not on the map: the schematic of that end
+---and the IDs of the exits of that end the train may leave through (see `Tile.sceneryEndStations`, `Tile.sceneryEndOut`), e.g. both tracks
+---of a double-track line, the way through which is picked as any other (see `MapPathfinder:setTargetExits()`). The end is the one behind
+---which the first station of its timetable after its last station on the map lies, or else the next one which is behind an end.
+---Returns `nil` if its final station is on the map, or no station of its timetable after its last station on the map is behind an end.
+---@param timetable Timetable The timetable of the train.
+---@return Schematic?, string[]?
+function MapIndex:getSceneryEnd(timetable)
+    local stations = timetable.stations
+    if #stations == 0 or self.stationSchematics[stations[#stations].name] then
+        return nil
+    end
+    local last = 0
+    for i, entry in ipairs(stations) do
+        if self.stationSchematics[entry.name] then
+            last = i
+        end
+    end
+    for i = last + 1, #stations do
+        local tiles = self.sceneryEnds[stations[i].name]
+        if tiles then
+            local schematic = tiles[1].schematic
+            local exits = {}
+            for j, tile in ipairs(tiles) do
+                if tile.schematic == schematic then
+                    table.insert(exits, assert(tile.warpID))
+                end
+            end
+            return schematic, exits
+        end
+    end
+    return nil
 end
 
 ---Returns the schematic where the specified track has a shunting target, i.e. where shunting moves to and from it are dispatched.

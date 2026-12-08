@@ -40,6 +40,10 @@ end
 ---@return string?
 function Dispatcher:getApproachingTrainTimetableForExit(tile)
     -- Check some preconditions.
+    if tile:isSceneryEnd() then
+        -- Nothing is seen behind an end of the scenery, the track behind it ends with a portal.
+        return
+    end
     if not tile:getWarpDestination() then
         _Log.write(string.format("WARNING: Exit `%s` not checked - no destination set", tile.warpID or "nil"))
         return
@@ -139,7 +143,7 @@ end
 ---@param exitID string The exit the train has been seen at.
 ---@return boolean
 function Dispatcher:isComingThrough(timetable, exitID)
-    if not timetable:hasStations() or _MapIndex:getSchematicForStation(timetable:getFinalStationName()) == self.schematic then
+    if not timetable:hasStations() or TrainWays.endsOn(timetable, self.schematic) then
         return true
     end
     return TrainWays.getMapPath(timetable, self.schematic, exitID) ~= nil
@@ -233,8 +237,13 @@ function Dispatcher:removeGoneTrains(approaching)
         if reason then
             -- Before the dispatcher forgets the routes set for the train.
             local leftSet = early and train:getSemaphoresStillSet() or {}
+            local leftScenery = train:hasLeftScenery()
             self:removeTrain(timetableID)
             _Log.write(string.format("Train %s removed from schematic %s: %s", timetableID, self.schematic.shortcut, reason), early and Severity.ERROR or Severity.INFO)
+            if leftScenery then
+                -- Its vehicles have gone out of the simulation: nothing is known about where it is any longer.
+                _Obj.trainTracker:forgetTrain(timetableID)
+            end
             if early then
                 if #leftSet > 0 then
                     local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))

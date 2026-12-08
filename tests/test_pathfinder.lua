@@ -405,7 +405,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
-		local timetable = {getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final"}}}
+		local timetable = {hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
 end)
@@ -422,7 +422,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
-		local timetable = {id = "R1", getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
+		local timetable = {id = "R1", hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
 		return DispatcherTrain(start, timetable), exits
 	end
 	-- Track 1 cannot be reached at all, track 2 only through exit W, which leads to T_E.

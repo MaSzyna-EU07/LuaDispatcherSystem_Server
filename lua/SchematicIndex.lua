@@ -41,6 +41,10 @@ function SchematicIndex:new(schematic)
     self.semaphores = {}
     ---@type table<string, Tile>
     self.exits = {}
+    ---The ends of the scenery without an ID, which are not indexed, so that they are reported (see `:checkExits()`). The other exit points
+    ---without one are not, as they may only take the user to another schematic when clicked.
+    ---@type Tile[]
+    self.endsWithoutID = {}
     ---@alias BlockadeIndexData {tracks: Track[], semaphores: Semaphore[], semaphoresN: Semaphore[]}
     ---@type table<string, BlockadeIndexData>
     self.blockades = {}
@@ -184,7 +188,13 @@ end
 ---@private
 ---@param tile Tile The tile.
 function SchematicIndex:indexExit(tile)
-    if not (tile:isExitPoint() and tile.warpID) then
+    if not tile:isExitPoint() then
+        return
+    end
+    if not tile.warpID then
+        if tile:isSceneryEnd() then
+            table.insert(self.endsWithoutID, tile)
+        end
         return
     end
     self.exits[tile.warpID] = tile
@@ -222,10 +232,26 @@ end
 ---as trains are dispatched from and to the tracks of the exits.
 ---@private
 function SchematicIndex:checkExits()
+    table.sort(self.endsWithoutID, function(a, b) return a.y < b.y or (a.y == b.y and a.x < b.x) end)
+    for i, tile in ipairs(self.endsWithoutID) do
+        _Log.write(string.format("End of the scenery at %s has no ID: it is not used, so no train leaves the scenery through it", tile:getLocation()), Severity.ERROR)
+    end
     for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
         local tile = self.exits[exitID]
         if not tile:getWarpExitDirection() then
             _Log.write(string.format("Exit %s at %s does not continue the track it is on (e.g. a horizontal arrow at the end of a vertical track): the trains coming through it are not seen, and are not followed across it", exitID, tile:getLocation()), Severity.ERROR)
+        end
+        if tile:isSceneryEnd() then
+            if tile.warp then
+                _Log.write(string.format("Exit %s at %s is an end of the scenery, but it is linked to schematic %s too: the link is not used", exitID, tile:getLocation(), tile.warp), Severity.ERROR)
+            end
+            if not tile.sceneryEndOut and not tile.sceneryEndIn then
+                _Log.write(string.format("End of the scenery %s at %s lets no train out nor in", exitID, tile:getLocation()), Severity.ERROR)
+            elseif tile.sceneryEndOut and not tile.sceneryEndStations then
+                _Log.write(string.format("End of the scenery %s at %s has no stations behind it: no train leaves through it", exitID, tile:getLocation()), Severity.ERROR)
+            end
+        elseif not tile.warp then
+            _Log.write(string.format("Exit %s at %s leads to no schematic: link it to an exit of another schematic, or mark it as an end of the scenery", exitID, tile:getLocation()), Severity.ERROR)
         end
     end
     if not self.hasControllableSemaphores then

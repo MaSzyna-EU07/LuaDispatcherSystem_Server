@@ -108,8 +108,14 @@ function DispatcherTrain:plan(tile)
     -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
     local exitTile, finalHere = self:getExitTile(tile)
     if not exitTile and not finalHere then
+        local target = TrainWays.getTarget(timetable)
         if self:wouldGoOnReversed(tile) then
             problem = string.format("it has to change direction here: its locomotive can be run around it (`ob %s`)", tostring(tile.trackID))
+        elseif timetable:hasStations() and not target then
+            problem = string.format("neither its final station %s nor an end of the scenery towards it is on the map", timetable:getFinalStationName())
+        elseif target and target.exits then
+            -- The way through the schematics is broken somewhere, most often by an exit without a track ID, which the log tells.
+            problem = string.format("its way to the end of the scenery on %s cannot be found (an exit on the way may have no track ID)", target.schematic.shortcut)
         else
             problem = "its way out of this schematic cannot be found"
         end
@@ -623,7 +629,8 @@ function DispatcherTrain:getStationEntries()
     return entries
 end
 
----Returns the exit tile for this train to leave the schematic through.
+---Returns the exit tile for this train to leave the schematic through: towards its final station, or, if that station is not on the map,
+---towards the end of the scenery it leaves through (see `TrainWays.getTarget()`), which may be an exit of this schematic.
 ---Returns `nil` if the tile cannot be found or the final station of the train is on this schematic, and `true` as the second value in the latter case.
 ---@param tile Tile The tile the train is coming from (or currently at).
 ---@return Tile?, boolean?
@@ -631,20 +638,27 @@ function DispatcherTrain:getExitTile(tile)
     -- Find out the correct exit tile.
     local timetable = self.timetable
     local destination = timetable:getFinalStationName()
-    local targetSchematic = _MapIndex:getSchematicForStation(destination)
-    if targetSchematic == self.schematic then
+    local target = TrainWays.getTarget(timetable)
+    if target and target.schematic == self.schematic and not target.exits then
         -- This is the final station! We're done!
         return nil, true
     end
-    if not targetSchematic then
-        _Log.write(string.format("Could not find schematic for station %s, aborting", destination))
+    if not target then
+        _Log.write(string.format("Could not find schematic for station %s, nor an end of the scenery towards it, aborting", destination), Severity.ERROR)
         return
+    end
+    local targetSchematic = target.schematic
+    local path
+    if target.exits then
+        path = self:findMapPath(tile, targetSchematic, nil, target.exits)
     end
     -- The track of the final station steers which way the train leaves this schematic. If it cannot be reached,
     -- another track of that station is tried, and then only the schematic of that station.
     local finalEntry = timetable.stations[#timetable.stations]
-    local candidates, preferred = self:getFinalTileCandidates(targetSchematic)
-    local path
+    local candidates, preferred = {}, nil
+    if not target.exits then
+        candidates, preferred = self:getFinalTileCandidates(targetSchematic)
+    end
     for i, finalTile in ipairs(candidates) do
         path = self:findMapPath(tile, targetSchematic, finalTile)
         if path then
@@ -654,7 +668,7 @@ function DispatcherTrain:getExitTile(tile)
             break
         end
     end
-    if not path then
+    if not path and not target.exits then
         path = self:findMapPath(tile, targetSchematic, nil)
         if path and #candidates > 0 then
             _Log.write(string.format("No track of the final station %s of train %s can be reached, the way leads only to its schematic %s", finalEntry.name, timetable.id, targetSchematic.shortcut), Severity.ERROR)
@@ -693,8 +707,9 @@ end
 ---@param tile Tile The tile the train is coming from (or currently at).
 ---@param targetSchematic Schematic The schematic to get to.
 ---@param targetTile Tile? A tile on that schematic which must be reachable from where the train enters it.
+---@param targetExits string[]? The ends of the scenery on that schematic to leave it through instead, see `MapPathfinder:setTargetExits()`.
 ---@return MapPath?
-function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile)
+function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile, targetExits)
     _Log.write(string.format("Target tile for the Map Pathfinder is: %s", targetTile and targetTile:getLocation() or "none"))
     local pathfinder = MapPathfinder(self.schematic, targetSchematic)
     -- Make sure to consider only exits that this schematic can physically find the path to.
@@ -703,6 +718,9 @@ function DispatcherTrain:findMapPath(tile, targetSchematic, targetTile)
     pathfinder:setStartTile(tile, self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
     -- TODO: Make sure the pathfinder always hits all tiles it should, also on intermediate stations?
     pathfinder:setTargetTile(targetTile)
+    if targetExits then
+        pathfinder:setTargetExits(targetExits)
+    end
     pathfinder:setTrain(self.timetable)
     -- TODO: Other train properties
     local path = pathfinder:findPath()
@@ -716,11 +734,14 @@ end
 ---@param tile Tile The tile the train is standing on.
 ---@return boolean
 function DispatcherTrain:wouldGoOnReversed(tile)
-    local targetSchematic = _MapIndex:getSchematicForStation(self.timetable:getFinalStationName())
-    if tile.warpID or not targetSchematic or not self:getHeadOnTile(tile) then
+    local target = TrainWays.getTarget(self.timetable)
+    if tile.warpID or not target or not self:getHeadOnTile(tile) then
         return false
     end
-    local pathfinder = MapPathfinder(self.schematic, targetSchematic)
+    local pathfinder = MapPathfinder(self.schematic, target.schematic)
+    if target.exits then
+        pathfinder:setTargetExits(target.exits)
+    end
     pathfinder:setStartTile(tile, nil, true)
     pathfinder:setTrain(self.timetable)
     local path = pathfinder:findPath()
@@ -1802,6 +1823,9 @@ function DispatcherTrain:getRemovalReason()
     end
     if self.entered then
         if not self:isOnSchematic() then
+            if self:hasLeftScenery() then
+                return "it has left the scenery through exit " .. tostring(self.steps[#self.steps].tile.warpID), false
+            end
             -- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
             return "it has left the schematic", self.step < #self.steps and self.routesSet
         end
@@ -1813,6 +1837,15 @@ function DispatcherTrain:getRemovalReason()
             return "it is no longer approaching exit " .. self.approachExit, #self.steps > 1 and self.routesSet
         end
     end
+end
+
+---Returns whether this train has left the scenery: it has been on this schematic, is no longer on it, and has been dispatched out
+---through an end of the scenery (see `Tile:isSceneryEnd()`), which was the last step of its plan. It has gone through the portal
+---behind that end then, out of the simulation.
+---@return boolean
+function DispatcherTrain:hasLeftScenery()
+    local last = self.steps[#self.steps]
+    return self.entered and self.step == #self.steps and last ~= nil and last.tile:isSceneryEnd() and not self:isOnSchematic()
 end
 
 ---Returns whether this train, out of sight of the scan of its exit, is known to be still coming through it:

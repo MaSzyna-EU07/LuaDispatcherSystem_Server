@@ -62,6 +62,12 @@ function MapPathfinder:new(start, target)
     self.startAllowReverse = false
     self.target = target
     self.targetTile = nil -- More precise information for the pathfinder
+    ---The exits of the target schematic the train is to leave it through, if it goes out of the scenery there, see `:setTargetExits()`.
+    ---@type string[]?
+    self.targetExits = nil
+    ---The exit of the target schematic the found way leaves it through, if the train goes out of the scenery there.
+    ---@type string?
+    self.targetExitOut = nil
     ---The maximum speed of the train, in km/h, see `:setSpeed()`.
     self.speed = 160
     ---Whether the train takes the suburban tracks, see `:setSuburban()`.
@@ -145,6 +151,14 @@ function MapPathfinder:setTargetTile(tile)
     self.targetTile = tile
 end
 
+---Sets the exits of the target schematic, ends of the scenery (see `Tile:isSceneryEnd()`), the train is to leave it through, instead of
+---a tile on it to get to: the way leads out through the one of them which it can get to from where it enters that schematic, or from
+---where it stands there. Of more of them, the one with the lowest cost is taken, see `:getTargetExitCost()`.
+---@param exits string[] The IDs of the exits.
+function MapPathfinder:setTargetExits(exits)
+    self.targetExits = exits
+end
+
 ---Sets the maximum speed of the train, in km/h. The way the train needs the least time for is taken, see `:getPassingTime()`.
 ---@param speed number The speed.
 function MapPathfinder:setSpeed(speed)
@@ -206,7 +220,15 @@ function MapPathfinder:findPathStep()
     if not schematic then
         return false
     end
-    if schematic == self.target and exitIn and (not self.targetTile or schematic:doesPathExist({schematic.index:getExit(exitIn), self.targetTile}, self.mode)) then
+    if schematic == self.target and self.targetExits then
+        -- The train goes out of the scenery there, also if it starts on that schematic.
+        local exitOut = self:pickTargetExit(schematic, exitIn)
+        if exitOut then
+            self.targetInboundExit = exitIn
+            self.targetExitOut = exitOut
+            return true
+        end
+    elseif schematic == self.target and exitIn and (not self.targetTile or schematic:doesPathExist({schematic.index:getExit(exitIn), self.targetTile}, self.mode)) then
         -- We've taken a winner!
         self.targetInboundExit = exitIn
         return true
@@ -298,6 +320,47 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
     end
     -- This entry has been explored. That's it.
     entry.explored = true
+end
+
+---Returns the exit of the target schematic out of the scenery (see `:setTargetExits()`) the train can leave through, having entered
+---that schematic through the given exit, or starting there: the one with the lowest cost of them (see `:getTargetExitCost()`), the first
+---one given of equal ones. Returns `nil` if it can leave through none of them.
+---@private
+---@param schematic Schematic The target schematic.
+---@param exitIn string? The exit the train enters it through, or `nil` if it starts there.
+---@return string?
+function MapPathfinder:pickTargetExit(schematic, exitIn)
+    local best, bestCost = nil, math.huge
+    for i, exitOut in ipairs(self.targetExits or {}) do
+        local tile = schematic.index:getExit(exitOut)
+        if tile and exitOut ~= exitIn and isExitUsable(tile, schematic) and self:canPassSchematic(schematic, exitIn, exitOut) then
+            local cost = self:getTargetExitCost(schematic, exitIn, exitOut)
+            if cost < bestCost then
+                best, bestCost = exitOut, cost
+            end
+        end
+    end
+    return best
+end
+
+---Returns the cost of leaving the target schematic through the given exit out of the scenery, having entered it through the given one:
+---the time the train needs to go through the schematic (see `:getPassingTime()`), longer on the tracks of the other kind, with the extra
+---cost of going on the track of the opposite direction, as for the way to any other exit (see `:exploreSchematic()`).
+---@private
+---@param schematic Schematic The target schematic.
+---@param exitIn string? The exit the train enters it through, or `nil` if it starts there.
+---@param exitOut string The exit out of the scenery.
+---@return number
+function MapPathfinder:getTargetExitCost(schematic, exitIn, exitOut)
+    local tile = assert(schematic.index:getExit(exitOut))
+    local time = self:getPassingTime(schematic, exitIn, exitOut)
+    if tile.warpSuburban ~= self.suburban then
+        time = time * OTHER_TRACKS_FACTOR
+    end
+    if tile.targetW24 then
+        time = time + OPPOSITE_TRACK_COST
+    end
+    return time
 end
 
 ---Returns the next unexplored pair (schematic, its inbound exit) with the lowest cost, the one set first of equal ones.
@@ -422,6 +485,10 @@ function MapPathfinder:getPath(schematic, exit)
     local path = {}
     for i, curEntry in ipairs(entries) do
         table.insert(path, {schematic = curEntry.schematic, exitIn = curEntry.exitIn, exitOut = entries[i + 1] and entries[i + 1].entry.prev.exitOut})
+    end
+    -- A way out of the scenery leaves the target schematic through the exit picked, see `:pickTargetExit()`.
+    if schematic == self.target and self.targetExitOut then
+        path[#path].exitOut = self.targetExitOut
     end
     return path
 end
