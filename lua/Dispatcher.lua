@@ -153,6 +153,15 @@ function Dispatcher:onRouteCut(semaphoreID, trackID)
     end
 end
 
+---Tells the trains that a train has passed the given semaphore along the route from it, see `DispatcherTrain:onSemaphorePassed()`.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackID string The first track of the route.
+function Dispatcher:onSemaphorePassed(semaphoreID, trackID)
+    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
+        self.trains[timetableID]:onSemaphorePassed(semaphoreID, trackID)
+    end
+end
+
 ---Tells the trains that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackIDs string[] The tracks of the route which it has led to, now unreserved.

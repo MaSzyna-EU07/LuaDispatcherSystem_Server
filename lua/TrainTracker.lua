@@ -549,6 +549,27 @@ function TrainTracker:isOnTrack(timetableID, track)
     return false
 end
 
+---Returns the timetable IDs of the trains known for sure to have vehicles on the given track, in alphabetical order: the trains with
+---a driver on it, and the trains of the other vehicles on it by their couplers, if the simulator tells them (see `API:canReadConsists()`).
+---Unlike `:getTrainsOnTrack()`, no train is guessed by the tracks around.
+---@param track Track The track.
+---@return string[]
+function TrainTracker:getKnownTrainsOnTrack(track)
+    local found = {}
+    for i, name in ipairs(track:getTimetables()) do
+        found[name] = true
+    end
+    if _API:canReadConsists() then
+        for i, vehicle in ipairs(track:getVehicles()) do
+            local name = self:getTrainOfVehicle(vehicle)
+            if name then
+                found[name] = true
+            end
+        end
+    end
+    return _Utils.tableGetSortedKeys(found)
+end
+
 ---Returns the timetable IDs of the trains which take the given track (see `:getTracks()`), in alphabetical order.
 ---These are the trains with a driver on the track, or if there is none, the trains whose line of tracks reaches it.
 ---Returns an empty list if no train is found, e.g. for wagons standing alone.

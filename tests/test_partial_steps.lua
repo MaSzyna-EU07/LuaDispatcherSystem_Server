@@ -56,6 +56,8 @@ end
 -- No blockades behind the exits.
 _MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
+	setRouteOwner = function() end,
+	getRouteOwner = function() return nil end,
 	getTrack = function(_, id) return tracks[id] end,
 	assertGetTrack = function(_, id) return assert(tracks[id]) end,
 	getSwitch = function() return nil end,

@@ -42,6 +42,9 @@ function Objects:new()
     ---see `:turnTrainsStandingTheWrongWay()`.
     ---@type table<string, string>
     self.wrongWayChecked = {}
+    ---The train each route set now from a semaphore has been set for by its dispatcher, keyed by the semaphore ID, see `:setRouteOwner()`.
+    ---@type table<string, string>
+    self.routeOwners = {}
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -364,6 +367,33 @@ end
 function Objects:onRouteCut(semaphoreID, trackID)
 	for i, name in ipairs(self:getSchematicList()) do
 		self:assertGetSchematic(name).dispatcher:onRouteCut(semaphoreID, trackID)
+	end
+end
+
+---Notes which train the route set now from the given semaphore is for, or that it is for no train known, e.g. a route set by hand:
+---each route set from a semaphore forgets the train before (see `Schematic:dispatchItineraries()`), and a dispatcher notes its train
+---(see `DispatcherTrain:dispatchRoute()`). Only that train is told when the route is cut or taken by another train
+---(see `DispatcherTrain:onRouteCut()`, `DispatcherTrain:onSemaphorePassed()`), not a train which has passed the semaphore before.
+---@param semaphoreID string The ID of the semaphore.
+---@param timetableID string? The timetable ID of the train, or `nil` for none.
+function Objects:setRouteOwner(semaphoreID, timetableID)
+    self.routeOwners[semaphoreID] = timetableID
+end
+
+---Returns which train the route set now from the given semaphore is for, see `:setRouteOwner()`, or `nil` if it is not known.
+---@param semaphoreID string The ID of the semaphore.
+---@return string?
+function Objects:getRouteOwner(semaphoreID)
+    return self.routeOwners[semaphoreID]
+end
+
+---Tells the dispatchers that a train has passed the given semaphore along the route from it, entering its first track,
+---see `DispatcherTrain:onSemaphorePassed()`.
+---@param semaphoreID string The ID of the semaphore.
+---@param trackID string The first track of the route.
+function Objects:onSemaphorePassed(semaphoreID, trackID)
+	for i, name in ipairs(self:getSchematicList()) do
+		self:assertGetSchematic(name).dispatcher:onSemaphorePassed(semaphoreID, trackID)
 	end
 end
 

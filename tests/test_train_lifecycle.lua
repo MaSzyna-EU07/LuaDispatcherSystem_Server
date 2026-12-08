@@ -43,7 +43,7 @@ _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	getSemaphore = function(_, id) return semaphores[id] end,
 	trainTracker = T.simpleTrainTracker(),
-	getRunAround = function() return nil end,
+	getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
 _Com = {notify = function(text) table.insert(notifications, text) end}

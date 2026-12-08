@@ -53,7 +53,7 @@ _Obj = {
 			head = {track = head.track, from = "after", dir = 2, tile = st1}
 		end,
 	},
-	getRunAround = function() return nil end,
+	getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end,
 	getSemaphore = function() return nil end,
 	assertGetTrack = function(_, id)
 		return {sendCommand = function(_, str, n1, n2, timetableID)

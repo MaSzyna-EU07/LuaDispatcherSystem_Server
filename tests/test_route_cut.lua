@@ -1,5 +1,5 @@
--- A route cut by another train: when a train enters a track of a route set for another one, which has not passed its semaphore yet,
--- e.g. a train rolling back onto the track the other one was to stop on, the route is set again once its way is free.
+-- A route cut or taken by another train: when a train enters a track of a route set for another one, which has not passed its semaphore yet,
+-- e.g. a train rolling back onto the track the other one was to stop on, or passes its semaphore along it, the route is set again once its way is free.
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
@@ -102,10 +102,31 @@ T.test("a route cut by another train before the train has passed its semaphore i
 	assert(train.step == 2 and _Obj:assertGetTrack("T1").reserved, "set again")
 end)
 
+T.test("a route taken by another train passing its semaphore is set again for the train it was set for, once its way is free", function()
+	local train = setup()
+	train:dispatch()
+	assert(train.step == 2)
+	-- X1, turned around in front of IC1, passes S_W along the route of IC1.
+	local tw1 = _Obj:assertGetTrack("TW1")
+	tw1.vehicles[{timetable = "X1"}] = 1
+	tw1:busy()
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_W", "back in the plan")
+	assert(_Obj:assertGetTrack("T1").reserved, "the rest of the route stays for X1")
+	assert(notifications[#notifications] == "Train X1 has taken the route from S_W set for train IC1: it is set again for IC1 once its way is free", tostring(notifications[#notifications]))
+	-- X1 has gone through the station.
+	tw1.vehicles = {}
+	for i, trackID in ipairs({"TW1", "T1W", "T1"}) do
+		_Obj:assertGetTrack(trackID):free()
+	end
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("T1").reserved, "set again")
+end)
+
 T.test("a route is not set again when the train itself goes along it", function()
 	local train = setup()
 	train:dispatch()
 	-- IC1 passes S_W: its first track, then track 1.
+	_Obj:assertGetTrack("TW1").vehicles[{timetable = "IC1"}] = 1
 	_Obj:assertGetTrack("TW1"):busy()
 	_Obj:assertGetTrack("T1"):busy()
 	assert(train.step == 2, "not cut")
