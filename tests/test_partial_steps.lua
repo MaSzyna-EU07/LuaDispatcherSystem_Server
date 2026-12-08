@@ -116,15 +116,15 @@ T.test("a missing resume semaphore starts the step over", function()
 	assert(train.step == 2 and semaphores.S1.cleared == 1 and semaphores.S2.cleared == 1)
 end)
 
-T.test("dispatchItineraries reports how many itineraries have been dispatched", function()
+T.test("setRoute reports how many itineraries have been dispatched", function()
 	reset()
-	local itineraries = assert(schematic:pathfind("A", "D", require("lua.core.Enums.PathMode").TRAIN))
-	assert(#itineraries == 2 and itineraries[1].semaphore == "S1" and itineraries[2].semaphore == "S2")
+	local route = assert(schematic:pathfind("A", "D", require("lua.core.Enums.PathMode").TRAIN))
+	assert(route:count() == 2 and route.itineraries[1].semaphore == "S1" and route.itineraries[2].semaphore == "S2")
 	semaphores.S1.stop = false
-	local success, count = schematic:dispatchItineraries(itineraries)
+	local success, count = schematic:setRoute(route)
 	assert(success == false and count == 0)
 	semaphores.S1.stop = true
-	success, count = schematic:dispatchItineraries(itineraries)
+	success, count = schematic:setRoute(route)
 	assert(success == true and count == 2)
 end)
 

@@ -36,12 +36,14 @@ local schematic = {
 		if via[to] then tracks[via[to]] = true end
 		return {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = trackList, tracks = tracks}}
 	end,
-	dispatchItineraries = function(_, itineraries)
+	setRoute = function(_, route)
+		local itineraries = route.itineraries
 		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
 		return true, #itineraries
 	end,
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[2].trackID] end,
 }
+T.routeSchematic(schematic)
 local tracker = {
 	getHead = function() return head end,
 	isOnTrack = function(_, id, track) return track:getTimetable() == id end,

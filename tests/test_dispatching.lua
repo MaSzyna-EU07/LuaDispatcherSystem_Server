@@ -135,10 +135,10 @@ T.test("shunting semaphore cannot start a train path, but can start a shunting o
 	assert(s:pathfindTiles(s:assertGetTile(1, 6), s:assertGetTile(3, 8), PathMode.SHUNT) ~= nil, "pm from Tm in shunting mode")
 end)
 
-T.test("itineraries are built and doesPathExist uses canReach", function()
+T.test("routes are built and doesPathExist uses canReach", function()
 	local s = buildSchematic(SemaphoreType.SEM)
-	local itineraries = assert(s:pathfind("t1", "t2", PathMode.TRAIN))
-	assert(#itineraries == 1 and itineraries[1].semaphore == "S1")
+	local route = assert(s:pathfind("t1", "t2", PathMode.TRAIN))
+	assert(route:count() == 1 and route:getStartSemaphore() == "S1")
 	local a = {trackID = "t1", getLocation = function() return "a" end}
 	local b = {trackID = "t2", getLocation = function() return "b" end}
 	assert(s:doesPathExist({a, b}, PathMode.TRAIN) == true)

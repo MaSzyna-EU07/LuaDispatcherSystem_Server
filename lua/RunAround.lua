@@ -395,13 +395,13 @@ function RunAround:setRoute(move)
     local startTile = self.schematic.index:getSemaphore(move.start)
     local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
     local electric = _Obj.trainTracker:isElectric(self.timetableID) == true
-    local itineraries = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric)
-    if not itineraries then
+    local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric)
+    if not route then
         return
     end
-    local success, dispatched = self.schematic:dispatchItineraries(itineraries)
+    local success, dispatched = self.schematic:setRoute(route)
     for i = 1, dispatched do
-        for trackID, _ in pairs(itineraries[i].tracks) do
+        for trackID, _ in pairs(route.itineraries[i].tracks) do
             self:watch(move, trackID)
         end
     end
@@ -419,7 +419,7 @@ function RunAround:setRoute(move)
         self:say(string.format("move %s of %s: to %s", self.move, #self.moves, move.target))
     elseif dispatched > 0 then
         -- Continue from the semaphore where the dispatched part ends.
-        move.start = itineraries[dispatched + 1].semaphore
+        move.start = route.itineraries[dispatched + 1].semaphore
     end
 end
 

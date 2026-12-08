@@ -28,12 +28,14 @@ local schematic = {
 		end
 		return allowReverse and {{semaphoreID = ahead}, {semaphoreID = behind}} or {{semaphoreID = ahead}}
 	end,
-	dispatchItineraries = function(_, itineraries)
+	setRoute = function(_, route)
+		local itineraries = route.itineraries
 		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
 		return true, #itineraries
 	end,
 	doesPathExist = function() return true end,
 }
+T.routeSchematic(schematic)
 -- No blockades behind the exits.
 _MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {

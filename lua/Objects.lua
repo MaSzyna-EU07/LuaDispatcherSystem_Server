@@ -371,7 +371,7 @@ function Objects:onRouteCut(semaphoreID, trackID)
 end
 
 ---Notes which train the route set now from the given semaphore is for, or that it is for no train known, e.g. a route set by hand:
----each route set from a semaphore forgets the train before (see `Schematic:dispatchItineraries()`), and a dispatcher notes its train
+---each route set from a semaphore forgets the train before (see `Schematic:setRoute()`), and a dispatcher notes its train
 ---(see `DispatcherTrain:dispatchRoute()`). Only that train is told when the route is cut or taken by another train
 ---(see `DispatcherTrain:onRouteCut()`, `DispatcherTrain:onSemaphorePassed()`), not a train which has passed the semaphore before.
 ---@param semaphoreID string The ID of the semaphore.

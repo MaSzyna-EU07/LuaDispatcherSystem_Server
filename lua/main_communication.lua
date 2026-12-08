@@ -27,16 +27,16 @@ local com = {}
 ---@param from string What the route starts from, e.g. the track or the semaphore, for the client.
 ---@param to string What the route leads to, e.g. the track ID, for the client.
 ---@param mode PathMode Whether it is a train or a shunting route.
----@param find fun(ignoreOccupied: boolean): Itinerary[]? Finds the route.
+---@param find fun(ignoreOccupied: boolean): Route? Finds the route.
 local function setRouteByHand(schematic, from, to, mode, find)
-	local itineraries = find(false)
-	if itineraries then
-		schematic:dispatchItineraries(itineraries, to)
+	local route = find(false)
+	if route then
+		schematic:setRoute(route, to)
 		return
 	end
 	local best = find(true)
 	if best then
-		schematic:reportRouteProblems(best[1].semaphore, to, schematic.getRouteProblems(best))
+		schematic:reportRouteProblems(best:getStartSemaphore() or from, to, best:getProblems())
 		return
 	end
 	local text = string.format("No %s route leads from %s to %s", mode == PathMode.SHUNT and "shunting" or "train", from, to)

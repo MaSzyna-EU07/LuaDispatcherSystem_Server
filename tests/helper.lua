@@ -20,6 +20,22 @@ function helper.noop()
 	return setmetatable({}, {__index = function() return function() end end})
 end
 
+---Makes the pathfinding of the given stand-in schematic (`pathfind`, `pathfindTiles`) give routes (see `Route`) made of the lists
+---of itineraries its functions give.
+---@param schematic table The stand-in schematic.
+function helper.routeSchematic(schematic)
+	local Route = require("lua.core.Pathfinder.Route")
+	for i, name in ipairs({"pathfind", "pathfindTiles"}) do
+		local find = schematic[name]
+		if find then
+			schematic[name] = function(...)
+				local itineraries = find(...)
+				return itineraries and Route(itineraries) or nil
+			end
+		end
+	end
+end
+
 ---Returns a stand-in for the train tracker where no front is known and a train takes only the tracks with its vehicles on them,
 ---as if there were no wagons. Each track it is given must have `:getTimetable()`.
 ---@return table

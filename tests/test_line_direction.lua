@@ -154,8 +154,8 @@ T.test("a route by hand onto the line is set only onto a blockade set the way of
 	local PathMode = require("lua.core.Enums.PathMode")
 	---Asks for the route from S1_E to the exit, as by hand, and cancels it after.
 	local function setRoute()
-		local itineraries = assert(schematic:pathfindTiles(assert(schematic.index:getSemaphore("S1_E")), assert(schematic.index:getExit("E")), PathMode.TRAIN))
-		local success = schematic:dispatchItineraries(itineraries, "E")
+		local route = assert(schematic:pathfindTiles(assert(schematic.index:getSemaphore("S1_E")), assert(schematic.index:getExit("E")), PathMode.TRAIN))
+		local success = schematic:setRoute(route, "E")
 		_Obj:assertGetSemaphore("S1_E"):stop()
 		_Obj:assertGetTrack("A1"):unreserve()
 		return success
@@ -195,8 +195,8 @@ T.test("a route by hand may lead onto a closed track while a train is admitted o
 	local PathMode = require("lua.core.Enums.PathMode")
 	_Obj:setBlockadeClosed(blockade, true)
 	local function setRoute()
-		local itineraries = assert(schematic:pathfindTiles(assert(schematic.index:getSemaphore("S1_E")), assert(schematic.index:getExit("E")), PathMode.TRAIN))
-		return schematic:dispatchItineraries(itineraries, "E")
+		local route = assert(schematic:pathfindTiles(assert(schematic.index:getSemaphore("S1_E")), assert(schematic.index:getExit("E")), PathMode.TRAIN))
+		return schematic:setRoute(route, "E")
 	end
 	assert(setRoute() == false, "nobody admitted")
 	_Obj:setBlockadeAdmitted(blockade, "WRK1", true)

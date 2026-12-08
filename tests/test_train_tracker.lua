@@ -258,9 +258,9 @@ end)
 
 T.test("pathfind does not send a train backwards unless it can reverse there", function()
 	assert(schematic:pathfind("B", "A", PathMode.TRAIN, true, movingRight, false) == nil)
-	local itineraries = assert(schematic:pathfind("B", "A", PathMode.TRAIN, true, movingRight, true))
-	assert(itineraries[1].semaphore == "S_W")
-	assert(assert(schematic:pathfind("B", "C", PathMode.TRAIN, true, movingRight, false))[1].semaphore == "S_E")
+	local route = assert(schematic:pathfind("B", "A", PathMode.TRAIN, true, movingRight, true))
+	assert(route:getStartSemaphore() == "S_W")
+	assert(assert(schematic:pathfind("B", "C", PathMode.TRAIN, true, movingRight, false)):getStartSemaphore() == "S_E")
 end)
 
 T.test("reachability checks for planning respect the direction of a standing train", function()

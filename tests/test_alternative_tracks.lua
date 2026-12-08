@@ -40,12 +40,14 @@ local schematic = {
 	getPathTarget = function(self, id) return self.index:getTrack(id).trainTarget end,
 	pathfind = function(_, from, to) return not blocked[to] and {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = {}}} or nil end,
 	pathfindTiles = function(_, from, target) return not blocked[target.target] and {{semaphore = from.semaphore, route = from.semaphore .. "->" .. target.target, speed = 100, trackList = {}}} or nil end,
-	dispatchItineraries = function(_, itineraries)
+	setRoute = function(_, route)
+		local itineraries = route.itineraries
 		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
 		return true, #itineraries
 	end,
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[1].trackID] end,
 }
+T.routeSchematic(schematic)
 _Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end, getSemaphore = function() return nil end}
 _Com = {notify = function(text) table.insert(notifications, text) end}
 _CurrentTime = Time.hm(10, 0)

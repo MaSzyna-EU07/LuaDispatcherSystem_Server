@@ -21,8 +21,8 @@ world.addTimetable("EIE1151", "09:10", '{"category":"EIC","name":"Korba","statio
 world.occupy("Ml_It4", "TMS119501")
 world.place("TMS119501", "Ml_It4", "Ml_Iz11")
 local sul = _Obj:assertGetSchematic("Sul")
-local itineraries = assert(sul:pathfind("Ml_It4", "A2-1922@LK2.2", PathMode.TRAIN, true), "No route for TMS119501 out of Sulejówek")
-assert(sul:dispatchItineraries(itineraries), "Could not set the route for TMS119501 out of Sulejówek")
+local route = assert(sul:pathfind("Ml_It4", "A2-1922@LK2.2", PathMode.TRAIN, true), "No route for TMS119501 out of Sulejówek")
+assert(sul:setRoute(route), "Could not set the route for TMS119501 out of Sulejówek")
 
 -- EIE1151 on the main track: its rear on 1722-1922, its front on 1582-1722.
 world.occupy("1722-1922@LK2.2", "EIE1151")

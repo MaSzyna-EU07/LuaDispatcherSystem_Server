@@ -61,12 +61,14 @@ local schematic = {
 	getPathTarget = function(_, trackID) return trackID end,
 	pathfindTiles = function() return {itinerary("X_E", "x_e", "exitE")} end,
 	getPathStartTilesForTrain = function() return {{semaphoreID = "X_1"}} end,
-	dispatchItineraries = function(_, itineraries)
+	setRoute = function(_, route)
+		local itineraries = route.itineraries
 		for _, it in ipairs(itineraries) do table.insert(routes, it.route) end
 		return true, #itineraries
 	end,
 	doesPathExist = function() return true end,
 }
+T.routeSchematic(schematic)
 _Obj = {
 	trainTracker = T.simpleTrainTracker(),
 	getRunAround = function() return nil end, setRouteOwner = function() end, getRouteOwner = function() return nil end,

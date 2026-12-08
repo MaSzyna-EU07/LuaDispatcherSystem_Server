@@ -25,9 +25,10 @@ local schematic = {
 		stations = {},
 	},
 	pathfind = function(_, from, to) return {{route = from .. "->" .. to, speed = 100, trackList = {}}} end,
-	dispatchItineraries = function(_, itineraries) table.insert(dispatched, itineraries[1].route) return true, #itineraries end,
+	setRoute = function(_, route) table.insert(dispatched, route.itineraries[1].route) return true, route:count() end,
 	doesPathExist = function() return true end,
 }
+T.routeSchematic(schematic)
 _Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getSemaphore = function() return nil end}
 _Com = T.noop()
 

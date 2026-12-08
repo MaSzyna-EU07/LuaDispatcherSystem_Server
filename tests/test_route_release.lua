@@ -45,8 +45,8 @@ end
 local function track(id) return _Obj:assertGetTrack(id) end
 ---Sets the route from S_A to the given track.
 local function route(trackID, mode)
-	local itineraries = assert(schematic:pathfind("TA", trackID, mode), "no route to " .. trackID)
-	assert(schematic:dispatchItineraries(itineraries), "route to " .. trackID .. " not set")
+	local route = assert(schematic:pathfind("TA", trackID, mode), "no route to " .. trackID)
+	assert(schematic:setRoute(route), "route to " .. trackID .. " not set")
 end
 
 T.test("a train going on along an earlier route does not stop the route set from the semaphore since", function()

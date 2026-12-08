@@ -42,8 +42,8 @@ end
 ---Sets the route between the given tracks of the station and returns the events of the W26 sign of the given semaphore.
 local function dispatch(station, from, to, semaphoreID)
 	events = {}
-	local itineraries = assert(station:pathfind(from, to, PathMode.TRAIN), "no route from " .. from .. " to " .. to)
-	assert(station:dispatchItineraries(itineraries))
+	local route = assert(station:pathfind(from, to, PathMode.TRAIN), "no route from " .. from .. " to " .. to)
+	assert(station:setRoute(route))
 	local found = {}
 	for _, name in ipairs(events) do
 		if name:find(semaphoreID:lower() .. "w26_", 1, true) then

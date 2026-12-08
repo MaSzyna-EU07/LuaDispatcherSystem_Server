@@ -66,8 +66,7 @@ function Schematic:generateBlockades()
 end
 
 ---Attempts to pathfind between two given tracks on this schematic with the given path mode.
----Returns the list of itineraries on success, `nil` on failure.
----Resulting itineraries can be passed to `:dispatchItineraries()` to dispatch them.
+---Returns the route on success, `nil` on failure. The route can be passed to `:setRoute()` to set it.
 ---@param track1 string The ID of the first track to pathfind from. This would usually be a track a train is on.
 ---@param track2 string The ID of the destination track to pathfind to.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
@@ -75,7 +74,7 @@ end
 ---@param head TrainHead? Where the front of the train is. If it is on the first track and its direction is known, the semaphore in front of the train is tried first.
 ---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be tried as well, e.g. when the train can change direction there.
 ---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
----@return Itinerary[]?
+---@return Route?
 function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowReverse, electrified)
 	self:say(string.format("Finding path from %s to %s...", track1, track2), Severity.INFO)
 	local track1Info = self.index:getTrack(track1)
@@ -93,10 +92,10 @@ function Schematic:pathfind(track1, track2, mode, ignoreOccupied, head, allowRev
 	-- Attempt to pathfind from any of the semaphores on the starting track.
 	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
 		self:say(string.format("Attempting with %s...", tile.semaphoreID), Severity.INFO)
-		local itineraries = self:pathfindTiles(tile, target, mode, ignoreOccupied, electrified)
-		if itineraries then
+		local route = self:pathfindTiles(tile, target, mode, ignoreOccupied, electrified)
+		if route then
 			-- Hooray! The route has been found!
-			return itineraries
+			return route
 		end
 	end
 	self:say("Failed: Pathfinding failed for all semaphores", Severity.FAIL)
@@ -229,14 +228,13 @@ function Schematic:getSemaphoreTileAhead(trackInfo, head)
 end
 
 ---Attempts to pathfind between two given tiles on this schematic with the given path mode.
----Returns the list of itineraries on success, `nil` on failure.
----Resulting itineraries can be passed to `:dispatchItineraries()` to dispatch them.
+---Returns the route on success, `nil` on failure. The route can be passed to `:setRoute()` to set it.
 ---@param tile1 Tile The first tile to pathfind from. Must be a semaphore tile.
 ---@param tile2 Tile The destination tile to pathfind to.
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
 ---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
----@return Itinerary[]?
+---@return Route?
 function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied, electrified)
 	if not tile1:isSemaphore() then
 		-- The first tile must be a semaphore.
@@ -251,30 +249,26 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied, electrified
 	pathfinder:setMode(mode)
 	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
 	pathfinder:setElectrified(electrified == true)
-	return pathfinder:findPathAndGetItineraries()
+	return pathfinder:findRoute()
 end
 
----Reserves all tracks, sets all switches and displays a clear signal on the semaphore.
+---Sets the given route: reserves all tracks, sets all switches and displays a clear signal on the semaphores, itinerary by itinerary.
 ---Returns `true` if all itineraries have been successfully dispatched, `false` otherwise, the number of itineraries which have been
 ---dispatched, and what has kept the first one which has not from being dispatched (see `Itinerary:getProblem()`).
 ---For a route asked for by hand, given with what it leads to, the client is told what keeps the rest of the route from being set
 ---(see `:reportRouteProblems()`); for the routes of the dispatchers, it is only written to the log, as they wait for their routes often.
----@param itineraries Itinerary[] The list of itineraries to be dispatched.
+---@param route Route The route to be set.
 ---@param byHandTo string? What the route asked for by hand leads to, e.g. the track ID, for the client.
 ---@return boolean, integer, ItineraryProblem?
-function Schematic:dispatchItineraries(itineraries, byHandTo)
+function Schematic:setRoute(route, byHandTo)
     local dispatched = 0
-    for i, itinerary in ipairs(itineraries) do
+    for i, itinerary in ipairs(route.itineraries) do
         -- Itineraries are dispatched in order until the first one which cannot be dispatched,
         -- so that the dispatched part always starts where the train is. The rest starts on the semaphore where that part ends.
         local problem = itinerary:getProblem()
         if problem then
             if byHandTo then
-                local rest = {}
-                for j = i, #itineraries do
-                    table.insert(rest, itineraries[j])
-                end
-                self:reportRouteProblems(itineraries[1].semaphore, byHandTo, Schematic.getRouteProblems(rest), dispatched > 0 and itinerary.semaphore or nil)
+                self:reportRouteProblems(assert(route:getStartSemaphore()), byHandTo, route:from(i):getProblems(), dispatched > 0 and itinerary.semaphore or nil)
             else
                 _Log.write(string.format("Route from %s not set: %s", itinerary.semaphore, problem.text), Severity.INFO)
             end
@@ -288,28 +282,11 @@ function Schematic:dispatchItineraries(itineraries, byHandTo)
 	return true, dispatched
 end
 
----Returns everything which keeps the given route from being set now, in its order: the problems of each itinerary
----(see `Itinerary:getProblems()`), each one once.
----@param itineraries Itinerary[] The route.
----@return ItineraryProblem[]
-function Schematic.getRouteProblems(itineraries)
-    local problems, seen = {}, {}
-    for i, itinerary in ipairs(itineraries) do
-        for j, problem in ipairs(itinerary:getProblems()) do
-            if not seen[problem.text] then
-                seen[problem.text] = true
-                table.insert(problems, problem)
-            end
-        end
-    end
-    return problems
-end
-
 ---Tells the client what keeps the route asked for by hand from the given semaphore to the given target from being set: the problems
 ---in the notification, or only their number if there are more than three, and each of them highlighted on this schematic.
 ---@param from string What the route starts from, e.g. the semaphore ID.
 ---@param to string What the route leads to, e.g. the track ID.
----@param problems ItineraryProblem[] The problems, see `Schematic.getRouteProblems()`.
+---@param problems ItineraryProblem[] The problems, see `Route:getProblems()`.
 ---@param upTo string? The semaphore up to which the route has been set, if it has been set in part.
 function Schematic:reportRouteProblems(from, to, problems, upTo)
     local reason = #problems > 3 and string.format("%d obstacles, shown on the schematic", #problems) or nil
