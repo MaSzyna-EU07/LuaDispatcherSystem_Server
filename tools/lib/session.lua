@@ -366,7 +366,6 @@ local function loadServer(sim)
 	require("lua.main")
 	local output = {}
 	_Com.send = function(_, text) table.insert(output, text) end
-	_Com.saveBuffer = function() end
 	-- The files the server writes for the simulator (the command file, the timetables) are not written, as the server does not read them back.
 	_Utils.saveFile = function() end
 	local writeSimFile = _API.writeSimFile

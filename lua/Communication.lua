@@ -5,6 +5,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
+local LogFileWriter = require("lua.LogFileWriter")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
 ---and the inputs and the outputs of the simulator, and the commands of the client, read from the command file.
@@ -399,13 +400,8 @@ function Communication:new()
 	self.spawnPending = false
 	---Set by the command `spe` which has not planned its entry: the trainset of that entry, which comes right after it, is not spawned either.
 	self.entryRejected = false
-	self.path = ""
-	---The contents of the log file, saved to it regularly.
-	---The pieces are joined only when saving, as concatenating strings one by one would be quadratic.
-	---@type string[]
-	self.buffer = {}
-	---`true` if the last attempt to save the buffer has failed. Used to log the failure only once.
-	self.saveFailed = false
+	---The log file of the session, which this communication writes the messages to, see `LogFileWriter`.
+	self.logFile = LogFileWriter()
 	---The IDs of the objects in the log file, by their kinds, see `ComIDTable`.
 	---@type table<string, ComIDTable>
 	self.ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}, timetables = {}, events = {}}
@@ -421,9 +417,11 @@ function Communication:new()
 	self.initialized = false
 end
 
+---Starts the log file of the session of the given scenario (see `LogFileWriter:start()`) with its header, clears the command file,
+---and starts reading the commands and saving the log file regularly.
+---@param scenario string The name of the scenario.
 function Communication:init(scenario)
-	self.path = "logs/" .. scenario .. "@" .. os.date("%Y-%m-%d_%H-%M-%S") .. ".dsl"
-	_Log.write("[COMMUNICATION] File Name: " .. self.path, Severity.INFO)
+	self.logFile:start(scenario)
 	self:sendHeader()
 	-- Clear any residue commands so that they aren't executed right at the start of the next session.
 	_Utils.saveFile(COM_INPUT_FILE, "")
@@ -446,7 +444,7 @@ function Communication:sendBytes(bytes)
 		if type(n) == "number" then
 			self:send(string.char(n == math.huge and 255 or n % 256))
 		else
-			_Log.write("Ignored illegal byte in `self:sendBytes()`: " .. tostring(n), Severity.ERROR)
+			_Log.write("Ignored illegal byte in `Communication:sendBytes()`: " .. tostring(n), Severity.ERROR)
 		end
 	end
 end
@@ -457,15 +455,16 @@ function Communication:sendText(text)
 	self:send(text .. string.char(0x00))
 end
 
----Sends a raw string of bytes to the contents of the log file.
+---Sends a raw string of bytes to the contents of the log file, see `LogFileWriter:write()`.
 ---@param str string Raw string to be added.
 function Communication:send(str)
-	table.insert(self.buffer, str)
+	self.logFile:write(str)
 end
 
+---Reads the commands of the client and saves the log file (see `LogFileWriter:save()`). Called every `COM_IO_INTERVAL` seconds.
 function Communication:tick()
 	self:readCommands()
-	self:saveBuffer()
+	self.logFile:save()
 end
 
 ---Reads and executes the commands from the command file.
@@ -642,28 +641,6 @@ function Communication:getCommandUsage(name)
 		usage = usage .. " " .. (manifest.optional and ("[" .. text .. "]") or ("<" .. text .. ">"))
 	end
 	return usage
-end
-
----Appends the buffered log contents to the log file.
----If the file cannot be opened, the contents stay in the buffer and the next call tries again, so nothing is lost.
-function Communication:saveBuffer()
-	if #self.buffer == 0 then return end
-	local file, err = io.open(self.path, "ab")
-	if not file then
-		-- Log only the first failure in a row, as this is retried every tick.
-		if not self.saveFailed then
-			_Log.write(string.format("[COMMUNICATION] Could not open the log file at %s (%s), will retry: %s", self.path, tostring(err), "check whether the `logs` folder exists"), Severity.ERROR)
-			self.saveFailed = true
-		end
-		return
-	end
-	if self.saveFailed then
-		_Log.write("[COMMUNICATION] The log file can be written again.", Severity.SUCCESS)
-		self.saveFailed = false
-	end
-	file:write(table.concat(self.buffer))
-	file:close()
-	self.buffer = {}
 end
 
 ---Converts a string object ID of the provided type into a list of two bytes.

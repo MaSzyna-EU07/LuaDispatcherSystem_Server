@@ -37,15 +37,23 @@ local function logFiles()
 	return files
 end
 
+T.test("nothing is saved before the log file is started, and what has been written waits for it", function()
+	local LogFileWriter = require("lua.LogFileWriter")
+	local logFile = LogFileWriter()
+	logFile:write("early")
+	logFile:save()
+	assert(logFile.path == nil and #logFile.buffer == 1, "kept until the file is started")
+end)
+
 T.test("the log buffer is kept while the file cannot be opened and saved afterwards", function()
 	T.rmdir("logs/test_communication_files_dir")
 	com:init(SCENARIO) -- The folder does not exist, so the log file cannot be opened.
 	com:print("first")
-	assert(pcall(com.saveBuffer, com), "saving must not throw")
+	assert(pcall(com.logFile.save, com.logFile), "saving must not throw")
 	assert(#logFiles() == 0)
 	com:print("second")
 	T.mkdir("logs/test_communication_files_dir")
-	com:saveBuffer()
+	com.logFile:save()
 	local files = logFiles()
 	assert(#files == 1, "expected one log file, got " .. #files)
 	local data = assert(_Utils.loadFile("logs/test_communication_files_dir/" .. files[1]))
