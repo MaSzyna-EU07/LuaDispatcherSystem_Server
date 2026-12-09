@@ -2,7 +2,7 @@
 -- Needs the client repository: set `CLIENT_PATH` to it, e.g. `CLIENT_PATH=../KolejarzTest2 luajit tests/run.lua`.
 local T = dofile("tests/helper.lua")
 local SERVER, CLIENT = ".", os.getenv("CLIENT_PATH")
-if not CLIENT or not io.open(CLIENT .. "/Communication.lua", "r") then
+if not CLIENT or not io.open(CLIENT .. "/Communication/Communication.lua", "r") then
 	print("  SKIP: set CLIENT_PATH to the client repository to run this test")
 	os.exit(0)
 end
@@ -11,8 +11,8 @@ package.path = CLIENT .. "/?.lua;" .. package.path
 local Time = require("lua.core.Time")
 local Protocol = require("lua.core.Protocol")
 
-local serverCom = dofile(SERVER .. "/lua/Communication.lua")()
-local clientCom = dofile(CLIENT .. "/Communication.lua")()
+local serverCom = dofile(SERVER .. "/lua/Communication/Communication.lua")()
+local clientCom = dofile(CLIENT .. "/Communication/Communication.lua")()
 -- The client's `Objects`, which LuaLS takes for the server's, as both are called so.
 ---@diagnostic disable-next-line: different-requires
 local Objects = require("Objects")

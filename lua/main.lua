@@ -7,7 +7,7 @@ _Log = require("lua.core.Utils.LogUtils")
 
 local Time = require("lua.core.Time")
 local ProjectMigration = require("lua.core.ProjectMigration")
-local Communication = require("lua.Communication")
+local Communication = require("lua.Communication.Communication")
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")

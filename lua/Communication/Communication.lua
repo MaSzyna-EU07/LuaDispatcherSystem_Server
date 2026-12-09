@@ -5,7 +5,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
-local LogFileWriter = require("lua.LogFileWriter")
+local LogFileWriter = require("lua.Communication.LogFileWriter")
+local CommandFileReader = require("lua.Communication.CommandFileReader")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
 ---and the inputs and the outputs of the simulator, and the commands of the client, read from the command file.
@@ -385,9 +386,6 @@ local COM_COMMANDS = {
 
 -- Settings that should be changeable by the player!
 local COM_IO_INTERVAL = 0.25
-local COM_INPUT_FILE = "logs/command.txt"
--- The command file is moved here before reading, see `Communication:readCommands()`.
-local COM_INPUT_WORK_FILE = "logs/command.txt.work"
 
 ---Creates the communication, with no log file started yet (see `:init()`).
 function Communication:new()
@@ -402,6 +400,8 @@ function Communication:new()
 	self.entryRejected = false
 	---The log file of the session, which this communication writes the messages to, see `LogFileWriter`.
 	self.logFile = LogFileWriter()
+	---The command file, which this communication reads the commands of the client from, see `CommandFileReader`.
+	self.commandFile = CommandFileReader()
 	---The IDs of the objects in the log file, by their kinds, see `ComIDTable`.
 	---@type table<string, ComIDTable>
 	self.ids = {schematics = {}, tracks = {}, switches = {}, semaphores = {}, blockades = {}, vehicles = {}, timetables = {}, events = {}}
@@ -423,9 +423,7 @@ end
 function Communication:init(scenario)
 	self.logFile:start(scenario)
 	self:sendHeader()
-	-- Clear any residue commands so that they aren't executed right at the start of the next session.
-	_Utils.saveFile(COM_INPUT_FILE, "")
-	os.remove(COM_INPUT_WORK_FILE)
+	self.commandFile:clear()
 	_CreateLoopEvent("tick_com", function() self:tick() end, COM_IO_INTERVAL)
 end
 
@@ -467,20 +465,10 @@ function Communication:tick()
 	self.logFile:save()
 end
 
----Reads and executes the commands from the command file.
----The file is moved away before it is read, so that commands which the client appends while these ones are executed
----go to a new command file instead of being lost when the file would be cleared afterwards.
----The client opens the file for appending only for the moment of writing a single command, so the move is safe.
+---Reads the commands which have come to the command file (see `CommandFileReader:read()`) and executes them, after the commands of the last
+---read which wait (see `:doCommands()`). These are executed also when no new commands have come.
 function Communication:readCommands()
-	-- A leftover work file would make the move fail on Windows. It can only remain after an interrupted tick.
-	os.remove(COM_INPUT_WORK_FILE)
-	local moved = os.rename(COM_INPUT_FILE, COM_INPUT_WORK_FILE)
-	-- No command file: the client has not sent anything since the last read, but commands of the last read may wait.
-	local data = moved and _Utils.loadFile(COM_INPUT_WORK_FILE) or nil
-	if moved then
-		os.remove(COM_INPUT_WORK_FILE)
-	end
-	self:doCommands(data)
+	self:doCommands(self.commandFile:read())
 end
 
 ---Processes multiple commands, separated by newline characters, after the commands of the last read which wait.

@@ -10,7 +10,7 @@ print = realPrint
 _Log = {write = function() end}
 -- The vehicle `loco` has the driver of ROJ1.
 _API = setmetatable({trainGetName = function(_, vehicle) return vehicle == "loco" and "ROJ1" or "none" end}, {__index = function() return function() end end})
-local com = require("lua.Communication")()
+local com = require("lua.Communication.Communication")()
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local Protocol = require("lua.core.Protocol")

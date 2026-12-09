@@ -2,7 +2,7 @@
 local T = dofile("tests/helper.lua")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
-local com = require("lua.Communication")()
+local com = require("lua.Communication.Communication")()
 
 -- Records every call made on mock objects.
 local calls = {}

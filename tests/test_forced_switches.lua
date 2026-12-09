@@ -29,7 +29,7 @@ T.test("a forced switch keeps its position until it is unforced", function()
 end)
 
 T.test("the `j` command reports a forced switch", function()
-	local com = require("lua.Communication")()
+	local com = require("lua.Communication.Communication")()
 	local switch = Switch("J2")
 	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")()}
 	local notified
