@@ -144,16 +144,14 @@ function ReturnTimetables.mirror(data, timetableID, track, runAround)
 end
 
 ---Returns when the return timetable of the given finished timetable starts: the given time to turn around after the planned arrival at its final
----station, or after the actual arrival if that has been later, rounded up to the whole minute.
+---station, rounded up to the whole minute, also if the train has come late, as a timetable is planned ahead: the late train leaves late.
+---The actual arrival is taken only if there is no planned one.
 ---@param timetable Timetable The finished timetable.
 ---@param turnaround number The time to turn around, in minutes.
 ---@return Time
 function ReturnTimetables.getStartTime(timetable, turnaround)
 	local final = timetable.stations[#timetable.stations]
-	local arrival = assert(final.arrivalAct)
-	if final.arrival and final.arrival:getInt() > arrival:getInt() then
-		arrival = final.arrival
-	end
+	local arrival = assert(final.arrival or final.arrivalAct)
 	local time = arrival + turnaround * 60
 	time:fix()
 	if time.s > 0 then

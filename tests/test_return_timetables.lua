@@ -72,13 +72,15 @@ T.test("the number of the way back is the other one of its pair, unless one is g
 	assert(ReturnTimetables.getNumber("EXTRA") == nil)
 end)
 
-T.test("the way back departs after the time to turn around, from the planned arrival or the actual one if it has been later", function()
+T.test("the way back departs after the time to turn around from the planned arrival, also if the train has come late", function()
 	local timetable = {stations = {{arrival = Time.hm(10, 20), arrivalAct = Time.hm(10, 18)}}}
-	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:35", "early: from the planned arrival")
+	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:35", "early")
 	timetable.stations[1].arrivalAct = Time.hm(10, 31)
-	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:46", "late: from the actual arrival")
-	timetable.stations[1].arrivalAct = Time.hms(10, 31, 20)
-	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:47", "rounded up to the whole minute")
+	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:35", "late: it leaves late")
+	timetable.stations[1].arrival = Time.hms(10, 20, 30)
+	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:36", "rounded up to the whole minute")
+	timetable.stations[1].arrival = nil
+	assert(ReturnTimetables.getStartTime(timetable, 15):str() == "10:46", "the actual arrival only without a planned one")
 end)
 
 ---Loads a station track T1 and the train R1 with the given field `"return"`, finished on T1 at 10:20, whose driver can or cannot go
