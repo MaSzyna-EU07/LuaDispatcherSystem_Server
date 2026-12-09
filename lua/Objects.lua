@@ -12,6 +12,7 @@ local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local SetRoutes = require("lua.SetRoutes")
 local EntrySchedule = require("lua.EntrySchedule")
+local TrainLights = require("lua.TrainLights")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 
@@ -48,6 +49,8 @@ function Objects:new()
     self.setRoutes = SetRoutes()
     ---The trains which come into the scenery through its ends, see `EntrySchedule`.
     self.entrySchedule = EntrySchedule()
+    ---The Pc2 signal at the head of the trains on the tracks of the opposite direction, see `TrainLights`.
+    self.trainLights = TrainLights()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -381,6 +384,23 @@ function Objects:onSemaphorePassed(semaphoreID, trackID)
 	for i, name in ipairs(self:getSchematicList()) do
 		self:assertGetSchematic(name).dispatcher:onSemaphorePassed(semaphoreID, trackID)
 	end
+	self.trainLights:onSemaphorePassed(semaphoreID, trackID, self:isEntranceSemaphore(semaphoreID))
+end
+
+---Returns whether the given semaphore is the entrance semaphore of a station, the first one a train coming from an exit meets
+---(see `SchematicIndex.exitsToEntranceSemaphores`).
+---@param semaphoreID string The ID of the semaphore.
+---@return boolean
+function Objects:isEntranceSemaphore(semaphoreID)
+	for i, name in ipairs(self:getSchematicList()) do
+		local index = self:assertGetSchematic(name).index
+		for exitID, entranceID in pairs(index and index.exitsToEntranceSemaphores or {}) do
+			if entranceID == semaphoreID then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 ---Tells the dispatchers that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
@@ -455,6 +475,11 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)
     _Com.notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+end
+
+---Makes the changes of the head lights of the trains whose delay has passed, see `TrainLights:update()`. Called every second.
+function Objects:updateTrainLights()
+    self.trainLights:update()
 end
 
 ---Puts the trains coming into the scenery on the tracks and gives them their timetables, see `EntrySchedule:update()`. Called every second.

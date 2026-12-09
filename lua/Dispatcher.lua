@@ -245,6 +245,7 @@ function Dispatcher:removeGoneTrains(approaching)
             if leftScenery then
                 -- Its vehicles have gone out of the simulation: nothing is known about where it is any longer.
                 _Obj.trainTracker:forgetTrain(timetableID)
+                _Obj.trainLights:forget(timetableID)
             end
             if early then
                 if #leftSet > 0 then

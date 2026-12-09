@@ -277,6 +277,7 @@ function Schematic:setRoute(route, byHandTo)
         itinerary:dispatch()
         -- A new route from the semaphore: it is no longer for the train the route before has been set for, see `SetRoutes`.
         _Obj.setRoutes:forget(itinerary.semaphore)
+        _Obj.trainLights:onRouteSet(itinerary.semaphore, itinerary.pc2)
         dispatched = dispatched + 1
     end
 	return true, dispatched

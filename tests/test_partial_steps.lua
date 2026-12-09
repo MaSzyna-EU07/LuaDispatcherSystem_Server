@@ -57,6 +57,7 @@ end
 _MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
 	setRoutes = require("lua.SetRoutes")(),
+	trainLights = require("lua.TrainLights")(),
 	getTrack = function(_, id) return tracks[id] end,
 	assertGetTrack = function(_, id) return assert(tracks[id]) end,
 	getSwitch = function() return nil end,

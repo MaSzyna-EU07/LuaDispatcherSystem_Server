@@ -671,8 +671,7 @@ function TrainTracker:hasFrontEnteredSince(timetableID, trackID, change)
 end
 
 ---Returns the vehicle with the driver of the given train: on the track of its front, or on the first track it is counted on.
----Returns `nil` if it is on no track.
----@private
+---Returns `nil` if it is on no track. Also used to give the driver commands, e.g. to switch the head lights (see `TrainLights`).
 ---@param timetableID string The timetable ID of the train.
 ---@return TDynamicObject*?
 function TrainTracker:findDriverVehicle(timetableID)
