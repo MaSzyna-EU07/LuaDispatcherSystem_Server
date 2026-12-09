@@ -174,6 +174,23 @@ function LineTraffic:letIn(blockade, direction, timetableID, priority, speed)
     return true
 end
 
+---Returns whether a train could go onto the given blockade the given way now, as far as the blockade goes: it is not closed, and it is set
+---that way, or it can be turned that way, as it can go both ways, it is free, and no route has been set onto it from its other end.
+---Unlike `:letIn()`, nothing is noted, and the turns of the trains waiting are not taken into account.
+---@param blockade Blockade The blockade.
+---@param direction BlockadeDirection The way the train goes.
+---@return boolean
+function LineTraffic:canEnter(blockade, direction)
+    if blockade.closed then
+        return false
+    end
+    if blockade.direction == direction then
+        return true
+    end
+    local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
+    return blockade.bidirectional and blockade:isFree() and not blockade:getEntryTrack(otherWay).reserved
+end
+
 ---Notes that the given train has been let onto the given blockade the given way: the train the next ones going that way follow
 ---(see `:canFollow()`), and, if it is admitted onto the closed track, that it has been let onto it (see `:update()`).
 ---@private

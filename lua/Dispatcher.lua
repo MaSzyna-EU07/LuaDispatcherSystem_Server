@@ -203,16 +203,28 @@ function Dispatcher:registerTrain(tile, timetable, standing)
     self.trains[timetable.id] = train
 end
 
----Returns the timetable IDs of the trains to be dispatched, the ones which should be dispatched first coming first.
+---Returns the timetable IDs of the trains to be dispatched, the ones which should be dispatched first coming first: the trains on this schematic
+---before the ones still coming, as they need their ways now, e.g. a train which waits for the way out it shares with another one, of them
+---the more important ones first (see `Timetable:getPriority()`), e.g. a fast train stopped in front of the exit semaphore by a train in front,
+---which would wait behind a slower one otherwise; and the ones which depart earlier first (see `DispatcherTrain:getPriorityTime()`).
 ---@return string[]
 function Dispatcher:getTrainOrder()
     local ids = _Utils.tableGetSortedKeys(self.trains)
-    local times = {}
+    local here, priorities, times = {}, {}, {}
     for i, id in ipairs(ids) do
-        times[id] = self.trains[id]:getPriorityTime()
+        local train = self.trains[id]
+        here[id] = train.entered and 1 or 0
+        priorities[id] = train.entered and train.timetable:getPriority() or 0
+        times[id] = train:getPriorityTime()
     end
     -- The sort is not stable, so the IDs break the ties.
     table.sort(ids, function(a, b)
+        if here[a] ~= here[b] then
+            return here[a] > here[b]
+        end
+        if priorities[a] ~= priorities[b] then
+            return priorities[a] > priorities[b]
+        end
         if times[a] ~= times[b] then
             return times[a] < times[b]
         end

@@ -124,7 +124,7 @@ end
 ---as the way to a track may differ from the shortest way to its schematic. Returns `nil` if there is no way at all.
 ---@param timetable Timetable The timetable of the train.
 ---@param schematic Schematic The schematic the train enters.
----@param exitIn string The exit it enters that schematic through.
+---@param exitIn string? The exit it enters that schematic through, or `nil` if it starts there, e.g. a train which turns around there.
 ---@return MapPath?
 function TrainWays.getMapPath(timetable, schematic, exitIn)
     local trainTarget = TrainWays.getTarget(timetable)

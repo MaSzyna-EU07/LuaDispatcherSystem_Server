@@ -1,6 +1,7 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Timetable = require("lua.core.Timetable")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60
@@ -143,6 +144,49 @@ function ReturnTimetables.mirror(data, timetableID, track, runAround)
 	return {category = data.category, name = data.name, line = data.line, stations = mirrored, ["return"] = {turnaround = turnaround, number = timetableID}}
 end
 
+---Returns the time to turn around of the given train, in minutes: the one its timetable gives, or the default one, longer if its locomotive
+---has to run around it.
+---@param timetable ServerTimetable The timetable of the train.
+---@param runAround boolean Whether its locomotive has to run around it.
+---@return number
+function ReturnTimetables.getTurnaround(timetable, runAround)
+	return readReturn(timetable.data) or (runAround and TURNAROUND_RUN_AROUND or TURNAROUND_CAB_CHANGE)
+end
+
+---Returns when the given train, which finishes its timetable now or soon, is expected to leave on its return timetable (see `:getStartTime()`),
+---or now if that is earlier, e.g. as the train comes late: so that its way out is not taken by another train meanwhile, see
+---`DispatcherTrain:getTrainLeavingFirst()`.
+---@param timetable ServerTimetable The timetable of the train, with a return.
+---@return Time
+function ReturnTimetables.predictStart(timetable)
+	local runAround = _Obj.trainTracker:canReverse(timetable.id) == false
+	local start = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
+	return start:getInt() > _CurrentTime:getInt() and start or _CurrentTime
+end
+
+---Returns what the return timetable of the given timetable will be, for planning only: its stations (see `ReturnTimetables.mirror()`), under
+---its number, but not issued, so that the client is not told and no train gets it. E.g. its way out of the station where the train turns around
+---is found by it, see `DispatcherTrain:getReturnExit()`.
+---@param timetable ServerTimetable The timetable, with a return.
+---@return Timetable
+function ReturnTimetables.preview(timetable)
+	local _, given = readReturn(timetable.data)
+	local data = ReturnTimetables.mirror(timetable.data, timetable.id, timetable.stations[#timetable.stations].track, false)
+	local preview = Timetable(ReturnTimetables.getNumber(timetable.id, given) or timetable.id)
+	preview:setHeader(data.category, data.name, data.line)
+	for i, station in ipairs(data.stations) do
+		preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
+	end
+	return preview
+end
+
+---Returns whether the return timetable of the given finished timetable has been issued, or could not be.
+---@param timetable ServerTimetable The timetable.
+---@return boolean
+function ReturnTimetables:isDone(timetable)
+	return self.done[timetable] == true
+end
+
 ---Returns when the return timetable of the given finished timetable starts: the given time to turn around after the planned arrival at its final
 ---station, rounded up to the whole minute, also if the train has come late, as a timetable is planned ahead: the late train leaves late.
 ---The actual arrival is taken only if there is no planned one.
@@ -188,7 +232,7 @@ end
 ---@param timetable ServerTimetable The finished timetable.
 function ReturnTimetables:issue(timetable)
 	local id = timetable.id
-	local turnaround, given = readReturn(timetable.data)
+	local _, given = readReturn(timetable.data)
 	local number = ReturnTimetables.getNumber(id, given)
 	local known = self.trains[timetable] or {}
 	local driver = known.driver or findNamelessDriver(id)
@@ -204,7 +248,7 @@ function ReturnTimetables:issue(timetable)
 	assert(number and track)
 	-- A train whose way back cannot be told is taken to turn around as most do, with a cab change: it is told if it cannot.
 	local runAround = known.canReverse == false
-	turnaround = turnaround or (runAround and TURNAROUND_RUN_AROUND or TURNAROUND_CAB_CHANGE)
+	local turnaround = ReturnTimetables.getTurnaround(timetable, runAround)
 	local final = timetable.stations[#timetable.stations]
 	local data = ReturnTimetables.mirror(timetable.data, id, final.track, runAround)
 	local start = ReturnTimetables.getStartTime(timetable, turnaround)

@@ -23,6 +23,7 @@ local schematic = {
 		tracks = {exitW = {}, st1 = {stationID = "X"}, exitE = {}},
 		exits = {W = exitW, E = exitE},
 		stations = {X = {tracks = {["1"] = station}, platforms = {}}},
+		semaphoresBeforeEntrance = {},
 		assertGetExit = function(self, id) return self.exits[id] end,
 		getTrack = function(self, id) return self.tracks[id] end,
 	},
@@ -70,6 +71,7 @@ local function timetable(id, stop)
 	local entry = {name = "X", arrival = stop and Time.hm(10, 20) or nil, departure = stop and Time.hm(10, 25) or Time.hm(10, 20)}
 	local t = {id = id, stations = {{name = "A", departure = Time.hm(10, 0)}, entry, {name = "B", arrival = Time.hm(10, 40)}}}
 	t.isFinished = function(self) return self.stations[3].arrivalAct ~= nil end
+	t.getPriority = function() return 2 end
 	timetables[id] = t
 	return t
 end
