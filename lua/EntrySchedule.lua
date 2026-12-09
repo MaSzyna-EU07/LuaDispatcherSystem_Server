@@ -33,7 +33,7 @@ EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 ---@field exitID string The ID of the end of the scenery on that schematic.
 ---@field data table The timetable data, as for the command `ttd`.
 ---@field startTime string The starting time of the timetable, e.g. `"10:30"`.
----@field time Time When the train is put on the tracks.
+---@field time Time When the train is put on the tracks, known once its trainset has been given (the time of the command until then).
 ---@field state "trainset"|"planned"|"spawned"
 ---@field name string? The timetable name of the trainset, from its header, e.g. `"rozklad"`.
 ---@field velocity string? The velocity of the trainset, from its header.
@@ -94,9 +94,8 @@ function EntrySchedule.getSpawnTime(timetable, schematic, exitID)
     return lastBehind and (lastBehind.departure or lastBehind.arrival) or _CurrentTime
 end
 
----Plans the entry of the given train through the given end of the scenery, with the given timetable, replacing an entry of that train which
----has not been put on the tracks yet. The timetable is issued now (see `Objects:addTimetable()`), so that the client shows the train.
----The vehicles of the train are given next, see `:setTrainset()`. Returns the entry, or `nil` and why it cannot be planned.
+---Plans the entry of the given train through the given end of the scenery, with the given timetable. The vehicles of the train are given
+---next, see `:setTrainset()`: only then is the entry planned, and its timetable issued. Returns the entry, or `nil` and why it cannot be planned.
 ---@param schematic Schematic The schematic of the end of the scenery.
 ---@param exitID string The ID of the end of the scenery.
 ---@param timetableID string The timetable ID of the train.
@@ -117,20 +116,15 @@ function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
     if not tile.sceneryEndSpawnTrack then
         return nil, string.format("end of the scenery %s on schematic %s has no track to put the trains on", exitID, schematic.shortcut)
     end
-    for i = #self.entries, 1, -1 do
-        local other = self.entries[i]
-        if other.timetableID == timetableID then
-            if other.state == "spawned" then
-                return nil, string.format("train %s has been put on the tracks already", timetableID)
-            end
-            table.remove(self.entries, i)
+    for i, other in ipairs(self.entries) do
+        if other.timetableID == timetableID and other.state == "spawned" then
+            return nil, string.format("train %s has been put on the tracks already", timetableID)
         end
     end
-    local timetable = _Obj:addTimetable(timetableID, data, startTime)
     ---@type SceneryEntry
     local entry = {
         timetableID = timetableID, schematic = schematic, exitID = exitID, data = data, startTime = startTime,
-        time = EntrySchedule.getSpawnTime(timetable, schematic, exitID), state = "trainset",
+        time = _CurrentTime, state = "trainset",
     }
     table.insert(self.entries, entry)
     return entry
@@ -149,7 +143,9 @@ end
 
 ---Gives the vehicles of the entry planned last (see `:getPending()`): the trainset, as for the command `st`, e.g.
 ---`trainset rozklad t1 150 0.1 node -1 0 ... enddynamic endtrainset`. Its track and offset are replaced by the ones of the end of the
----scenery, see `Tile.sceneryEndSpawnTrack`. Returns the entry, or `nil` and why the trainset cannot be taken.
+---scenery, see `Tile.sceneryEndSpawnTrack`. The entry is planned then: it replaces an entry of that train which has not been put on the tracks
+---yet, its timetable is issued (see `Objects:addTimetable()`), so that the client shows the train, and its time is known
+---(see `EntrySchedule.getSpawnTime()`). Returns the entry, or `nil` and why the trainset cannot be taken: nothing is planned nor issued then.
 ---@param trainset string The trainset.
 ---@return SceneryEntry?, string?
 function EntrySchedule:setTrainset(trainset)
@@ -179,6 +175,14 @@ function EntrySchedule:setTrainset(trainset)
     entry.name, entry.velocity = words[2], words[5]
     entry.vehicles = table.concat(words, " ", 6)
     entry.vehicleNames = names
+    for i = #self.entries, 1, -1 do
+        local other = self.entries[i]
+        if other ~= entry and other.timetableID == entry.timetableID then
+            table.remove(self.entries, i)
+        end
+    end
+    local timetable = _Obj:addTimetable(entry.timetableID, entry.data, entry.startTime)
+    entry.time = EntrySchedule.getSpawnTime(timetable, entry.schematic, entry.exitID)
     entry.state = "planned"
     return entry
 end

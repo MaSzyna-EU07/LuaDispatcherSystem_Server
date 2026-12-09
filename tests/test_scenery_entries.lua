@@ -185,6 +185,9 @@ T.test("an entry needs an end letting the trains in, with a track to put them on
 	load()
 	com.doCommand("spe ST W IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery W on schematic ST lets no train in", tostring(notifications[#notifications]))
+	-- Its trainset, which comes right after, is not spawned either.
+	com.doCommand(TRAINSET)
+	assert(#spawned == 0, tostring(spawned[1]))
 	com.doCommand("spe ST X IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: X is not an end of the scenery on schematic ST", tostring(notifications[#notifications]))
 	-- An end without a track ID: the train put behind it would not be seen.
@@ -197,9 +200,28 @@ T.test("an entry needs an end letting the trains in, with a track to put them on
 	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))
 	assert(notifications[#notifications] == "No trains are planned to come in", tostring(notifications[#notifications]))
 	assert(_Obj.entrySchedule:getPending() == nil)
+	assert(_Obj:getTimetable("IN1") == nil, "no timetable is left by an entry not planned")
+	-- A trainset which cannot be taken.
+	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com.doCommand("st trainset rozklad x 0 0.1 endtrainset")
+	assert(notifications[#notifications] == "Entry not planned: the trainset has no vehicles", tostring(notifications[#notifications]))
+	assert(_Obj:getTimetable("IN1") == nil and _Obj.entrySchedule:getPending() == nil)
 	plan()
 	com.doCommand("spl")
 	assert(notifications[#notifications] == "IN1: ST E at 10:08 (planned)", tostring(notifications[#notifications]))
+end)
+
+T.test("an entry planned again replaces the one before only once its trainset has been taken", function()
+	load()
+	plan()
+	com.doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
+	com.doCommand("spl")
+	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))
+	assert(notifications[#notifications] == "IN1: ST E at 10:08 (planned)", "the one before stays: " .. tostring(notifications[#notifications]))
+	com.doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
+	com.doCommand(TRAINSET)
+	com.doCommand("spl")
+	assert(notifications[#notifications] == "IN1: ST E at 10:13 (planned)", tostring(notifications[#notifications]))
 end)
 
 T.test("a train going through the scenery with no station on the map leaves through the end behind which its next station lies", function()

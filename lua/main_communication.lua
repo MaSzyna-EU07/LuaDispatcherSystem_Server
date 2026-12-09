@@ -51,6 +51,8 @@ local com_waitingCommands = nil
 ---Set by a command which has spawned a trainset that the simulator places only later: the commands after it wait for the next read,
 ---e.g. a timetable for that train, which needs the train on its track.
 local com_spawnPending = false
+---Set by the command `spe` which has not planned its entry: the trainset of that entry, which comes right after it, is not spawned either.
+local com_entryRejected = false
 
 ---All commands which can be sent to the server, keyed by the command name.
 ---A command is a single line, with the name and the parameters separated by spaces.
@@ -280,6 +282,11 @@ local COM_COMMANDS = {
 		},
 		---@param trainset string The trainset entry to be parsed and spawned.
 		execute = function(trainset)
+			if com_entryRejected then
+				com_entryRejected = false
+				_Log.write("[COMMUNICATION] The trainset of the entry not planned is not spawned", Severity.INFO)
+				return
+			end
 			if _Obj.entrySchedule:getPending() then
 				local entry, problem = _Obj.entrySchedule:setTrainset(trainset)
 				if not entry then
@@ -313,6 +320,7 @@ local COM_COMMANDS = {
 		execute = function(schematic, exitID, number, time, data)
 			local entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, time, data)
 			if not entry then
+				com_entryRejected = true
 				com.notify(string.format("Entry of %s not planned: %s", number, problem), NotificationColor.RED)
 			end
 		end
@@ -516,6 +524,10 @@ function com.doCommand(command)
 		error("Unrecognized command: " .. tostring(name), 0)
 	end
 	local parameters = com.parseParameters(name, operands)
+	-- Only the command right after a rejected `spe` is its trainset.
+	if name ~= "st" then
+		com_entryRejected = false
+	end
 	-- The trainset of a train coming in comes right after the command `spe`: without it, the entry is not planned.
 	if name ~= "st" and _Obj.entrySchedule:getPending() then
 		local entry = assert(_Obj.entrySchedule:dropPending())
