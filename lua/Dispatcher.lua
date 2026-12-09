@@ -41,8 +41,10 @@ end
 function Dispatcher:getApproachingTrainTimetableForExit(tile)
     -- Check some preconditions.
     if tile:isSceneryEnd() then
-        -- Nothing is seen behind an end of the scenery, the track behind it ends with a portal.
-        return
+        -- Nothing is seen behind an end of the scenery, the track behind it ends with a portal: a train coming in is seen on its track,
+        -- e.g. one put on the tracks by the server (see `EntrySchedule`). A train going out there is not taken, see `:isComingThrough()`.
+        local track = tile.sceneryEndIn and tile:getTrack()
+        return track and track:getTimetable() or nil
     end
     if not tile:getWarpDestination() then
         _Log.write(string.format("WARNING: Exit `%s` not checked - no destination set", tile.warpID or "nil"))

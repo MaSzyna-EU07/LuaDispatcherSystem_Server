@@ -34,7 +34,7 @@ local line = {index = {hasControllableSemaphores = false}}
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainWays.getMapPath = function() return {{schematic = line, exitIn = "A", exitOut = "B"}, {schematic = far, exitIn = "W"}} end
 local function tile(trackID)
-	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end}
+	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end, isSceneryEnd = function() return false end}
 end
 local st1, exitE, semaphoreE = tile("st1"), tile("exitE"), tile("x_e")
 exitE.warpID = "E"

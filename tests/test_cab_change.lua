@@ -8,7 +8,7 @@ local TrainTracker = require("lua.TrainTracker")
 -- Station X with track 1 (st1), the way out (exitE) starting from S_back, behind the train, which faces S_ahead.
 local routes, commands, reversed, canReverse, withinVehicle, head
 local function tile(trackID)
-	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end}
+	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end, isSceneryEnd = function() return false end}
 end
 local st1, exitE = tile("st1"), tile("exitE")
 exitE.warpID = "E"

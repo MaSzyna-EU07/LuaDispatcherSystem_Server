@@ -25,6 +25,7 @@ local dispatched = {}
 _API = {eventDispatch = function(_, name) table.insert(dispatched, name) end}
 _CreateLoopEvent = function() end
 local com = require("lua.main_communication")
+_Obj = {entrySchedule = require("lua.EntrySchedule")()}
 
 local SCENARIO = "test_communication_files_dir/scenario"
 local function logFiles()

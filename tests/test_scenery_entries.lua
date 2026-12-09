@@ -1,0 +1,208 @@
+-- The trains coming into the scenery through its ends: planned with `spe` and their trainsets, put on the tracks behind their end at their
+-- time, given their timetables once their drivers are on the track of the end, and then led in by the dispatcher.
+-- `DispatcherTrain:letOntoLine()` is checked directly, as it tells whether a train may go out through an end.
+---@diagnostic disable: invisible
+local T = dofile("tests/helper.lua")
+local json = require("lua.core.json")
+-- `main.lua` sets up the real logger when loaded; keep the test output quiet.
+local realPrint = print
+print = function() end
+require("lua.main")
+print = realPrint
+local logs = {}
+_Log = {write = function(text, severity) table.insert(logs, {text = text, severity = severity}) end}
+local Time = require("lua.core.Time")
+local Severity = require("lua.core.Utils.LogSeverity")
+local Objects = require("lua.Objects")
+local MapIndex = require("lua.MapIndex")
+local DispatcherTrain = require("lua.DispatcherTrain")
+local EntrySchedule = require("lua.EntrySchedule")
+
+-- The simulator: the trainsets spawned, the timetables given, and the timetable name of the driver of each vehicle (a vehicle is its name here).
+local spawned, given, driverNames = {}, {}, {}
+_API = setmetatable({
+	eventExists = function() return true end,
+	spawnTrainset = function(_, trainset) table.insert(spawned, trainset) return false end,
+	trainGetName = function(_, vehicle) return driverNames[vehicle] end,
+	vehicleGetSceneryName = function(_, vehicle) return vehicle end,
+	canSetTimetableText = function() return true end,
+	-- Only IN1 gets its timetable this way here.
+	vehicleSetTimetable = function(_, vehicle)
+		table.insert(given, vehicle)
+		driverNames[vehicle] = "IN1"
+		return true
+	end,
+}, {__index = function() return function() end end})
+local notifications = {}
+_Com = T.noop()
+---@diagnostic disable-next-line: duplicate-set-field
+_Com.notify = function(text) table.insert(notifications, text) end
+local com = require("lua.main_communication")
+---@diagnostic disable-next-line: duplicate-set-field
+com.notify = _Com.notify
+
+-- Station ST between two ends of the scenery: W, out only, towards West, and E, both ways (a single track), towards Far.
+-- The trains coming in through E are put on track t_portal of the scenery, within the circuit TP, and wait there in front of S_E.
+-- ST: [W]  SA  <S_W  T1  T1  S_X>  TE  <S_E  TP  [E]          T1 = track 1 of the station
+local project = {version = 6, stations = {
+	ST = {name = "Station", shortcut = "ST", w = 10, h = 1, tiles = {
+		["1,1"] = {id = "arrow7", trackID = "SA", warpID = "W", sceneryEnd = true, sceneryEndOut = true, sceneryEndStations = {"West"}},
+		["2,1"] = {id = "track-", trackID = "SA", trainTarget = true},
+		["3,1"] = {id = "semaphore7", trackID = "SA", semaphoreID = "S_W", semaphoreAllowTrain = true},
+		["4,1"] = {id = "track-", trackID = "T1", trainTarget = true, stationName = "Station", stationTrack = "1"},
+		["5,1"] = {id = "track-", trackID = "T1"},
+		["6,1"] = {id = "semaphore3", trackID = "TE", semaphoreID = "S_X", semaphoreAllowTrain = true},
+		["7,1"] = {id = "track-", trackID = "TE"},
+		["8,1"] = {id = "semaphore7", trackID = "TE", semaphoreID = "S_E", semaphoreAllowTrain = true},
+		["9,1"] = {id = "track-", trackID = "TP", trainTarget = true},
+		["10,1"] = {id = "arrow3", trackID = "TP", warpID = "E", sceneryEnd = true, sceneryEndOut = true, sceneryEndIn = true,
+			sceneryEndStations = {"Far"}, sceneryEndSpawnTrack = "t_portal", sceneryEndSpawnOffset = 150, sceneryEndSpawnReversed = true},
+	}},
+}}
+_Filename = "test.lua"
+_Utils.loadFile = function() return json.encode(project) end
+
+-- IN1 comes from Far through E at 10:00 and stops on track 1 of the station at 10:10.
+local TIMETABLE = json.encode({category = "R", stations = {{name = "Far", speed = 100}, {name = "Station", track = "1", travelTime = 10}}})
+local TRAINSET = "st trainset rozklad somewhere 0 0.1 node -1 0 loco1 dynamic a b c 0 headdriver 99 0 enddynamic node -1 0 car1 dynamic a b c 0 nobody 99 0 enddynamic endtrainset"
+
+---Loads the project again at 10:00, with nothing planned.
+local function load()
+	_CurrentTime = Time.hm(10, 0)
+	_Obj = Objects()
+	_MapIndex = MapIndex()
+	_LoadSchematics()
+	spawned, given, driverNames, notifications, logs = {}, {}, {}, {}, {}
+end
+
+---Plans IN1 through E.
+local function plan()
+	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com.doCommand(TRAINSET)
+end
+
+---Returns whether anything with the given text has been logged with the given severity.
+local function logged(text, severity)
+	for i, entry in ipairs(logs) do
+		if entry.text:find(text, 1, true) and (not severity or entry.severity == severity) then
+			return true
+		end
+	end
+	return false
+end
+
+---Puts the vehicles of IN1 onto the track of E, as the simulator does after placing its trainset.
+local function placeOnEndTrack()
+	local track = _Obj:assertGetTrack("TP")
+	driverNames.loco1 = "rozklad"
+	---@diagnostic disable-next-line: param-type-mismatch
+	track:addVehicle("loco1")
+	---@diagnostic disable-next-line: param-type-mismatch
+	track:addVehicle("car1")
+	track:busy()
+end
+
+T.test("a train coming in is put on the tracks before its first station on the map, with its trainset on the track of its end", function()
+	load()
+	plan()
+	assert(notifications[#notifications] == "Train IN1 comes in through end of the scenery E of ST at 10:08", tostring(notifications[#notifications]))
+	assert(_Obj:getTimetable("IN1"), "its timetable is issued, so that the client shows the train")
+	_CurrentTime = Time.hm(10, 7)
+	_Obj:updateEntries()
+	assert(#spawned == 0, "not before its time")
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:updateEntries()
+	assert(#spawned == 1 and spawned[1] == "trainset rozklad t_portal 150 0.1 reversed node -1 0 loco1 dynamic a b c 0 headdriver 99 0 enddynamic node -1 0 car1 dynamic a b c 0 nobody 99 0 enddynamic endtrainset", tostring(spawned[1]))
+	_Obj:updateEntries()
+	assert(#spawned == 1, "put on the tracks once")
+end)
+
+T.test("a train put on the tracks gets its timetable once its driver is on the track of its end, and the dispatcher leads it in", function()
+	load()
+	plan()
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:updateEntries()
+	_Obj:updateEntries()
+	assert(#given == 0, "not before its driver is there")
+	placeOnEndTrack()
+	_Obj:updateEntries()
+	assert(#given == 1 and given[1] == "loco1", "given to the driver")
+	assert(notifications[#notifications] == "Train IN1 has come in through end of the scenery E of ST", tostring(notifications[#notifications]))
+	assert(_Obj.entrySchedule:describe() == nil, "done")
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:tick()
+	local train = assert(st.dispatcher.trains.IN1, "registered as coming in through E")
+	assert(train.steps[1].tile.warpID == "E" and train.steps[#train.steps].tile.stationTrack == "1")
+	assert(_Obj:assertGetTrack("T1").reserved, "led into track 1")
+end)
+
+T.test("a train is not put on the tracks while the track of its end is taken, e.g. by a train going out", function()
+	load()
+	plan()
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:assertGetTrack("TP"):reserve()
+	_Obj:updateEntries()
+	assert(#spawned == 0, "the track is reserved")
+	_Obj:assertGetTrack("TP"):unreserve()
+	_Obj:updateEntries()
+	assert(#spawned == 1, "put on the tracks once it is free")
+end)
+
+T.test("no train goes out through an end used both ways while a train coming in through it is due", function()
+	load()
+	plan()
+	local tile = _Obj:assertGetSchematic("ST").index:assertGetExit("E")
+	_Obj:addTimetable("OUT1", {category = "R", stations = {{name = "West", speed = 100}, {name = "Far", travelTime = 10}}}, "9:55")
+	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), _Obj:assertGetTimetable("OUT1"))
+	_CurrentTime = Time.hm(9, 57)
+	assert(train:letOntoLine(tile), "IN1 is due in 11 minutes")
+	_CurrentTime = Time.hm(9, 58)
+	local letIn, reason = train:letOntoLine(tile)
+	assert(not letIn and reason == "train IN1 comes in through end of the scenery E at 10:08", tostring(reason))
+	-- IN1 has come in.
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:updateEntries()
+	placeOnEndTrack()
+	_Obj:updateEntries()
+	assert(train:letOntoLine(tile), "nothing is due any longer")
+	-- An end used only one way does not wait.
+	assert(train:letOntoLine(_Obj:assertGetSchematic("ST").index:assertGetExit("W")))
+end)
+
+T.test("a train whose driver does not come onto the track of its end is reported, and the entry is dropped", function()
+	load()
+	plan()
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:updateEntries()
+	_CurrentTime = _CurrentTime + EntrySchedule.SPAWN_TIMEOUT
+	_Obj:updateEntries()
+	assert(notifications[#notifications]:find("its driver has not come onto track TP", 1, true), tostring(notifications[#notifications]))
+	assert(_Obj.entrySchedule:describe() == nil, "dropped")
+end)
+
+T.test("an entry needs an end letting the trains in, with a track to put them on, and its trainset right after the command", function()
+	load()
+	com.doCommand("spe ST W IN1 10:00 " .. TIMETABLE)
+	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery W on schematic ST lets no train in", tostring(notifications[#notifications]))
+	com.doCommand("spe ST X IN1 10:00 " .. TIMETABLE)
+	assert(notifications[#notifications] == "Entry of IN1 not planned: X is not an end of the scenery on schematic ST", tostring(notifications[#notifications]))
+	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com.doCommand("spl")
+	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))
+	assert(notifications[#notifications] == "No trains are planned to come in", tostring(notifications[#notifications]))
+	assert(_Obj.entrySchedule:getPending() == nil)
+	plan()
+	com.doCommand("spl")
+	assert(notifications[#notifications] == "IN1: ST E at 10:08 (planned)", tostring(notifications[#notifications]))
+end)
+
+T.test("a train going through the scenery with no station on the map leaves through the end behind which its next station lies", function()
+	load()
+	local timetable = _Obj:addTimetable("TH1", {category = "R", stations = {{name = "Far", speed = 100}, {name = "West", travelTime = 10}}}, "10:00")
+	local schematic, exits = _MapIndex:getSceneryEnd(timetable)
+	assert(schematic and exits and table.concat(exits, ",") == "W", "not back out through E: " .. table.concat(exits or {}, ","))
+	-- Its time is its departure from the last station behind its end.
+	assert(EntrySchedule.getSpawnTime(timetable, assert(schematic), "E"):getInt() == Time.hm(10, 0):getInt())
+end)
+
+T.finish()

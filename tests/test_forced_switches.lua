@@ -31,7 +31,7 @@ end)
 T.test("the `j` command reports a forced switch", function()
 	local com = require("lua.main_communication")
 	local switch = Switch("J2")
-	_Obj = {assertGetSwitch = function() return switch end}
+	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")()}
 	local notified
 	local notify = com.notify
 	-- Catches the notification, and is put back below.

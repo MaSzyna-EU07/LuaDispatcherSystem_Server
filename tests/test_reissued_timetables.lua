@@ -13,6 +13,7 @@ local function tile(trackID, stationTrack)
 	return {
 		trackID = trackID, stationTrack = stationTrack,
 		getLocation = function() return trackID end,
+		isSceneryEnd = function() return false end,
 		getTrack = function()
 			return {occupied = occupant[trackID] ~= nil, reserved = false, getTimetable = function() return occupant[trackID] end}
 		end,

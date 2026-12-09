@@ -147,6 +147,7 @@ function _Loop()
 	_Obj:updateRunArounds()
 	_Obj:turnTrainsStandingTheWrongWay()
 	_Obj:updateLineTraffic()
+	_Obj:updateEntries()
 	_NextTimeTick()
 end
 

@@ -11,6 +11,7 @@ local RunAround = require("lua.RunAround")
 local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local SetRoutes = require("lua.SetRoutes")
+local EntrySchedule = require("lua.EntrySchedule")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 
@@ -45,6 +46,8 @@ function Objects:new()
     self.wrongWayChecked = {}
     ---The routes the dispatchers have set for their trains, see `SetRoutes`.
     self.setRoutes = SetRoutes()
+    ---The trains which come into the scenery through its ends, see `EntrySchedule`.
+    self.entrySchedule = EntrySchedule()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -452,6 +455,11 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)
     _Com.notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+end
+
+---Puts the trains coming into the scenery on the tracks and gives them their timetables, see `EntrySchedule:update()`. Called every second.
+function Objects:updateEntries()
+    self.entrySchedule:update()
 end
 
 ---Ends the admissions of the trains which have left the closed tracks, see `LineTraffic:update()`. Called every second.

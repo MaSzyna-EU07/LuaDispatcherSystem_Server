@@ -1010,10 +1010,20 @@ end
 ---or going the other way than forward on it, it goes only if the station at the other end has a track for it (see `:findRoomBehindLine()`),
 ---so that the stations at both ends do not fill up with trains waiting for each other. On a track of a double-track line used one way,
 ---the train may wait in front of the station at the other end, as there is no train to wait for it.
+---Through an end of the scenery used both ways (a single track), the train does not go while a train coming in through it is due
+---(see `EntrySchedule:getEntryDue()`).
 ---@private
 ---@param exitTile Tile The exit tile.
 ---@return boolean, string?
 function DispatcherTrain:letOntoLine(exitTile)
+    if exitTile:isSceneryEnd() then
+        -- On an end used both ways (a single track), a train coming in goes first, see `EntrySchedule:getEntryDue()`.
+        local due = exitTile.sceneryEndIn and _Obj.entrySchedule:getEntryDue(exitTile)
+        if due then
+            return false, string.format("train %s comes in through end of the scenery %s at %s", due.timetableID, tostring(exitTile.warpID), due.time:str())
+        end
+        return true
+    end
     local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
     if not blockade or not direction then
         return true

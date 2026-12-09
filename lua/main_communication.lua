@@ -274,14 +274,54 @@ local COM_COMMANDS = {
 		end
 	},
 	st = {
-		description = "Spawns a trainset.",
+		description = "Spawns a trainset. Right after `spe`, the trainset is the one of the train coming in, put on the tracks at its time instead.",
 		parameters = {
 			{name = "trainset", type = "string", greedy = true}
 		},
 		---@param trainset string The trainset entry to be parsed and spawned.
 		execute = function(trainset)
+			if _Obj.entrySchedule:getPending() then
+				local entry, problem = _Obj.entrySchedule:setTrainset(trainset)
+				if not entry then
+					_Obj.entrySchedule:dropPending()
+					com.notify(string.format("Entry not planned: %s", problem), NotificationColor.RED)
+					return
+				end
+				local text = string.format("Train %s comes in through end of the scenery %s of %s at %s", entry.timetableID, entry.exitID, entry.schematic.shortcut, entry.time:str())
+				_Log.write(text, Severity.INFO)
+				com.notify(text, NotificationColor.GREEN)
+				return
+			end
 			local placed = _API:spawnTrainset(trainset)
 			com_spawnPending = not placed
+		end
+	},
+	spe = {
+		description = "Plans a train coming into the scenery through an end of it: the server puts it on the tracks behind that end at its time and gives it the timetable, in stringified JSON as for `ttd`. The trainset of the train must come right after, as for `st`.",
+		parameters = {
+			{name = "schematic", type = "schematic"},
+			{name = "end", type = "string"},
+			{name = "number", type = "string"},
+			{name = "time", type = "string"},
+			{name = "data", type = "json", greedy = true}
+		},
+		---@param schematic Schematic The schematic of the end of the scenery.
+		---@param exitID string The ID of the end of the scenery.
+		---@param number string The full train number, e.g. `"ROJ55101"`.
+		---@param time string The starting timetable time, e.g. `"10:30"`.
+		---@param data table The timetable data.
+		execute = function(schematic, exitID, number, time, data)
+			local entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, time, data)
+			if not entry then
+				com.notify(string.format("Entry of %s not planned: %s", number, problem), NotificationColor.RED)
+			end
+		end
+	},
+	spl = {
+		description = "Lists the trains planned to come into the scenery through its ends, see `spe`.",
+		parameters = {},
+		execute = function()
+			com.notify(_Obj.entrySchedule:describe() or "No trains are planned to come in", NotificationColor.GREEN)
 		end
 	},
 	tt = {
@@ -476,6 +516,13 @@ function com.doCommand(command)
 		error("Unrecognized command: " .. tostring(name), 0)
 	end
 	local parameters = com.parseParameters(name, operands)
+	-- The trainset of a train coming in comes right after the command `spe`: without it, the entry is not planned.
+	if name ~= "st" and _Obj.entrySchedule:getPending() then
+		local entry = assert(_Obj.entrySchedule:dropPending())
+		local text = string.format("Entry of %s not planned: its trainset must come right after the command `spe`", entry.timetableID)
+		_Log.write(text, Severity.ERROR)
+		com.notify(text, NotificationColor.RED)
+	end
 	manifest.execute(unpack(parameters, 1, #manifest.parameters))
 end
 

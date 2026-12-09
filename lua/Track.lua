@@ -312,16 +312,20 @@ function Track:getTimetables()
 	return _Utils.tableGetSortedKeys(names)
 end
 
----Generates and sends a new timetable to the only train with a driver on this track, see `:findDriver()`.
+---Generates and sends a new timetable to the only train with a driver on this track, see `:findDriver()`, or to the given driver.
 ---A simulator which takes a timetable as text gets it so, otherwise as a file and the command `Timetable` (see `API:canSetTimetableText()`).
 ---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
 ---with a timetable it has not got.
 ---@param number string The full train number, e.g. `"ROJ55101"`.
 ---@param data table The timetable data.
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
+---@param driver TDynamicObject*? The vehicle with the driver, e.g. of a train put on this track by the server, see `EntrySchedule`.
 ---@return boolean, string?
-function Track:setTimetable(number, data, startTime)
-	local driver, problem = self:findDriver()
+function Track:setTimetable(number, data, startTime, driver)
+	local problem = nil
+	if not driver then
+		driver, problem = self:findDriver()
+	end
 	if not driver then
 		self:say(string.format("Timetable %s not given: %s", number, problem), Severity.ERROR)
 		return false, problem

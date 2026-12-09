@@ -46,6 +46,10 @@ function MapIndex:clear()
     ---see `:getSceneryEnd()`.
     ---@type table<string, Tile[]>
     self.sceneryEnds = {}
+    ---For each station behind an end of the scenery the trains may come in through, all the stations behind that end (the first one
+    ---in the order of the schematics and the exit IDs, if there are more), keyed by the station name, see `:getSceneryEnd()`.
+    ---@type table<string, table<string, true>>
+    self.sceneryEntryStations = {}
 end
 
 ---Generates this index from the schematics which are loaded now.
@@ -89,6 +93,15 @@ function MapIndex:generate()
                     for k, station in ipairs(tile.sceneryEndStations or {}) do
                         self.sceneryEnds[station] = self.sceneryEnds[station] or {}
                         table.insert(self.sceneryEnds[station], tile)
+                    end
+                end
+                if tile:isSceneryEnd() and tile.sceneryEndIn then
+                    local behind = {}
+                    for k, station in ipairs(tile.sceneryEndStations or {}) do
+                        behind[station] = true
+                    end
+                    for k, station in ipairs(tile.sceneryEndStations or {}) do
+                        self.sceneryEntryStations[station] = self.sceneryEntryStations[station] or behind
                     end
                 end
             end
@@ -149,6 +162,9 @@ end
 ---and the IDs of the exits of that end the train may leave through (see `Tile.sceneryEndStations`, `Tile.sceneryEndOut`), e.g. both tracks
 ---of a double-track line, the way through which is picked as any other (see `MapPathfinder:setTargetExits()`). The end is the one behind
 ---which the first station of its timetable after its last station on the map lies, or else the next one which is behind an end.
+---A train with no station on the map, going through the scenery, has come in through an end: the one behind which the first station
+---of its timetable lies, of the ends the trains may come in through. The stations behind that end are passed over then, so that it does not
+---go back out through the end it has come in through.
 ---Returns `nil` if its final station is on the map, or no station of its timetable after its last station on the map is behind an end.
 ---@param timetable Timetable The timetable of the train.
 ---@return Schematic?, string[]?
@@ -161,6 +177,15 @@ function MapIndex:getSceneryEnd(timetable)
     for i, entry in ipairs(stations) do
         if self.stationSchematics[entry.name] then
             last = i
+        end
+    end
+    if last == 0 then
+        local behind = nil
+        for i, entry in ipairs(stations) do
+            behind = behind or self.sceneryEntryStations[entry.name]
+            if behind and behind[entry.name] then
+                last = i
+            end
         end
     end
     for i = last + 1, #stations do

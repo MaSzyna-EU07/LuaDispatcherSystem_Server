@@ -1,0 +1,319 @@
+local Class = require("lua.core.class")
+local Severity = require("lua.core.Utils.LogSeverity")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
+local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local TrainWays = require("lua.TrainWays")
+
+---How much earlier than its running time from the end of the scenery to its first station on the map a train is put on the tracks,
+---in seconds, as the way from the portal to that end and the start of the train are not counted.
+local SPAWN_MARGIN = 2 * 60
+---How long before the entry of a train through an end of the scenery used both ways (a single track) the trains going out through it
+---get no way out any longer, in seconds, see `EntrySchedule:getEntryDue()`.
+local ENTRY_HEADWAY = 10 * 60
+---How long the server waits for the driver of a train put on the tracks to come onto the track of its end of the scenery, in seconds.
+local SPAWN_TIMEOUT = 2 * 60
+
+---The plan of the trains which come into the scenery through its ends: the server puts each of them on the tracks behind its end
+---(see `Tile.sceneryEndSpawnTrack`) at its time (see `EntrySchedule.getSpawnTime()`), and gives it its timetable once its driver is on the
+---track of that end. The dispatcher of that end then leads it in, as any train approaching an exit (see `Dispatcher:tick()`).
+---The plan is made with the commands `spe` and `st` (see `main_communication.lua`), and is not kept when the server starts again.
+---@class EntrySchedule : Class
+---@overload fun(): EntrySchedule
+local EntrySchedule = Class:derive("EntrySchedule")
+
+EntrySchedule.ENTRY_HEADWAY = ENTRY_HEADWAY
+EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
+
+---The entry of a train into the scenery through an end of it.
+---`state` tells how far it has got: `"trainset"` while its vehicles are still to be given (the trainset after the command `spe`),
+---`"planned"` while it waits for its time, `"spawned"` once its trainset has been put on the tracks, until its driver is on the track of the end.
+---@class SceneryEntry
+---@field timetableID string The timetable ID of the train.
+---@field schematic Schematic The schematic of the end of the scenery.
+---@field exitID string The ID of the end of the scenery on that schematic.
+---@field data table The timetable data, as for the command `ttd`.
+---@field startTime string The starting time of the timetable, e.g. `"10:30"`.
+---@field time Time When the train is put on the tracks.
+---@field state "trainset"|"planned"|"spawned"
+---@field name string? The timetable name of the trainset, from its header, e.g. `"rozklad"`.
+---@field velocity string? The velocity of the trainset, from its header.
+---@field vehicles string? The rest of the trainset: its vehicles, up to `endtrainset`.
+---@field vehicleNames table<string, true>? The names of its vehicles.
+---@field spawnedAt Time? When the trainset has been put on the tracks.
+
+---Creates an empty plan.
+function EntrySchedule:new()
+    ---The entries, in the order they have been planned.
+    ---@type SceneryEntry[]
+    self.entries = {}
+end
+
+---Returns the tile of the end of the scenery of the given entry, or `nil` if it is gone, e.g. after the schematic has been changed.
+---@param entry SceneryEntry The entry.
+---@return Tile?
+function EntrySchedule.getEndTile(entry)
+    local tile = entry.schematic.index:getExit(entry.exitID)
+    return tile and tile:isSceneryEnd() and tile or nil
+end
+
+---Returns when a train coming in through the given end of the scenery is to be put on the tracks: its running time from that end to its first
+---station on the map, at its timetable speed (see `TrainWays.getNodeLength()`), and `SPAWN_MARGIN` more, before its arrival there
+---(or departure, if it does not stop). A train with no station on the map is put on the tracks at its departure from the last station of its
+---timetable behind that end. Returns the current time if neither is known.
+---@param timetable Timetable The timetable of the train.
+---@param schematic Schematic The schematic of the end of the scenery.
+---@param exitID string The ID of the end of the scenery.
+---@return Time
+function EntrySchedule.getSpawnTime(timetable, schematic, exitID)
+    local tile = assert(schematic.index:getExit(exitID))
+    local behind = {}
+    for i, station in ipairs(tile.sceneryEndStations or {}) do
+        behind[station] = true
+    end
+    local lastBehind = nil
+    for i, entry in ipairs(timetable.stations) do
+        local target = _MapIndex:getSchematicForStation(entry.name)
+        local time = entry.arrival or entry.departure
+        if target and time then
+            local km = 0
+            if target ~= schematic then
+                local pathfinder = MapPathfinder(schematic, target)
+                pathfinder:setTrain(timetable)
+                pathfinder:setInboundExit(exitID)
+                for j, node in ipairs(pathfinder:findPath() or {}) do
+                    km = km + (TrainWays.getNodeLength(node) or 0)
+                end
+            end
+            return time - timetable:getRunningTime(km) - SPAWN_MARGIN
+        end
+        if behind[entry.name] then
+            lastBehind = entry
+        end
+    end
+    return lastBehind and (lastBehind.departure or lastBehind.arrival) or _CurrentTime
+end
+
+---Plans the entry of the given train through the given end of the scenery, with the given timetable, replacing an entry of that train which
+---has not been put on the tracks yet. The timetable is issued now (see `Objects:addTimetable()`), so that the client shows the train.
+---The vehicles of the train are given next, see `:setTrainset()`. Returns the entry, or `nil` and why it cannot be planned.
+---@param schematic Schematic The schematic of the end of the scenery.
+---@param exitID string The ID of the end of the scenery.
+---@param timetableID string The timetable ID of the train.
+---@param startTime string The starting time of its timetable, e.g. `"10:30"`.
+---@param data table The timetable data.
+---@return SceneryEntry?, string?
+function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
+    local tile = schematic.index:getExit(exitID)
+    if not tile or not tile:isSceneryEnd() then
+        return nil, string.format("%s is not an end of the scenery on schematic %s", exitID, schematic.shortcut)
+    end
+    if not tile.sceneryEndIn then
+        return nil, string.format("end of the scenery %s on schematic %s lets no train in", exitID, schematic.shortcut)
+    end
+    if not tile.sceneryEndSpawnTrack then
+        return nil, string.format("end of the scenery %s on schematic %s has no track to put the trains on", exitID, schematic.shortcut)
+    end
+    for i = #self.entries, 1, -1 do
+        local other = self.entries[i]
+        if other.timetableID == timetableID then
+            if other.state == "spawned" then
+                return nil, string.format("train %s has been put on the tracks already", timetableID)
+            end
+            table.remove(self.entries, i)
+        end
+    end
+    local timetable = _Obj:addTimetable(timetableID, data, startTime)
+    ---@type SceneryEntry
+    local entry = {
+        timetableID = timetableID, schematic = schematic, exitID = exitID, data = data, startTime = startTime,
+        time = EntrySchedule.getSpawnTime(timetable, schematic, exitID), state = "trainset",
+    }
+    table.insert(self.entries, entry)
+    return entry
+end
+
+---Returns the entry planned last whose vehicles are still to be given, see `:setTrainset()`, or `nil` if there is none.
+---@return SceneryEntry?
+function EntrySchedule:getPending()
+    for i = #self.entries, 1, -1 do
+        if self.entries[i].state == "trainset" then
+            return self.entries[i]
+        end
+    end
+    return nil
+end
+
+---Gives the vehicles of the entry planned last (see `:getPending()`): the trainset, as for the command `st`, e.g.
+---`trainset rozklad t1 150 0.1 node -1 0 ... enddynamic endtrainset`. Its track and offset are replaced by the ones of the end of the
+---scenery, see `Tile.sceneryEndSpawnTrack`. Returns the entry, or `nil` and why the trainset cannot be taken.
+---@param trainset string The trainset.
+---@return SceneryEntry?, string?
+function EntrySchedule:setTrainset(trainset)
+    local entry = self:getPending()
+    if not entry then
+        return nil, "no entry waits for its trainset"
+    end
+    local tokens = _Utils.strSplit(_Utils.strTrim(trainset), " ")
+    local words = {}
+    for i, token in ipairs(tokens) do
+        if token ~= "" then
+            table.insert(words, token)
+        end
+    end
+    if words[1] ~= "trainset" or #words < 6 or words[#words] ~= "endtrainset" then
+        return nil, "the trainset must start with `trainset <name> <track> <offset> <velocity>` and end with `endtrainset`"
+    end
+    local names = {}
+    for i, word in ipairs(words) do
+        if word == "node" and words[i + 3] then
+            names[words[i + 3]] = true
+        end
+    end
+    if next(names) == nil then
+        return nil, "the trainset has no vehicles"
+    end
+    entry.name, entry.velocity = words[2], words[5]
+    entry.vehicles = table.concat(words, " ", 6)
+    entry.vehicleNames = names
+    entry.state = "planned"
+    return entry
+end
+
+---Forgets the entry planned last whose vehicles have not been given, as another command has come instead of its trainset.
+---Returns it, or `nil` if there is none.
+---@return SceneryEntry?
+function EntrySchedule:dropPending()
+    for i = #self.entries, 1, -1 do
+        if self.entries[i].state == "trainset" then
+            return table.remove(self.entries, i)
+        end
+    end
+    return nil
+end
+
+---Returns whether the track of the end of the scenery of the given entry is free for its train to be put behind it: no vehicle is on it,
+---no route is set onto it, e.g. for a train going out, and no other train has been put on the tracks behind that end and not come onto it yet.
+---@private
+---@param entry SceneryEntry The entry.
+---@return boolean
+function EntrySchedule:isEndFree(entry)
+    local tile = EntrySchedule.getEndTile(entry)
+    local track = tile and tile:getTrack()
+    if not track or not _Utils.tableIsEmpty(track.vehicles) or track.reserved then
+        return false
+    end
+    for i, other in ipairs(self.entries) do
+        if other ~= entry and other.state == "spawned" and other.schematic == entry.schematic and other.exitID == entry.exitID then
+            return false
+        end
+    end
+    return true
+end
+
+---Puts the train of the given entry on the tracks behind its end of the scenery.
+---@private
+---@param entry SceneryEntry The entry.
+---@param tile Tile The end of the scenery.
+function EntrySchedule:spawn(entry, tile)
+    local header = string.format("trainset %s %s %s %s", entry.name, tile.sceneryEndSpawnTrack, tostring(tile.sceneryEndSpawnOffset or 0), entry.velocity)
+    local trainset = header .. (tile.sceneryEndSpawnReversed and " reversed " or " ") .. entry.vehicles
+    _Log.write(string.format("Putting train %s on the tracks behind end of the scenery %s of %s", entry.timetableID, entry.exitID, entry.schematic.shortcut), Severity.INFO)
+    _API:spawnTrainset(trainset)
+    entry.state, entry.spawnedAt = "spawned", _CurrentTime
+end
+
+---Gives the train of the given entry, put on the tracks, its timetable, once its driver is on the track of its end of the scenery: a vehicle
+---of the trainset of the entry (see `SceneryEntry.vehicleNames`). Returns whether the entry is done: the timetable has been given, or not
+---taken by the simulator, or the driver has not come within `SPAWN_TIMEOUT`, e.g. as the trainset has been put outside that track.
+---@private
+---@param entry SceneryEntry The entry.
+---@param tile Tile The end of the scenery.
+---@return boolean
+function EntrySchedule:giveTimetable(entry, tile)
+    local track = tile:getTrack()
+    local driver = track and track:findDriver()
+    if track and driver and assert(entry.vehicleNames)[_API:vehicleGetSceneryName(driver) or ""] then
+        local given, problem = track:setTimetable(entry.timetableID, entry.data, entry.startTime, driver)
+        local text = given and string.format("Train %s has come in through end of the scenery %s of %s", entry.timetableID, entry.exitID, entry.schematic.shortcut)
+            or string.format("Train %s has come in through end of the scenery %s of %s, but its timetable has not been taken: %s", entry.timetableID, entry.exitID, entry.schematic.shortcut, tostring(problem))
+        _Log.write(text, given and Severity.INFO or Severity.ERROR)
+        _Com.notify(text, given and NotificationColor.GREEN or NotificationColor.RED)
+        return true
+    end
+    if _CurrentTime:getInt() - assert(entry.spawnedAt):getInt() >= SPAWN_TIMEOUT then
+        local text = string.format("Train %s has been put on track %s, but its driver has not come onto track %s of end of the scenery %s of %s: put the trains on a track within its isolated circuit",
+            entry.timetableID, tostring(tile.sceneryEndSpawnTrack), tostring(tile.trackID), entry.exitID, entry.schematic.shortcut)
+        _Log.write(text, Severity.ERROR)
+        _Com.notify(text, NotificationColor.RED)
+        return true
+    end
+    return false
+end
+
+---Returns the entries which have their vehicles, in the order they are put on the tracks: by their time, then by their timetable IDs.
+---@private
+---@return SceneryEntry[]
+function EntrySchedule:getOrdered()
+    local list = {}
+    for i, entry in ipairs(self.entries) do
+        if entry.state ~= "trainset" then
+            table.insert(list, entry)
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.time:getInt() ~= b.time:getInt() then
+            return a.time:getInt() < b.time:getInt()
+        end
+        return a.timetableID < b.timetableID
+    end)
+    return list
+end
+
+---Puts the trains whose time has come on the tracks, if their ends of the scenery are free (see `:isEndFree()`), and gives the trains put
+---on the tracks their timetables (see `:giveTimetable()`). Called every second.
+function EntrySchedule:update()
+    for i, entry in ipairs(self:getOrdered()) do
+        local tile = EntrySchedule.getEndTile(entry)
+        local done = false
+        if not tile then
+            _Log.write(string.format("End of the scenery %s of %s of train %s is gone, the entry is dropped", entry.exitID, entry.schematic.shortcut, entry.timetableID), Severity.ERROR)
+            done = true
+        elseif entry.state == "planned" and _CurrentTime:getInt() >= entry.time:getInt() and self:isEndFree(entry) then
+            self:spawn(entry, tile)
+        elseif entry.state == "spawned" then
+            done = self:giveTimetable(entry, tile)
+        end
+        if done then
+            for j = #self.entries, 1, -1 do
+                if self.entries[j] == entry then
+                    table.remove(self.entries, j)
+                end
+            end
+        end
+    end
+end
+
+---Returns the entry of a train through the given end of the scenery which is due within `ENTRY_HEADWAY`, or overdue, as it waits for the
+---end to be free, so that no train goes out through it meanwhile, if it is used both ways (a single track). Returns `nil` if none is due.
+---@param tile Tile The end of the scenery.
+---@return SceneryEntry?
+function EntrySchedule:getEntryDue(tile)
+    for i, entry in ipairs(self:getOrdered()) do
+        if entry.schematic == tile.schematic and entry.exitID == tile.warpID and entry.time:getInt() - _CurrentTime:getInt() <= ENTRY_HEADWAY then
+            return entry
+        end
+    end
+    return nil
+end
+
+---Returns the planned entries as text, one per line, e.g. `ROJ123: Dzw E_N at 10:12 (planned)`, or `nil` if there are none.
+---@return string?
+function EntrySchedule:describe()
+    local lines = {}
+    for i, entry in ipairs(self:getOrdered()) do
+        table.insert(lines, string.format("%s: %s %s at %s (%s)", entry.timetableID, entry.schematic.shortcut, entry.exitID, entry.time:str(), entry.state))
+    end
+    return #lines > 0 and table.concat(lines, "\n") or nil
+end
+
+return EntrySchedule
