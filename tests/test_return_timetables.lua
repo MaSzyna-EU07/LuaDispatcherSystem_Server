@@ -98,6 +98,9 @@ local function finish(value, canReverse)
 	_Obj.trainTracker.findDriverVehicle = function() return driver end
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return canReverse end
+	-- The train is on no track the stand-ins know of, so that its driver can be found only by its vehicle.
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getTracks = function() return {} end
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.startRunAround = function(_, track) table.insert(runArounds, track.id) end
@@ -144,6 +147,22 @@ T.test("the time to turn around and the number can be given, and a train without
 	finish(nil, true)
 	wait(ReturnTimetables.ISSUE_DELAY)
 	assert(#given == 0 and _Obj:getTimetable("R0") == nil)
+end)
+
+T.test("the driver is found by the vehicle known when the train has finished, as it drops the timetable name at the end of its route", function()
+	finish(true, false)
+	local driver = _Obj.trainTracker:findDriverVehicle("R1")
+	-- The run-around is known now, and not later, as the consist is read by the driver too.
+	---@type boolean?
+	local canReverse = false
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.canReverse = function() return canReverse end
+	_Obj:updateReturnTimetables()
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.findDriverVehicle = function() return nil end
+	canReverse = nil
+	wait(ReturnTimetables.ISSUE_DELAY)
+	assert(driver and _Obj:getTimetable("R0") and _Obj:getTimetable("R0"):hasRunAroundAt(1), tostring(notifications[#notifications]))
 end)
 
 T.test("a train whose driver is not found gets no return timetable, and the client is told why", function()

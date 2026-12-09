@@ -32,6 +32,11 @@ function ReturnTimetables:new()
 	---The timetables whose returns have been issued, or could not be.
 	---@type table<ServerTimetable, true>
 	self.done = setmetatable({}, {__mode = "k"})
+	---What has been known of the train of each finished timetable when it has been seen finished first: the vehicle with its driver, and whether
+	---it can go the other way (see `TrainTracker:canReverse()`). The driver drops the timetable name once the train stands at the end of its route,
+	---so its vehicle cannot be found by it afterwards.
+	---@type table<ServerTimetable, {driver: TDynamicObject*?, canReverse: boolean?}>
+	self.trains = setmetatable({}, {__mode = "k"})
 end
 
 ---Returns the time to turn around and the number given by the field `"return"` of the given timetable data, if any.
@@ -158,6 +163,26 @@ function ReturnTimetables.getStartTime(timetable, turnaround)
 	return time
 end
 
+---Returns the vehicle with the driver of the given train, whose driver has dropped its timetable name: the only vehicle with a driver on its tracks
+---(see `TrainTracker:getTracks()`), or `nil` if there is none or more than one.
+---@param timetableID string The timetable ID of the train.
+---@return TDynamicObject*?
+local function findNamelessDriver(timetableID)
+	local found = nil
+	for i, trackID in ipairs(_Obj.trainTracker:getTracks(timetableID)) do
+		local track = _Obj:getTrack(trackID)
+		for j, vehicle in ipairs(track and track:getVehicles() or {}) do
+			if _API:trainGetName(vehicle) and vehicle ~= found then
+				if found then
+					return nil
+				end
+				found = vehicle
+			end
+		end
+	end
+	return found
+end
+
 ---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `Track:setTimetable()`), and starts
 ---the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). The client is told what has been
 ---done, or why it could not be.
@@ -167,7 +192,8 @@ function ReturnTimetables:issue(timetable)
 	local id = timetable.id
 	local turnaround, given = readReturn(timetable.data)
 	local number = ReturnTimetables.getNumber(id, given)
-	local driver = _Obj.trainTracker:findDriverVehicle(id)
+	local known = self.trains[timetable] or {}
+	local driver = known.driver or findNamelessDriver(id)
 	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
 	local problem = not number and "its number has no digits to pair, give the number in `return`"
 		or not driver and "its driver is not found" or not track and "the track it stands on is not known" or nil
@@ -179,7 +205,7 @@ function ReturnTimetables:issue(timetable)
 	end
 	assert(number and track)
 	-- A train whose way back cannot be told is taken to turn around as most do, with a cab change: it is told if it cannot.
-	local runAround = _Obj.trainTracker:canReverse(id) == false
+	local runAround = known.canReverse == false
 	turnaround = turnaround or (runAround and TURNAROUND_RUN_AROUND or TURNAROUND_CAB_CHANGE)
 	local final = timetable.stations[#timetable.stations]
 	local data = ReturnTimetables.mirror(timetable.data, id, final.track, runAround)
@@ -204,6 +230,11 @@ function ReturnTimetables:update()
 	for i, id in ipairs(_Obj:getTimetableList()) do
 		local timetable = _Obj:assertGetTimetable(id)
 		if not self.done[timetable] and timetable:isFinished() and ReturnTimetables.hasReturn(timetable.data) then
+			if not self.finishedFor[timetable] then
+				-- Before the driver drops the timetable name.
+				local tracker = _Obj.trainTracker
+				self.trains[timetable] = {driver = tracker:findDriverVehicle(id), canReverse = tracker:canReverse(id)}
+			end
 			self.finishedFor[timetable] = (self.finishedFor[timetable] or 0) + 1
 			if self.finishedFor[timetable] >= ISSUE_DELAY then
 				self.finishedFor[timetable] = nil
