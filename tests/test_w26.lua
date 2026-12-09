@@ -6,7 +6,7 @@ _TileDB = require("lua.core.TileDatabase")()
 local sentSigns = {}
 -- No blockades behind the exits.
 _MapIndex = {getBlockadeEntry = function() return nil end}
-_Com = setmetatable({setSemaphoreSigns = function(id, w24, w26) table.insert(sentSigns, string.format("%s %s %s", id, tostring(w24), tostring(w26))) end}, {__index = function() return function() end end})
+_Com = setmetatable({setSemaphoreSigns = function(_, id, w24, w26) table.insert(sentSigns, string.format("%s %s %s", id, tostring(w24), tostring(w26))) end}, {__index = function() return function() end end})
 local events = {}
 _API = setmetatable({
 	eventExists = function() return true end,

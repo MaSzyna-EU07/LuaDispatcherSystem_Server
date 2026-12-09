@@ -716,7 +716,7 @@ end
 ---of the train in the direction it goes, if that is known (see `:orderByDirection()`), otherwise at the end of the train in front of
 ---the driver's vehicle (on the side of its front end). Returns `nil` if the simulator does not tell the couplers or the train is on no track.
 ---The consist is read once in each tick, and again when a vehicle has entered a track or a track has been freed since. When it has changed,
----the client is told it, with the length of the train (see `com.setTrainConsist()`).
+---the client is told it, with the length of the train (see `Communication:setTrainConsist()`).
 ---@param timetableID string The timetable ID of the train.
 ---@return TrainConsistVehicle[]?
 function TrainTracker:getConsist(timetableID)
@@ -761,7 +761,7 @@ function TrainTracker:getConsist(timetableID)
             _Log.write(string.format("[TRAIN TRACKER] %s: the driver has changed the cab, the train goes the other way", timetableID), Severity.INFO)
             self:reverseHead(timetableID)
         end
-        _Com.setTrainConsist(timetableID, consist, self:getLength(timetableID))
+        _Com:setTrainConsist(timetableID, consist, self:getLength(timetableID))
     end
     self.consistCache[timetableID].head = self:getHeadKey(timetableID)
     return consist
@@ -968,7 +968,7 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
         self.directionUnknownTold[timetableID] = true
         local text = string.format("Train %s: its direction cannot be told, as no isolated circuit of the server is found past its ends; check that it goes the right way", timetableID)
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
     end
 end
 

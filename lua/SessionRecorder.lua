@@ -69,9 +69,9 @@ end
 function SessionRecorder:runAsScenery(name, fn, ...)
     local serverDepth = self.serverDepth
     self.serverDepth = 0
-    _Com.recordSceneryCallback(name)
+    _Com:recordSceneryCallback(name)
     local results = {pcall(fn, ...)}
-    _Com.recordSceneryCallbackEnd()
+    _Com:recordSceneryCallbackEnd()
     self.serverDepth = serverDepth
     if not results[1] then
         error(results[2], 0)
@@ -96,14 +96,14 @@ end
 function SessionRecorder:wrapEventHandler(name, handler)
     local fromScenery = not self:isServerRunning()
     return function(event, activator)
-        _Com.recordSimEvent(name, activator, fromScenery)
+        _Com:recordSimEvent(name, activator, fromScenery)
         local results
         if fromScenery then
             results = {pcall(handler, event, activator)}
         else
             results = {pcall(self.runAsServer, self, handler, event, activator)}
         end
-        _Com.recordSimEventEnd()
+        _Com:recordSimEventEnd()
         if not results[1] then
             error(results[2], 0)
         end
@@ -119,7 +119,7 @@ function SessionRecorder:onEventExists(name, exists)
     exists = exists and true or false
     if self.eventsExisting[name] ~= exists then
         self.eventsExisting[name] = exists
-        _Com.recordSimEventExists(name, exists)
+        _Com:recordSimEventExists(name, exists)
     end
     return exists
 end
@@ -131,7 +131,7 @@ end
 function SessionRecorder:onVehicleName(vehicle, name)
     if self.vehicleNames[vehicle] ~= (name or false) then
         self.vehicleNames[vehicle] = name or false
-        _Com.recordSimVehicleName(vehicle, name)
+        _Com:recordSimVehicleName(vehicle, name)
     end
     return name
 end
@@ -144,7 +144,7 @@ end
 function SessionRecorder:onVehicleSceneryName(vehicle, name)
     if name and self.vehicleSceneryNames[vehicle] ~= name then
         self.vehicleSceneryNames[vehicle] = name
-        _Com.recordSimVehicleSceneryName(vehicle, name)
+        _Com:recordSimVehicleSceneryName(vehicle, name)
     end
     return name
 end
@@ -158,7 +158,7 @@ function SessionRecorder:onVehicleData(vehicle, length, engineType)
     local text = string.format("%s\0%s", tostring(length), tostring(engineType))
     if self.vehicleData[vehicle] ~= text then
         self.vehicleData[vehicle] = text
-        _Com.recordSimVehicleData(vehicle, length, engineType)
+        _Com:recordSimVehicleData(vehicle, length, engineType)
     end
     return length, engineType
 end
@@ -176,7 +176,7 @@ function SessionRecorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, 
     local text = string.format("%s\0%s\0%s", tostring(other), tostring(otherEnd), tostring(couplings))
     if couplers[vehicleEnd] ~= text then
         couplers[vehicleEnd] = text
-        _Com.recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+        _Com:recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
     end
     return other, otherEnd, couplings
 end
@@ -191,7 +191,7 @@ function SessionRecorder:onVehicleCabs(vehicle, front, rear, occupied)
     local text = string.format("%s\0%s\0%s", tostring(front), tostring(rear), tostring(occupied))
     if self.vehicleCabs[vehicle] ~= text then
         self.vehicleCabs[vehicle] = text
-        _Com.recordSimVehicleCabs(vehicle, front, rear, occupied)
+        _Com:recordSimVehicleCabs(vehicle, front, rear, occupied)
     end
     return front, rear, occupied
 end
@@ -206,7 +206,7 @@ function SessionRecorder:onVehicleNextIsolated(vehicle, vehicleEnd, name)
     self.vehicleNextIsolated[vehicle] = ends
     if ends[vehicleEnd] ~= (name or false) then
         ends[vehicleEnd] = name or false
-        _Com.recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
+        _Com:recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
     end
     return name
 end
@@ -218,7 +218,7 @@ end
 function SessionRecorder:onIsolatedLength(name, length)
     if self.isolatedLengths[name] ~= (length or false) then
         self.isolatedLengths[name] = length or false
-        _Com.recordSimIsolatedLength(name, length)
+        _Com:recordSimIsolatedLength(name, length)
     end
     return length
 end
@@ -231,7 +231,7 @@ function SessionRecorder:onMemcellValue(name, values)
     local text = string.format("%s\0%s\0%s", tostring(values.str), tostring(values.num1), tostring(values.num2))
     if self.memcellValues[name] ~= text then
         self.memcellValues[name] = text
-        _Com.recordSimMemcellValue(name, values)
+        _Com:recordSimMemcellValue(name, values)
     end
     return values
 end
@@ -241,7 +241,7 @@ end
 ---@param contents string? Its contents, or `nil` if it could not be read.
 ---@return string?
 function SessionRecorder:onProjectFile(path, contents)
-    _Com.recordSimProjectFile(path, contents)
+    _Com:recordSimProjectFile(path, contents)
     return contents
 end
 
@@ -250,14 +250,14 @@ end
 ---@param activator TDynamicObject*? The vehicle it is dispatched as, if any.
 ---@param delay number? The delay.
 function SessionRecorder:onEventDispatch(name, activator, delay)
-    _Com.recordDispatchSimEvent(name, activator, delay)
+    _Com:recordDispatchSimEvent(name, activator, delay)
 end
 
 ---Writes that the server sends a command to a vehicle.
 ---@param vehicle TDynamicObject* The vehicle.
 ---@param values MemcellValues The command.
 function SessionRecorder:onVehicleCommand(vehicle, values)
-    _Com.recordSendVehicleCommand(vehicle, values)
+    _Com:recordSendVehicleCommand(vehicle, values)
 end
 
 ---Writes that the server gives a vehicle a timetable as text.
@@ -266,27 +266,27 @@ end
 ---@param speed number The first value of the command `Timetable`.
 ---@param shift number The second value of the command `Timetable`.
 function SessionRecorder:onVehicleTimetable(vehicle, text, speed, shift)
-    _Com.recordSendVehicleTimetable(vehicle, text, speed, shift)
+    _Com:recordSendVehicleTimetable(vehicle, text, speed, shift)
 end
 
 ---Writes that the server puts values into a memory cell.
 ---@param name string The memory cell name.
 ---@param values MemcellValues The values.
 function SessionRecorder:onMemcellUpdate(name, values)
-    _Com.recordUpdateSimMemcell(name, values)
+    _Com:recordUpdateSimMemcell(name, values)
 end
 
 ---Writes that the server writes a file for the simulator to read.
 ---@param path string The path to the file.
 ---@param contents string The contents of the file.
 function SessionRecorder:onSimFileWrite(path, contents)
-    _Com.recordWriteSimFile(path, contents)
+    _Com:recordWriteSimFile(path, contents)
 end
 
 ---Writes that the server spawns a trainset.
 ---@param trainset string The trainset entry.
 function SessionRecorder:onTrainsetSpawn(trainset)
-    _Com.recordSpawnTrainset(trainset)
+    _Com:recordSpawnTrainset(trainset)
 end
 
 return SessionRecorder

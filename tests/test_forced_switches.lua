@@ -12,7 +12,7 @@ _API = {
 	eventCreate = function() end,
 	eventDispatch = function(_, name) table.insert(dispatched, name) end,
 }
-_Com = {initSwitch = function() end, setSwitch = function(id, state, forced) table.insert(sent, {id, state, forced}) end}
+_Com = {initSwitch = function() end, setSwitch = function(_, id, state, forced) table.insert(sent, {id, state, forced}) end}
 local Switch = require("lua.Switch")
 
 -------------------------------------------------- Switch
@@ -29,18 +29,18 @@ T.test("a forced switch keeps its position until it is unforced", function()
 end)
 
 T.test("the `j` command reports a forced switch", function()
-	local com = require("lua.main_communication")
+	local com = require("lua.Communication")()
 	local switch = Switch("J2")
 	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")()}
 	local notified
 	local notify = com.notify
 	-- Catches the notification, and is put back below.
 	---@diagnostic disable-next-line: duplicate-set-field
-	com.notify = function(message) notified = message end
-	com.doCommand("j J2 +")
+	com.notify = function(_, message) notified = message end
+	com:doCommand("j J2 +")
 	assert(notified == nil and switch.state == true, "a switch which is not forced is set silently")
 	switch:forceState(true)
-	com.doCommand("j J2 -")
+	com:doCommand("j J2 -")
 	com.notify = notify
 	assert(switch.state == true and notified and notified:find("ju J2", 1, true), tostring(notified))
 end)

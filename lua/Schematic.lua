@@ -18,7 +18,7 @@ local Schematic = TileGrid:derive("Schematic")
 ---To load data from it, call `:reload()` on the created schematic.
 ---@param shortcut string The schematic shortcut.
 function Schematic:new(shortcut)
-	_Com.initSchematic(shortcut)
+	_Com:initSchematic(shortcut)
 	TileGrid.new(self, shortcut)
 
     self.index = nil
@@ -35,7 +35,7 @@ function Schematic:reload(data)
 	self.index:generateIndex()
 	self.index:print()
 	self:say("Schematic reloaded!", Severity.SUCCESS)
-	_Com.notify(self.shortcut .. ": Schematic reloaded!")
+	_Com:notify(self.shortcut .. ": Schematic reloaded!")
 end
 
 ---Returns another schematic of this project, or `nil` if there is none with that shortcut.
@@ -301,10 +301,10 @@ function Schematic:reportRouteProblems(from, to, problems, upTo)
     local text = upTo and string.format("Route from %s to %s set only up to %s: %s", from, to, upTo, reason)
         or string.format("Route from %s to %s not set: %s", from, to, reason)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.RED)
+    _Com:notify(text, NotificationColor.RED)
     for i, problem in ipairs(problems) do
         for j, tile in ipairs(problem.tiles) do
-            _Com.highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)
+            _Com:highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)
         end
     end
 end

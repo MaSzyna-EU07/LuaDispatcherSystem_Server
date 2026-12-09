@@ -251,7 +251,7 @@ function Dispatcher:removeGoneTrains(approaching)
                 if #leftSet > 0 then
                     local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))
                     _Log.write(text, Severity.ERROR)
-                    _Com.notify(text, NotificationColor.ORANGE)
+                    _Com:notify(text, NotificationColor.ORANGE)
                 end
             end
         end

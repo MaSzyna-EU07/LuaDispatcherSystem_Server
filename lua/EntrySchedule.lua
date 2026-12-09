@@ -16,7 +16,7 @@ local SPAWN_TIMEOUT = 2 * 60
 ---The plan of the trains which come into the scenery through its ends: the server puts each of them on the tracks behind its end
 ---(see `Tile.sceneryEndSpawnTrack`) at its time (see `EntrySchedule.getSpawnTime()`), and gives it its timetable once its driver is on the
 ---track of that end. The dispatcher of that end then leads it in, as any train approaching an exit (see `Dispatcher:tick()`).
----The plan is made with the commands `spe` and `st` (see `main_communication.lua`), and is not kept when the server starts again.
+---The plan is made with the commands `spe` and `st` (see `Communication`), and is not kept when the server starts again.
 ---@class EntrySchedule : Class
 ---@overload fun(): EntrySchedule
 local EntrySchedule = Class:derive("EntrySchedule")
@@ -252,14 +252,14 @@ function EntrySchedule:giveTimetable(entry, tile)
         local text = given and string.format("Train %s has come in through end of the scenery %s of %s", entry.timetableID, entry.exitID, entry.schematic.shortcut)
             or string.format("Train %s has come in through end of the scenery %s of %s, but its timetable has not been taken: %s", entry.timetableID, entry.exitID, entry.schematic.shortcut, tostring(problem))
         _Log.write(text, given and Severity.INFO or Severity.ERROR)
-        _Com.notify(text, given and NotificationColor.GREEN or NotificationColor.RED)
+        _Com:notify(text, given and NotificationColor.GREEN or NotificationColor.RED)
         return true
     end
     if _CurrentTime:getInt() - assert(entry.spawnedAt):getInt() >= SPAWN_TIMEOUT then
         local text = string.format("Train %s has been put on track %s, but its driver has not come onto track %s of end of the scenery %s of %s: put the trains on a track within its isolated circuit",
             entry.timetableID, tostring(tile.sceneryEndSpawnTrack), tostring(tile.trackID), entry.exitID, entry.schematic.shortcut)
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.RED)
+        _Com:notify(text, NotificationColor.RED)
         return true
     end
     return false

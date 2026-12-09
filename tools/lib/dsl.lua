@@ -1,5 +1,5 @@
 -- Reads a log file of the server (.dsl) into a list of messages, for the tools. See `Protocol` for the format.
--- The parameters of each message are read as `main_communication.lua` writes them, and the object IDs are turned back into names.
+-- The parameters of each message are read as `Communication` writes them, and the object IDs are turned back into names.
 local Protocol = require("lua.core.Protocol")
 
 local dsl = {}

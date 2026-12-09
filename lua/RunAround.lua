@@ -79,7 +79,7 @@ function RunAround:say(text, color)
     local message = string.format("Run-around of %s on %s: %s", self.timetableID, self.trackID, text)
     _Log.write(message, color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
     if color then
-        _Com.notify(message, color)
+        _Com:notify(message, color)
     end
 end
 

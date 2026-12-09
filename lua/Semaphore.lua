@@ -10,7 +10,7 @@ local Semaphore = Class:derive("Semaphore")
 ---@param id string The full name of the semaphore, e.g. `"sta1_C"`.
 ---@param data table The data of the semaphore, read from the project file.
 function Semaphore:new(id, data)
-	_Com.initSemaphore(id, data.type or SemaphoreType.SEM)
+	_Com:initSemaphore(id, data.type or SemaphoreType.SEM)
 
 	self.id = id
 	---@type table<string, true>
@@ -467,7 +467,7 @@ end
 function Semaphore:sendToClient()
 	self.sentSpeed = self:getDisplayedSpeed()
 	self.sentNextSpeed = self:getDisplayedNextSpeed()
-	_Com.setSemaphore(self.id, self.sentSpeed, self.sentNextSpeed, self.image)
+	_Com:setSemaphore(self.id, self.sentSpeed, self.sentNextSpeed, self.image)
 end
 
 ---Sends the signs W24 and W26 of this semaphore to the client if they have changed since they have been last sent, and remembers them.
@@ -477,7 +477,7 @@ function Semaphore:sendSignsToClient()
 		return
 	end
 	self.sentW24, self.sentW26 = self.w24, self.w26
-	_Com.setSemaphoreSigns(self.id, self.w24, self.w26)
+	_Com:setSemaphoreSigns(self.id, self.w24, self.w26)
 end
 
 return Semaphore

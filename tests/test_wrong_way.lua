@@ -47,9 +47,9 @@ live.sim.module.dynobj_putvalues = function(vehicle, values)
 end
 local notify = _Com.notify
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(text, color)
+_Com.notify = function(self, text, color)
 	table.insert(notifications, text)
-	notify(text, color)
+	notify(self, text, color)
 end
 live.tick()
 -- TMS1 on L2, pushing its car west, away from the station: c(1)-(0 l), the driver in the front cab of l, which faces west.

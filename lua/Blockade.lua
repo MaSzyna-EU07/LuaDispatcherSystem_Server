@@ -15,7 +15,7 @@ local Blockade = Class:derive("Blockade")
 ---@param id string The blockade ID.
 ---@param data BlockadeData The blockade data.
 function Blockade:new(id, data)
-	_Com.initBlockade(id)
+	_Com:initBlockade(id)
 
 	_Log.write("Creating blockade: " .. id, Severity.INFO)
     self.id = id
@@ -183,7 +183,7 @@ function Blockade:setClosed(closed)
     end
     self:say(closed and "Closed" or "Opened", Severity.INFO)
     self.closed = closed
-    _Com.setBlockadeClosed(self.id, closed)
+    _Com:setBlockadeClosed(self.id, closed)
     if closed then
         self:setDirection(BlockadeDirection.OFF)
     end
@@ -191,7 +191,7 @@ end
 
 ---Sends the current blockade state to the log.
 function Blockade:refreshSim()
-	_Com.setBlockade(self.id, self.direction)
+	_Com:setBlockade(self.id, self.direction)
 end
 
 return Blockade

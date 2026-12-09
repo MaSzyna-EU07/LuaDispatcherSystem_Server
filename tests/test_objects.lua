@@ -54,8 +54,8 @@ T.test("the vehicles cleared when a track is freed are removed in the client too
 	end
 	local com = _Com
 	_Com = setmetatable({
-		incTrackVehicle = function(trackID, vehicleID) count(trackID, vehicleID, 1) end,
-		decTrackVehicle = function(trackID, vehicleID) count(trackID, vehicleID, -1) end,
+		incTrackVehicle = function(_, trackID, vehicleID) count(trackID, vehicleID, 1) end,
+		decTrackVehicle = function(_, trackID, vehicleID) count(trackID, vehicleID, -1) end,
 	}, {__index = com})
 	local track, other = Track("T1"), Track("T2")
 	local loco, car = {}, {}
@@ -250,7 +250,7 @@ T.test("a blockade generated again tells the client the direction it keeps, and 
 	objects:addBlockade("B4", data()):setDirection(BlockadeDirection.BACKWARD)
 	local setBlockade = _Com.setBlockade
 	local sent = nil
-	_Com.setBlockade = function(id, direction) sent = id .. ":" .. tostring(direction) end
+	_Com.setBlockade = function(_, id, direction) sent = id .. ":" .. tostring(direction) end
 	local new = objects:addBlockade("B4", data())
 	_Com.setBlockade = setBlockade
 	assert(sent == "B4:" .. tostring(BlockadeDirection.BACKWARD), tostring(sent))

@@ -96,7 +96,7 @@ function Objects:setBlockadeClosed(blockade, closed)
     if problem then
         local text = string.format("The track of blockade %s cannot be closed: %s", blockade.id, problem)
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
         return
     end
     blockade:setClosed(closed)
@@ -108,7 +108,7 @@ function Objects:setBlockadeClosed(blockade, closed)
     end
     local text = string.format("The track of blockade %s is %s", blockade.id, closed and "closed" or "open")
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.GREEN)
+    _Com:notify(text, NotificationColor.GREEN)
 end
 
 ---Admits the given train onto the closed track of the given blockade, e.g. a work train, or takes the admission back
@@ -121,7 +121,7 @@ function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
     if admitted and not blockade.closed then
         local text = string.format("Train %s is not admitted onto the track of blockade %s: the track is not closed", timetableID, blockade.id)
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
         return
     end
     self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
@@ -130,7 +130,7 @@ function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
     end
     local text = string.format(admitted and "Train %s is admitted onto the closed track of blockade %s" or "Train %s is no longer admitted onto the closed track of blockade %s", timetableID, blockade.id)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.GREEN)
+    _Com:notify(text, NotificationColor.GREEN)
 end
 
 ---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.
@@ -339,7 +339,7 @@ function Objects:startRunAround(track)
 		problem = "the train has no stop at its current station"
 	end
 	if problem then
-		_Com.notify(string.format("Run-around on %s not started: %s", track.id, problem), NotificationColor.RED)
+		_Com:notify(string.format("Run-around on %s not started: %s", track.id, problem), NotificationColor.RED)
 		return
 	end
 	assert(timetableID)
@@ -347,7 +347,7 @@ function Objects:startRunAround(track)
 	local runAround = RunAround(schematic, track.id, timetableID, offTimetable)
 	local planned, reason = runAround:plan()
 	if not planned then
-		_Com.notify(string.format("Run-around of %s on %s not started: %s", timetableID, track.id, reason), NotificationColor.RED)
+		_Com:notify(string.format("Run-around of %s on %s not started: %s", timetableID, track.id, reason), NotificationColor.RED)
 		return
 	end
 	self.runArounds[timetableID] = runAround
@@ -361,7 +361,7 @@ function Objects:stopRunAround(track)
 		if self.runArounds[timetableID].trackID == track.id then
 			self.runArounds[timetableID]:stop()
 			self.runArounds[timetableID] = nil
-			_Com.notify(string.format("Run-around of %s on %s stopped", timetableID, track.id), NotificationColor.ORANGE)
+			_Com:notify(string.format("Run-around of %s on %s stopped", timetableID, track.id), NotificationColor.ORANGE)
 		end
 	end
 end
@@ -464,7 +464,7 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
     if self.trainTracker:canReverse(timetable.id) ~= true then
         local text = string.format("Train %s stands the wrong way, and no driver's cab leads it the other way: turn it by hand", timetable.id)
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
         return
     end
     local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
@@ -474,7 +474,7 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
     local text = sent and string.format("Train %s stands the wrong way: its driver changes the cab", timetable.id)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)
-    _Com.notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+    _Com:notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
 end
 
 ---Makes the changes of the head lights of the trains whose delay has passed, see `TrainLights:update()`. Called every second.

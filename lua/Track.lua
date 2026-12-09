@@ -9,7 +9,7 @@ local Track = Class:derive("Track")
 ---Creates a Track.
 ---@param id string Full track ID, e.g. `"sta1_Iz1"`.
 function Track:new(id)
-	_Com.initTrack(id)
+	_Com:initTrack(id)
 
 	self.id = id
 	self.occupied = false
@@ -143,7 +143,7 @@ function Track:setSemaphore(semaphore, prevTrack)
 		semaphore:reserveTrack(self)
 	end
 	self.semaphore = semaphore
-	_Com.setTrackReservation(self.id, semaphore and semaphore.id)
+	_Com:setTrackReservation(self.id, semaphore and semaphore.id)
 end
 
 ---Returns whether the route of this track's semaphore reaches it without a break: each track before it on that route
@@ -186,7 +186,7 @@ function Track:clearVehicles()
 	for i, vehicle in ipairs(vehicles) do
 		-- The client counts the axles too, so each one still counted is removed there as well.
 		for j = 1, axles[vehicle] do
-			_Com.decTrackVehicle(self.id, tostring(vehicle))
+			_Com:decTrackVehicle(self.id, tostring(vehicle))
 		end
 		_Obj.trainTracker:onVehicleLeave(self, vehicle)
 	end
@@ -210,10 +210,10 @@ function Track:addVehicle(vehicle)
 	-- Before the vehicle is counted, so that the tracker can tell whether the train has just entered this track.
 	local frontOf = _Obj.trainTracker:onVehicleEnter(self, vehicle)
 	self.vehicles[vehicle] = (self.vehicles[vehicle] or 0) + 1
-	_Com.incTrackVehicle(self.id, tostring(vehicle))
+	_Com:incTrackVehicle(self.id, tostring(vehicle))
 	-- The timetable of a vehicle can change at any time (e.g. a new one is issued), so check it each time the vehicle moves.
 	local timetableID = _API:trainGetName(vehicle)
-	_Com.setVehicleTimetable(tostring(vehicle), not _IsNoTimetableName(timetableID) and timetableID or nil)
+	_Com:setVehicleTimetable(tostring(vehicle), not _IsNoTimetableName(timetableID) and timetableID or nil)
 	self:say("Added vehicle " .. _VehicleLabel(vehicle) .. ", now " .. tostring(self.vehicles[vehicle]))
 	-- The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already,
 	-- e.g. by the cars it couples to, or by the rear of the train in front.
@@ -236,7 +236,7 @@ function Track:removeVehicle(vehicle)
 		return
 	end
 	self.vehicles[vehicle] = self.vehicles[vehicle] > 1 and self.vehicles[vehicle] - 1 or nil
-	_Com.decTrackVehicle(self.id, tostring(vehicle))
+	_Com:decTrackVehicle(self.id, tostring(vehicle))
 	self:say("Removed vehicle " .. _VehicleLabel(vehicle) .. ", now " .. tostring(self.vehicles[vehicle] or 0))
 	if not self.vehicles[vehicle] then
 		_Obj.trainTracker:onVehicleLeave(self, vehicle)
@@ -368,7 +368,7 @@ end
 
 ---Sends current state of this track to the dispatcher log.
 function Track:refreshSim()
-	_Com.setTrack(self.id, self.occupied, self.reserved)
+	_Com:setTrack(self.id, self.occupied, self.reserved)
 end
 
 return Track

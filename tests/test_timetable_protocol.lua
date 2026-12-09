@@ -2,11 +2,11 @@
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-_Com = require("lua.main_communication")
+_Com = require("lua.Communication")()
 local Timetable = require("lua.ServerTimetable")
 
 local out = ""
-_Com.send = function(s) out = out .. s end
+_Com.send = function(_, s) out = out .. s end
 local function take()
 	local t = {}
 	for i = 1, #out do
@@ -41,11 +41,11 @@ end
 local function bytes(t) return table.concat({string.format("%02X %02X %02X", t[1], t[2], t[3])}) end
 
 -- Time encoding
-check("time nil", bytes(_Com.timeToBytes(nil)), "FF FF FF")
-check("time 10:30", bytes(_Com.timeToBytes(Time.hm(10, 30))), "00 93 A8")
-check("time day 1 00:00", bytes(_Com.timeToBytes(Time.dhms(1, 0, 0, 0))), "01 51 80")
-check("time fraction dropped", bytes(_Com.timeToBytes(Time.hms(0, 0, 5.9))), "00 00 05")
-check("time negative", bytes(_Com.timeToBytes(Time.dhms(-1, 0, 0, 0))), "FF FF FF")
+check("time nil", bytes(_Com:timeToBytes(nil)), "FF FF FF")
+check("time 10:30", bytes(_Com:timeToBytes(Time.hm(10, 30))), "00 93 A8")
+check("time day 1 00:00", bytes(_Com:timeToBytes(Time.dhms(1, 0, 0, 0))), "01 51 80")
+check("time fraction dropped", bytes(_Com:timeToBytes(Time.hms(0, 0, 5.9))), "00 00 05")
+check("time negative", bytes(_Com:timeToBytes(Time.dhms(-1, 0, 0, 0))), "FF FF FF")
 
 -- Timetable creation
 local data = {category = "ROJ", stations = {
@@ -85,15 +85,15 @@ local reissued = take()
 check("re-issued timetable is not registered again", reissued:sub(1, 8), "30 00 01")
 
 -- Vehicle timetable
-_Com.initVehicle("veh1")
+_Com:initVehicle("veh1")
 take()
-_Com.setVehicleTimetable("veh1", "ROJ1")
+_Com:setVehicleTimetable("veh1", "ROJ1")
 check("vehicle gets a known timetable", take(), exp(0x34, 0x00, 0x01, 0x00, 0x01))
-_Com.setVehicleTimetable("veh1", "ROJ1")
+_Com:setVehicleTimetable("veh1", "ROJ1")
 check("same timetable is not sent again", take(), "")
-_Com.setVehicleTimetable("veh1", "SCN7")
+_Com:setVehicleTimetable("veh1", "SCN7")
 check("unknown timetable is registered by name", take(), exp(0xF7, "SCN7", 0x34, 0x00, 0x01, 0x00, 0x02))
-_Com.setVehicleTimetable("veh1", nil)
+_Com:setVehicleTimetable("veh1", nil)
 check("vehicle without a timetable", take(), exp(0x34, 0x00, 0x01, 0x00, 0x00))
 
 T.finish()

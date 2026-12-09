@@ -365,7 +365,7 @@ local function loadServer(sim)
 	package.preload["eu07.events"] = function() return sim.module end
 	require("lua.main")
 	local output = {}
-	_Com.send = function(text) table.insert(output, text) end
+	_Com.send = function(_, text) table.insert(output, text) end
 	_Com.saveBuffer = function() end
 	-- The files the server writes for the simulator (the command file, the timetables) are not written, as the server does not read them back.
 	_Utils.saveFile = function() end
@@ -375,11 +375,11 @@ local function loadServer(sim)
 		sim.onOutput(Op.WRITE_SIM_FILE)
 	end
 	local commands = {}
-	-- Called on each read, also without new commands, as commands of the last read may wait (see `com.doCommands()`).
+	-- Called on each read, also without new commands, as commands of the last read may wait (see `Communication:doCommands()`).
 	_Com.readCommands = function()
 		local text = #commands > 0 and table.concat(commands, "\n") or nil
 		_Utils.emptyTable(commands)
-		_Com.doCommands(text)
+		_Com:doCommands(text)
 	end
 	return output, commands
 end
@@ -561,7 +561,7 @@ function session.replay(projectPath, messages, scenario, version)
 				replayNested(cursor)
 			else
 				if item.message.op == Op.CLIENT_COMMAND then
-					try("command " .. item.message[1], _Com.doCommand, item.message[1])
+					try("command " .. item.message[1], _Com.doCommand, _Com, item.message[1])
 				end
 				applyAnswers(node, cursor)
 				cursor = cursor + 1
@@ -576,9 +576,9 @@ function session.replay(projectPath, messages, scenario, version)
 			return
 		end
 		if node.kind == "scenery" then
-			_Com.recordSimEvent(node.event, sim.getVehicle(node.vehicle), true)
+			_Com:recordSimEvent(node.event, sim.getVehicle(node.vehicle), true)
 			replayItems(node, 2)
-			_Com.recordSimEventEnd()
+			_Com:recordSimEventEnd()
 			return
 		end
 		local handler = sim.handlers[node.event]
@@ -587,9 +587,9 @@ function session.replay(projectPath, messages, scenario, version)
 				result.missingHandlers[node.event] = true
 				table.insert(result.missingHandlers, node.event)
 			end
-			_Com.recordSimEvent(node.event, sim.getVehicle(node.vehicle), false)
+			_Com:recordSimEvent(node.event, sim.getVehicle(node.vehicle), false)
 			replayItems(node, 2)
-			_Com.recordSimEventEnd()
+			_Com:recordSimEventEnd()
 			return
 		end
 		_Utils.emptyTable(pending)

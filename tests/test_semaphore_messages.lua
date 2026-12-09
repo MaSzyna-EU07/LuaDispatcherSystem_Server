@@ -8,7 +8,7 @@ _API = setmetatable({
 	eventExists = function() return true end,
 	eventDispatch = function(_, name) table.insert(events, name) end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({setSemaphore = function(id, speed, nextSpeed, image) table.insert(sent, {id = id, speed = speed, nextSpeed = nextSpeed, image = image}) end}, {__index = function() return function() end end})
+_Com = setmetatable({setSemaphore = function(_, id, speed, nextSpeed, image) table.insert(sent, {id = id, speed = speed, nextSpeed = nextSpeed, image = image}) end}, {__index = function() return function() end end})
 _Obj = {getSemaphore = function() return nil end}
 local Semaphore = require("lua.Semaphore")
 

@@ -2,7 +2,7 @@
 -- Needs the client repository: set `CLIENT_PATH` to it, e.g. `CLIENT_PATH=../KolejarzTest2 luajit tests/run.lua`.
 local T = dofile("tests/helper.lua")
 local SERVER, CLIENT = ".", os.getenv("CLIENT_PATH")
-if not CLIENT or not io.open(CLIENT .. "/communication.lua", "r") then
+if not CLIENT or not io.open(CLIENT .. "/Communication.lua", "r") then
 	print("  SKIP: set CLIENT_PATH to the client repository to run this test")
 	os.exit(0)
 end
@@ -11,15 +11,15 @@ package.path = CLIENT .. "/?.lua;" .. package.path
 local Time = require("lua.core.Time")
 local Protocol = require("lua.core.Protocol")
 
-local serverCom = dofile(SERVER .. "/lua/main_communication.lua")
-local clientCom = dofile(CLIENT .. "/communication.lua")
+local serverCom = dofile(SERVER .. "/lua/Communication.lua")()
+local clientCom = dofile(CLIENT .. "/Communication.lua")()
 -- The client's `Objects`, which LuaLS takes for the server's, as both are called so.
 ---@diagnostic disable-next-line: different-requires
 local Objects = require("Objects")
 local State = require("lua.core.Enums.TimetableStopState")
 
 local stream = ""
-serverCom.send = function(s) stream = stream .. s end
+serverCom.send = function(_, s) stream = stream .. s end
 
 -- Shared mocks: the server's timetable needs schematics, the client needs vehicles.
 local vehicles = {}
@@ -43,39 +43,39 @@ end
 
 local function feed(bytes)
 	clientCom.readData = {step = "validate", byteCounter = 0}
-	for i = 1, #bytes do clientCom.readByte(bytes:sub(i, i)) end
+	for i = 1, #bytes do clientCom:readByte(bytes:sub(i, i)) end
 end
 
 -------------------------------------------------- Server side
 _Com = serverCom
-serverCom.sendHeader()
-serverCom.setRandomSeed(12345)
-serverCom.setSimTime(Time.dhms(1, 9, 5, 0))
+serverCom:sendHeader()
+serverCom:setRandomSeed(12345)
+serverCom:setSimTime(Time.dhms(1, 9, 5, 0))
 -- The messages for replaying a session, which the client only reads.
-serverCom.recordSimEvent("loop", nil, false)
-serverCom.recordSimEventEnd()
-serverCom.recordSimProjectFile("scenery/luascript/test.json", '{"version": 6, "stations": {}}')
-serverCom.recordSceneryScriptResumed()
-serverCom.recordClientCommand("s SA 1")
-serverCom.recordSimVehicleName("veh0", "ROJ1")
-serverCom.recordSimMemcellValue("__simulation.time", {num1 = 9, num2 = 5})
-serverCom.recordSimEventExists("sa_s1", true)
-serverCom.recordDispatchSimEvent("sa_s1", "veh0", 0.001)
-serverCom.recordSendVehicleCommand("veh0", {str = "Shunt", num1 = -3, num2 = 3})
-serverCom.recordUpdateSimMemcell("cell", {str = "x"})
-serverCom.recordSpawnTrainset("trainset none t1 0 0\nendtrainset")
-serverCom.initSemaphore("SA", 0)
-serverCom.initSemaphore("SB", 0)
-serverCom.setSemaphore("SA", math.huge, nil, "s2")
-serverCom.setSemaphore("SB", -1, 40, "s1")
-serverCom.setSemaphoreSigns("SA", true, true)
-serverCom.setSemaphoreSigns("SB", false, false)
-serverCom.initSwitch("J1")
-serverCom.initSwitch("J2")
-serverCom.setSwitch("J1", true, false)
-serverCom.setSwitch("J2", false, true)
-serverCom.initVehicle("veh1")
-serverCom.initVehicle("veh2")
+serverCom:recordSimEvent("loop", nil, false)
+serverCom:recordSimEventEnd()
+serverCom:recordSimProjectFile("scenery/luascript/test.json", '{"version": 6, "stations": {}}')
+serverCom:recordSceneryScriptResumed()
+serverCom:recordClientCommand("s SA 1")
+serverCom:recordSimVehicleName("veh0", "ROJ1")
+serverCom:recordSimMemcellValue("__simulation.time", {num1 = 9, num2 = 5})
+serverCom:recordSimEventExists("sa_s1", true)
+serverCom:recordDispatchSimEvent("sa_s1", "veh0", 0.001)
+serverCom:recordSendVehicleCommand("veh0", {str = "Shunt", num1 = -3, num2 = 3})
+serverCom:recordUpdateSimMemcell("cell", {str = "x"})
+serverCom:recordSpawnTrainset("trainset none t1 0 0\nendtrainset")
+serverCom:initSemaphore("SA", 0)
+serverCom:initSemaphore("SB", 0)
+serverCom:setSemaphore("SA", math.huge, nil, "s2")
+serverCom:setSemaphore("SB", -1, 40, "s1")
+serverCom:setSemaphoreSigns("SA", true, true)
+serverCom:setSemaphoreSigns("SB", false, false)
+serverCom:initSwitch("J1")
+serverCom:initSwitch("J2")
+serverCom:setSwitch("J1", true, false)
+serverCom:setSwitch("J2", false, true)
+serverCom:initVehicle("veh1")
+serverCom:initVehicle("veh2")
 local Timetable = dofile(SERVER .. "/lua/ServerTimetable.lua")
 local data = {category = "ROJ", stations = {
 	{name = "Siedlce", track = "1", stopTime = 1},
@@ -87,9 +87,9 @@ _CurrentTime = Time.hm(10, 32)
 timetable:onFrontEntered("line1")
 _CurrentTime = Time.hm(10, 37)
 timetable:onFrontEntered("st_kotun")
-serverCom.setVehicleTimetable("veh1", "ROJ1")
-serverCom.setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
-serverCom.nextTick()
+serverCom:setVehicleTimetable("veh1", "ROJ1")
+serverCom:setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
+serverCom:nextTick()
 
 -------------------------------------------------- Client side
 _Obj = clientObj
@@ -119,9 +119,9 @@ check("name-only timetable is not listed for any station", #clientObj:getStation
 
 -- Times past midnight and on later days survive the round trip.
 stream = ""
-serverCom.setTimetableStopProgress("ROJ1", 1, Time.dhms(1, 0, 15, 30), nil)
+serverCom:setTimetableStopProgress("ROJ1", 1, Time.dhms(1, 0, 15, 30), nil)
 clientCom.readData.step = "function"
-for i = 1, #stream do clientCom.readByte(stream:sub(i, i)) end
+for i = 1, #stream do clientCom:readByte(stream:sub(i, i)) end
 check("time on day 1 survives the round trip", train.stations[1].arrivalAct == Time.dhms(1, 0, 15, 30))
 
 -------------------------------------------------- Versions

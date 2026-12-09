@@ -9,7 +9,7 @@ _API = {
 	eventCreate = function(_, name, _, _, handler) handlers[name] = handler end,
 	eventDispatch = function(_, name) table.insert(dispatched, name) end,
 }
-_Com = {initSwitch = function() end, setSwitch = function(id, state, forced) table.insert(sent, {id, state, forced}) end}
+_Com = {initSwitch = function() end, setSwitch = function(_, id, state, forced) table.insert(sent, {id, state, forced}) end}
 local Switch = require("lua.Switch")
 
 ---Creates a tile from the given saved data, as a project of the given version.

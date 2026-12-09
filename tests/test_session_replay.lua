@@ -69,7 +69,7 @@ require("lua.main").setCallback("station_ST", function()
 	bells = bells + 1
 	_API:eventDispatch("scenery_bell")
 	if bells == 3 then
-		_Com.doCommand("seed 7")
+		_Com:doCommand("seed 7")
 	end
 end)
 local function enter(trackID, vehicle, first)

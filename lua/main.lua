@@ -4,10 +4,10 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _Dir = require("lua.core.Utils.DirUtils")
 _Log = require("lua.core.Utils.LogUtils")
-_Com = require("lua.main_communication")
 
 local Time = require("lua.core.Time")
 local ProjectMigration = require("lua.core.ProjectMigration")
+local Communication = require("lua.Communication")
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
@@ -25,6 +25,8 @@ _Callbacks = {}
 ---@type table<string, function[]>
 _SceneryCallbacks = {}
 
+---Writes the log file of the session for the client and reads its commands, see `Communication`.
+_Com = Communication()
 _Obj = Objects()
 _MapIndex = MapIndex()
 _TileDB = TileDatabase()
@@ -44,13 +46,13 @@ function _TryInit(scenario, filename)
 		_Log.write("INIT FATAL ERROR: " .. tostring(result), Severity.ERROR)
 	end
 	-- The code of the scenery goes on from here, e.g. spawning wagons, which is not the work of the server.
-	_Com.recordSceneryScriptResumed()
+	_Com:recordSceneryScriptResumed()
 end
 
 function _Init(scenario, filename)
 	_Log.write("\n     __                   \n    / /  DISPATCHER SYSTEM\n   / /     __  __  ____   \n  / /     / / / / / __ \\  \n / /___  / / / / / /_/ /_ \n/_____/ |_____/  \\______/ \n               for MaSzyna\n\nBrought to you by jakubg1\n\nVERSION: " .. VERSION, Severity.INFO)
 
-	_Com.init(scenario)
+	_Com:init(scenario)
 	_Filename = filename
 	_SetRandomSeed(_Random:getSeed())
 
@@ -66,7 +68,7 @@ end
 function _SetRandomSeed(seed)
 	_Random = Random(seed)
 	_Log.write("[RANDOM] Session seed: " .. seed, Severity.INFO)
-	_Com.setRandomSeed(seed)
+	_Com:setRandomSeed(seed)
 end
 
 ---(Re)loads specified schematics or all schematics in the project.
@@ -166,14 +168,14 @@ function _UpdateCurrentTime()
 		time = Time.dhms(_Day, h, m, 0)
 	end
 	if not timeRead or time:getInt() ~= _CurrentTime:getInt() then
-		_Com.setSimTime(time)
+		_Com:setSimTime(time)
 	end
 	_CurrentTime = time
 	timeRead = true
 end
 
 function _NextTimeTick()
-	_Com.nextTick()
+	_Com:nextTick()
 	_Ticks = _Ticks + 1
 end
 

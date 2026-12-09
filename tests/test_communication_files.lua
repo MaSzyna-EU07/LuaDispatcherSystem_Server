@@ -24,7 +24,7 @@ end
 local dispatched = {}
 _API = {eventDispatch = function(_, name) table.insert(dispatched, name) end}
 _CreateLoopEvent = function() end
-local com = require("lua.main_communication")
+local com = require("lua.Communication")()
 _Obj = {entrySchedule = require("lua.EntrySchedule")()}
 
 local SCENARIO = "test_communication_files_dir/scenario"
@@ -39,13 +39,13 @@ end
 
 T.test("the log buffer is kept while the file cannot be opened and saved afterwards", function()
 	T.rmdir("logs/test_communication_files_dir")
-	com.init(SCENARIO) -- The folder does not exist, so the log file cannot be opened.
-	com.print("first")
-	assert(pcall(com.saveBuffer), "saving must not throw")
+	com:init(SCENARIO) -- The folder does not exist, so the log file cannot be opened.
+	com:print("first")
+	assert(pcall(com.saveBuffer, com), "saving must not throw")
 	assert(#logFiles() == 0)
-	com.print("second")
+	com:print("second")
 	T.mkdir("logs/test_communication_files_dir")
-	com.saveBuffer()
+	com:saveBuffer()
 	local files = logFiles()
 	assert(#files == 1, "expected one log file, got " .. #files)
 	local data = assert(_Utils.loadFile("logs/test_communication_files_dir/" .. files[1]))
@@ -64,17 +64,17 @@ T.test("commands appended while the previous ones run are executed in the next t
 		end
 	end
 	dispatched = {}
-	com.readCommands()
+	com:readCommands()
 	assert(#dispatched == 1 and dispatched[1] == "first")
-	com.readCommands()
+	com:readCommands()
 	assert(#dispatched == 2 and dispatched[2] == "second", "the command appended during execution was lost")
-	com.readCommands()
+	com:readCommands()
 	assert(#dispatched == 2, "a command must not run twice")
 end)
 
 T.test("no command file means nothing to do, and no work file is left behind", function()
 	os.remove("logs/command.txt")
-	assert(pcall(com.readCommands))
+	assert(pcall(com.readCommands, com))
 	assert(io.open("logs/command.txt.work", "r") == nil)
 end)
 

@@ -2,7 +2,7 @@
 local T = dofile("tests/helper.lua")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
-local com = require("lua.main_communication")
+local com = require("lua.Communication")()
 
 -- Records every call made on mock objects.
 local calls = {}
@@ -43,7 +43,7 @@ end
 local function test(command, expected)
 	T.test(string.format("`%s`", (command:gsub("\r", "\\r"))), function()
 		calls = {}
-		local ok, err = pcall(com.doCommand, command)
+		local ok, err = pcall(com.doCommand, com, command)
 		local got = dump(ok and calls or {{"ERROR"}})
 		local exp = dump(expected)
 		assert(got == exp, "expected: " .. exp .. "\n       got:      " .. got .. (ok and "" or ("\n       error: " .. tostring(err))))
@@ -119,15 +119,15 @@ test("j J1 +   ", {{"switch:setState", "J1", true}}) -- trailing spaces
 test("xyz 1 2", E)
 
 T.test("usage strings", function()
-	assert(com.getCommandUsage("s") == "s <semaphore> <speed> [next] [w24]")
-	assert(com.getCommandUsage("st") == "st <trainset...>")
-	assert(com.getCommandUsage("b") == "b <blockade> [p|n|x]")
-	assert(com.getCommandUsage("bc") == "bc <blockade> [1|0]")
-	assert(com.getCommandUsage("bca") == "bca <blockade> <train> [1|0]")
+	assert(com:getCommandUsage("s") == "s <semaphore> <speed> [next] [w24]")
+	assert(com:getCommandUsage("st") == "st <trainset...>")
+	assert(com:getCommandUsage("b") == "b <blockade> [p|n|x]")
+	assert(com:getCommandUsage("bc") == "bc <blockade> [1|0]")
+	assert(com:getCommandUsage("bca") == "bca <blockade> <train> [1|0]")
 end)
 
 T.test("error messages name the parameter and the usage", function()
-	local _, err = pcall(com.doCommand, "j J1 x")
+	local _, err = pcall(com.doCommand, com, "j J1 x")
 	assert(tostring(err):find("parameter `+|-`", 1, true) and tostring(err):find("Usage: j <switch> <+|->", 1, true), tostring(err))
 end)
 

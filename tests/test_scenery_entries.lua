@@ -36,8 +36,8 @@ _API = setmetatable({
 local notifications = {}
 _Com = T.noop()
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(text) table.insert(notifications, text) end
-local com = require("lua.main_communication")
+_Com.notify = function(_, text) table.insert(notifications, text) end
+local com = require("lua.Communication")()
 ---@diagnostic disable-next-line: duplicate-set-field
 com.notify = _Com.notify
 
@@ -77,8 +77,8 @@ end
 
 ---Plans IN1 through E.
 local function plan()
-	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
-	com.doCommand(TRAINSET)
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com:doCommand(TRAINSET)
 end
 
 ---Returns whether anything with the given text has been logged with the given severity.
@@ -183,44 +183,44 @@ end)
 
 T.test("an entry needs an end letting the trains in, with a track to put them on, and its trainset right after the command", function()
 	load()
-	com.doCommand("spe ST W IN1 10:00 " .. TIMETABLE)
+	com:doCommand("spe ST W IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery W on schematic ST lets no train in", tostring(notifications[#notifications]))
 	-- Its trainset, which comes right after, is not spawned either.
-	com.doCommand(TRAINSET)
+	com:doCommand(TRAINSET)
 	assert(#spawned == 0, tostring(spawned[1]))
-	com.doCommand("spe ST X IN1 10:00 " .. TIMETABLE)
+	com:doCommand("spe ST X IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: X is not an end of the scenery on schematic ST", tostring(notifications[#notifications]))
 	-- An end without a track ID: the train put behind it would not be seen.
 	_Obj:assertGetSchematic("ST").index:assertGetExit("E").trackID = nil
-	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery E on schematic ST has no track ID, so a train put behind it would not be seen", tostring(notifications[#notifications]))
 	_Obj:assertGetSchematic("ST").index:assertGetExit("E").trackID = "TP"
-	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
-	com.doCommand("spl")
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com:doCommand("spl")
 	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))
 	assert(notifications[#notifications] == "No trains are planned to come in", tostring(notifications[#notifications]))
 	assert(_Obj.entrySchedule:getPending() == nil)
 	assert(_Obj:getTimetable("IN1") == nil, "no timetable is left by an entry not planned")
 	-- A trainset which cannot be taken.
-	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
-	com.doCommand("st trainset rozklad x 0 0.1 endtrainset")
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com:doCommand("st trainset rozklad x 0 0.1 endtrainset")
 	assert(notifications[#notifications] == "Entry not planned: the trainset has no vehicles", tostring(notifications[#notifications]))
 	assert(_Obj:getTimetable("IN1") == nil and _Obj.entrySchedule:getPending() == nil)
 	plan()
-	com.doCommand("spl")
+	com:doCommand("spl")
 	assert(notifications[#notifications] == "IN1: ST E at 10:08 (planned)", tostring(notifications[#notifications]))
 end)
 
 T.test("an entry planned again replaces the one before only once its trainset has been taken", function()
 	load()
 	plan()
-	com.doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
-	com.doCommand("spl")
+	com:doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
+	com:doCommand("spl")
 	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))
 	assert(notifications[#notifications] == "IN1: ST E at 10:08 (planned)", "the one before stays: " .. tostring(notifications[#notifications]))
-	com.doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
-	com.doCommand(TRAINSET)
-	com.doCommand("spl")
+	com:doCommand("spe ST E IN1 10:05 " .. TIMETABLE)
+	com:doCommand(TRAINSET)
+	com:doCommand("spl")
 	assert(notifications[#notifications] == "IN1: ST E at 10:13 (planned)", tostring(notifications[#notifications]))
 end)
 

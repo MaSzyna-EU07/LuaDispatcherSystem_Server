@@ -203,7 +203,7 @@ function DispatcherTrain:planParking(problem)
     end
     local text = string.format("Train %s cannot go on from %s, as %s: %s", self.timetable.id, self.schematic.shortcut, problem, where)
     _Log.write(text, Severity.ERROR)
-    _Com.notify(text, NotificationColor.RED)
+    _Com:notify(text, NotificationColor.RED)
 end
 
 ---Returns the IDs of the tracks of the best route between the given tracks of this schematic, with the occupancy ignored,
@@ -406,7 +406,7 @@ function DispatcherTrain:placeHold(hold, exitIn)
         self.steps[1].hold = hold
         local text = string.format("Train %s waits in front of %s to let %s pass", self.timetable.id, self.schematic.name, hold.by)
         _Log.write(text, Severity.INFO)
-        _Com.notify(text)
+        _Com:notify(text)
         return true
     end
     if sideTile then
@@ -416,7 +416,7 @@ function DispatcherTrain:placeHold(hold, exitIn)
     step.hold = hold
     local text = string.format("Train %s waits on track %s of %s to let %s pass", self.timetable.id, tostring(step.tile.stationTrack or step.tile.trackID), self.schematic.name, hold.by)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text)
+    _Com:notify(text)
     return true
 end
 
@@ -432,7 +432,7 @@ function DispatcherTrain:replaceTakenSideTrack()
     if not waits then
         local text = string.format("Train %s does not wait for %s at %s: no side track is free", self.timetable.id, tostring(hold.by), self.schematic.name)
         _Log.write(text, Severity.INFO)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
     end
 end
 
@@ -591,7 +591,7 @@ function DispatcherTrain:isHeld(hold)
             if other and _CurrentTime:getInt() > hold.expected + Overtaking.WAIT_LIMIT then
                 local text = string.format("Train %s does not wait for %s any longer: it is late", self.timetable.id, hold.by)
                 _Log.write(text, Severity.INFO)
-                _Com.notify(text, NotificationColor.ORANGE)
+                _Com:notify(text, NotificationColor.ORANGE)
             elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
                 or _Obj.trainTracker:isOnSchematic(hold.by, self.schematic)
                 or TrainWays.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
@@ -608,7 +608,7 @@ function DispatcherTrain:isHeld(hold)
             hold.by, hold.expected = decision.by.id, decision.expected
             local text = string.format("Train %s waits at %s to let %s pass too", self.timetable.id, self.schematic.name, hold.by)
             _Log.write(text, Severity.INFO)
-            _Com.notify(text)
+            _Com:notify(text)
         else
             hold.finished = true
         end
@@ -998,7 +998,7 @@ function DispatcherTrain:reportTrackLength(entry, stationTile)
     end
     if text then
         _Log.write(text, Severity.INFO)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
     end
 end
 
@@ -1173,7 +1173,7 @@ function DispatcherTrain:dispatchRoute(route, reason)
         -- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
         local text = string.format("Train %s has passed semaphore %s already, so the route from it is not set", id, tostring(route:getStartSemaphore()))
         _Log.write(text, Severity.ERROR)
-        _Com.notify(text, NotificationColor.ORANGE)
+        _Com:notify(text, NotificationColor.ORANGE)
         self.step = self.step + 1
         return true
     end
@@ -1304,7 +1304,7 @@ function DispatcherTrain:onSubstituteSignalGone(semaphoreID, trackIDs)
     self:takeBackTo(semaphoreID, stepIndex, true)
     local text = string.format("The substitute signal of %s has gone out before train %s has passed it: it is lit again", semaphoreID, self.timetable.id)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.ORANGE)
+    _Com:notify(text, NotificationColor.ORANGE)
 end
 
 ---Sets the route from the given semaphore again, if it has been set for this train (see `:getStepOfOwnRoute()`) and cut before the train
@@ -1334,7 +1334,7 @@ function DispatcherTrain:onRouteCut(semaphoreID, trackID)
     self:takeBackTo(semaphoreID, stepIndex, false)
     local text = string.format("The route of train %s from %s has been cut, as another train has entered %s: it is set again once its way is free", self.timetable.id, semaphoreID, trackID)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.ORANGE)
+    _Com:notify(text, NotificationColor.ORANGE)
 end
 
 ---Notes that a train has passed the given semaphore along the route from it, entering its first track, if the route has been set for this
@@ -1369,7 +1369,7 @@ function DispatcherTrain:onSemaphorePassed(semaphoreID, trackID)
     self:takeBackTo(semaphoreID, stepIndex, false)
     local text = string.format("Train %s has taken the route from %s set for train %s: it is set again for %s once its way is free", other, semaphoreID, id, id)
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.ORANGE)
+    _Com:notify(text, NotificationColor.ORANGE)
 end
 
 ---Sets again the routes from the semaphores whose substitute signal has gone out before this train has passed them, when routes
@@ -1600,7 +1600,7 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
             if route then
                 local text = string.format("Train %s: track %s of station %s is taken, the train goes to track %s instead", self.timetable.id, tostring(planned.stationTrack), step.entry.name, tostring(tile.stationTrack))
                 _Log.write(text, Severity.INFO)
-                _Com.notify(text, NotificationColor.ORANGE)
+                _Com:notify(text, NotificationColor.ORANGE)
                 step.tile = tile
                 return route
             end
@@ -1648,7 +1648,7 @@ function DispatcherTrain:followArrivalOnOtherTrack()
     end
     local text = string.format("Train %s has come onto track %s of station %s instead of track %s, it departs from there", self.timetable.id, tostring(tile.stationTrack), step.entry.name, tostring(step.tile.stationTrack))
     _Log.write(text, Severity.INFO)
-    _Com.notify(text, NotificationColor.ORANGE)
+    _Com:notify(text, NotificationColor.ORANGE)
     step.tile = tile
 end
 

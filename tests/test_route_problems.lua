@@ -10,7 +10,7 @@ print = realPrint
 _Log = {write = function() end}
 -- The vehicle `loco` has the driver of ROJ1.
 _API = setmetatable({trainGetName = function(_, vehicle) return vehicle == "loco" and "ROJ1" or "none" end}, {__index = function() return function() end end})
-local com = require("lua.main_communication")
+local com = require("lua.Communication")()
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")
 local Protocol = require("lua.core.Protocol")
@@ -18,9 +18,9 @@ local Protocol = require("lua.core.Protocol")
 local notifications, highlights = {}, {}
 _Com = T.noop()
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(text) table.insert(notifications, text) end
+_Com.notify = function(_, text) table.insert(notifications, text) end
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.highlightTile = function(schematicID, x, y, type) table.insert(highlights, string.format("%s %d,%d %d", schematicID, x, y, type)) end
+_Com.highlightTile = function(_, schematicID, x, y, type) table.insert(highlights, string.format("%s %d,%d %d", schematicID, x, y, type)) end
 ---@diagnostic disable-next-line: duplicate-set-field
 com.notify = _Com.notify
 
@@ -48,7 +48,7 @@ local function load()
 end
 ---Asks for the train route from S_A to track 1 of the station, as the client does with a click.
 local function askForRoute()
-	com.doCommand("pm ST 2 1 7 1 t")
+	com:doCommand("pm ST 2 1 7 1 t")
 end
 
 T.test("a free route is set, and nothing is told", function()
@@ -96,7 +96,7 @@ end)
 
 T.test("a route which does not lead anywhere in its mode is reported so", function()
 	load()
-	com.doCommand("pm ST 2 1 1 1 t")
+	com:doCommand("pm ST 2 1 1 1 t")
 	assert(notifications[1] == "No train route leads from S_A to T0", tostring(notifications[1]))
 	assert(#highlights == 0)
 end)

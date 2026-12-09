@@ -7,7 +7,7 @@ local Switch = Class:derive("Switch")
 ---Creates a switch.
 ---@param id string Full switch name, e.g. `"sta1_3"`.
 function Switch:new(id)
-	_Com.initSwitch(id)
+	_Com:initSwitch(id)
 
 	self.id = id
 	-- Switches stand in the "+" (normal) position until they are set.
@@ -71,7 +71,7 @@ function Switch:refreshSim()
 	if not self.forced then
 		_API:eventDispatch(string.lower(self.id) .. (self.state and "+" or "-"))
 	end
-	_Com.setSwitch(self.id, self.state, self.forced)
+	_Com:setSwitch(self.id, self.state, self.forced)
 end
 
 return Switch

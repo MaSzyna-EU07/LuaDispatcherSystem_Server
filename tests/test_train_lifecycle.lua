@@ -48,7 +48,7 @@ _Obj = {
 	getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
-_Com = {notify = function(text) table.insert(notifications, text) end}
+_Com = {notify = function(_, text) table.insert(notifications, text) end}
 
 local dispatcher
 local function reset()

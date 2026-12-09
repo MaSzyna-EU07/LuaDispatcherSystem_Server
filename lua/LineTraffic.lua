@@ -56,7 +56,7 @@ end
 function LineTraffic:setAdmitted(blockade, timetableID, admitted)
     self.admissions[blockade.id] = self.admissions[blockade.id] or {}
     self.admissions[blockade.id][timetableID] = admitted and {letIn = false, entered = false} or nil
-    _Com.setBlockadeAdmitted(blockade.id, self:getAdmitted(blockade))
+    _Com:setBlockadeAdmitted(blockade.id, self:getAdmitted(blockade))
 end
 
 ---Returns whether the given train is admitted onto the closed track of the given blockade, see `:setAdmitted()`.
@@ -82,7 +82,7 @@ function LineTraffic:clearAdmissions(blockade)
         return
     end
     self.admissions[blockade.id] = nil
-    _Com.setBlockadeAdmitted(blockade.id, {})
+    _Com:setBlockadeAdmitted(blockade.id, {})
 end
 
 ---Ends the admissions of the trains which have left the closed track they have been admitted onto: let onto it, seen on it (the blockade
@@ -100,7 +100,7 @@ function LineTraffic:update()
             elseif admission.entered and blockade:isFree() then
                 local text = string.format("Train %s has left the closed track of blockade %s, and is no longer admitted onto it", timetableID, blockadeID)
                 _Log.write(text, Severity.INFO)
-                _Com.notify(text, NotificationColor.GREEN)
+                _Com:notify(text, NotificationColor.GREEN)
                 self:setAdmitted(blockade, timetableID, false)
             end
         end

@@ -81,14 +81,14 @@ end
 
 ---Sends the whole timetable to the client.
 function ServerTimetable:sendToClient()
-    _Com.setTimetable(self.id, self.category, self.name, self.line, #self.stations)
+    _Com:setTimetable(self.id, self.category, self.name, self.line, #self.stations)
     for i, station in ipairs(self.stations) do
-        _Com.setTimetableStop(self.id, i, station)
+        _Com:setTimetableStop(self.id, i, station)
         if station.arrivalAct or station.departureAct then
-            _Com.setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
+            _Com:setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
         end
     end
-    _Com.setTimetableCurrentStop(self.id, self.currentStation)
+    _Com:setTimetableCurrentStop(self.id, self.currentStation)
 end
 
 ---The progress of a timetable at some point: the current stop index and the actual times of all stops.
@@ -113,11 +113,11 @@ function ServerTimetable:sendProgressChanges(snapshot)
     for i, station in ipairs(self.stations) do
         local times = snapshot.times[i]
         if station.arrivalAct ~= times.arrivalAct or station.departureAct ~= times.departureAct then
-            _Com.setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
+            _Com:setTimetableStopProgress(self.id, i, station.arrivalAct, station.departureAct)
         end
     end
     if self.currentStation ~= snapshot.currentStation then
-        _Com.setTimetableCurrentStop(self.id, self.currentStation)
+        _Com:setTimetableCurrentStop(self.id, self.currentStation)
     end
 end
 
