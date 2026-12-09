@@ -23,6 +23,9 @@ function ServerTimetable:new(id, data, startTime)
     ---in the shunting mode, see `RunAround`.
     ---@type table<integer, true>
     self.runAroundStations = {}
+    ---The timetable data it has been made of, as for the command `ttd`, e.g. for its return timetable (see `ReturnTimetables`).
+    ---@type table
+    self.data = data
     _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, startTime))
     self:setHeader(data.category, data.name, data.line)
 

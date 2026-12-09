@@ -151,6 +151,7 @@ function _Loop()
 	_Obj:updateLineTraffic()
 	_Obj:updateEntries()
 	_Obj:updateTrainLights()
+	_Obj:updateReturnTimetables()
 	_NextTimeTick()
 end
 

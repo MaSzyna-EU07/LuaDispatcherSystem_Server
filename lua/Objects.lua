@@ -13,6 +13,7 @@ local LineTraffic = require("lua.LineTraffic")
 local SetRoutes = require("lua.SetRoutes")
 local EntrySchedule = require("lua.EntrySchedule")
 local TrainLights = require("lua.TrainLights")
+local ReturnTimetables = require("lua.ReturnTimetables")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 
@@ -51,6 +52,8 @@ function Objects:new()
     self.entrySchedule = EntrySchedule()
     ---The Pc2 signal at the head of the trains on the tracks of the opposite direction, see `TrainLights`.
     self.trainLights = TrainLights()
+    ---The return timetables of the trains which turn around at their final stations, see `ReturnTimetables`.
+    self.returnTimetables = ReturnTimetables()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -475,6 +478,11 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
     _Log.write(text, sent and Severity.INFO or Severity.ERROR)
     _Com:notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+end
+
+---Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`. Called every second.
+function Objects:updateReturnTimetables()
+    self.returnTimetables:update()
 end
 
 ---Makes the changes of the head lights of the trains whose delay has passed, see `TrainLights:update()`. Called every second.
