@@ -143,6 +143,7 @@ T.test("a train is not put on the tracks while the track of its end is taken, e.
 	_Obj:assertGetTrack("TP"):reserve()
 	_Obj:updateEntries()
 	assert(#spawned == 0, "the track is reserved")
+	assert(logged("Train IN1 is not put on the tracks yet: a route is set onto track TP of its end of the scenery", Severity.INFO), "told why")
 	_Obj:assertGetTrack("TP"):unreserve()
 	_Obj:updateEntries()
 	assert(#spawned == 1, "put on the tracks once it is free")
@@ -186,6 +187,11 @@ T.test("an entry needs an end letting the trains in, with a track to put them on
 	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery W on schematic ST lets no train in", tostring(notifications[#notifications]))
 	com.doCommand("spe ST X IN1 10:00 " .. TIMETABLE)
 	assert(notifications[#notifications] == "Entry of IN1 not planned: X is not an end of the scenery on schematic ST", tostring(notifications[#notifications]))
+	-- An end without a track ID: the train put behind it would not be seen.
+	_Obj:assertGetSchematic("ST").index:assertGetExit("E").trackID = nil
+	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	assert(notifications[#notifications] == "Entry of IN1 not planned: end of the scenery E on schematic ST has no track ID, so a train put behind it would not be seen", tostring(notifications[#notifications]))
+	_Obj:assertGetSchematic("ST").index:assertGetExit("E").trackID = "TP"
 	com.doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
 	com.doCommand("spl")
 	assert(notifications[#notifications - 1] == "Entry of IN1 not planned: its trainset must come right after the command `spe`", tostring(notifications[#notifications - 1]))

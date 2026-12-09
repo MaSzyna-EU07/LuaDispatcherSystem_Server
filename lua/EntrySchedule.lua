@@ -40,6 +40,7 @@ EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 ---@field vehicles string? The rest of the trainset: its vehicles, up to `endtrainset`.
 ---@field vehicleNames table<string, true>? The names of its vehicles.
 ---@field spawnedAt Time? When the trainset has been put on the tracks.
+---@field waitReported string? Why the train, whose time has come, waits to be put on the tracks, as last written to the log, see `:update()`.
 
 ---Creates an empty plan.
 function EntrySchedule:new()
@@ -109,6 +110,9 @@ function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
     end
     if not tile.sceneryEndIn then
         return nil, string.format("end of the scenery %s on schematic %s lets no train in", exitID, schematic.shortcut)
+    end
+    if not tile.trackID then
+        return nil, string.format("end of the scenery %s on schematic %s has no track ID, so a train put behind it would not be seen", exitID, schematic.shortcut)
     end
     if not tile.sceneryEndSpawnTrack then
         return nil, string.format("end of the scenery %s on schematic %s has no track to put the trains on", exitID, schematic.shortcut)
@@ -191,23 +195,30 @@ function EntrySchedule:dropPending()
     return nil
 end
 
----Returns whether the track of the end of the scenery of the given entry is free for its train to be put behind it: no vehicle is on it,
----no route is set onto it, e.g. for a train going out, and no other train has been put on the tracks behind that end and not come onto it yet.
+---Returns why the track of the end of the scenery of the given entry is not free for its train to be put behind it, or `nil` if it is:
+---no vehicle is on it, no route is set onto it, e.g. for a train going out, and no other train has been put on the tracks behind that end
+---and not come onto it yet.
 ---@private
 ---@param entry SceneryEntry The entry.
----@return boolean
-function EntrySchedule:isEndFree(entry)
+---@return string?
+function EntrySchedule:getEndProblem(entry)
     local tile = EntrySchedule.getEndTile(entry)
     local track = tile and tile:getTrack()
-    if not track or not _Utils.tableIsEmpty(track.vehicles) or track.reserved then
-        return false
+    if not track then
+        return "its end of the scenery has no track"
+    end
+    if not _Utils.tableIsEmpty(track.vehicles) then
+        return string.format("track %s of its end of the scenery is occupied", track.id)
+    end
+    if track.reserved then
+        return string.format("a route is set onto track %s of its end of the scenery", track.id)
     end
     for i, other in ipairs(self.entries) do
         if other ~= entry and other.state == "spawned" and other.schematic == entry.schematic and other.exitID == entry.exitID then
-            return false
+            return string.format("train %s, put on the tracks behind its end of the scenery, has not come onto track %s yet", other.timetableID, track.id)
         end
     end
-    return true
+    return nil
 end
 
 ---Puts the train of the given entry on the tracks behind its end of the scenery.
@@ -269,8 +280,9 @@ function EntrySchedule:getOrdered()
     return list
 end
 
----Puts the trains whose time has come on the tracks, if their ends of the scenery are free (see `:isEndFree()`), and gives the trains put
----on the tracks their timetables (see `:giveTimetable()`). Called every second.
+---Puts the trains whose time has come on the tracks, if their ends of the scenery are free (see `:getEndProblem()`), and gives the trains put
+---on the tracks their timetables (see `:giveTimetable()`). Why a train whose time has come waits is written to the log each time it changes.
+---Called every second.
 function EntrySchedule:update()
     for i, entry in ipairs(self:getOrdered()) do
         local tile = EntrySchedule.getEndTile(entry)
@@ -278,8 +290,14 @@ function EntrySchedule:update()
         if not tile then
             _Log.write(string.format("End of the scenery %s of %s of train %s is gone, the entry is dropped", entry.exitID, entry.schematic.shortcut, entry.timetableID), Severity.ERROR)
             done = true
-        elseif entry.state == "planned" and _CurrentTime:getInt() >= entry.time:getInt() and self:isEndFree(entry) then
-            self:spawn(entry, tile)
+        elseif entry.state == "planned" and _CurrentTime:getInt() >= entry.time:getInt() then
+            local problem = self:getEndProblem(entry)
+            if not problem then
+                self:spawn(entry, tile)
+            elseif problem ~= entry.waitReported then
+                entry.waitReported = problem
+                _Log.write(string.format("Train %s is not put on the tracks yet: %s", entry.timetableID, problem), Severity.INFO)
+            end
         elseif entry.state == "spawned" then
             done = self:giveTimetable(entry, tile)
         end
