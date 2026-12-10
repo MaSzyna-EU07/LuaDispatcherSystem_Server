@@ -31,6 +31,7 @@ local PARAMETERS = {
 	[Op.SET_TIMETABLE_CURRENT_STOP] = {"id:timetable", "byte"},
 	[Op.SET_VEHICLE_TIMETABLE] = {"id:vehicle", "id:timetable"},
 	[Op.SET_TRAIN_CONSIST] = {"id:timetable", "text", "text"},
+	[Op.SET_TRAIN_STATUS] = {"id:timetable", "text", "byte", "byte", "text", "time", "time"},
 	[Op.SIM_EVENT] = {"id:event", "id:vehicle", "byte"},
 	[Op.SCENERY_SCRIPT_RESUMED] = {},
 	[Op.CLIENT_COMMAND] = {"text"},

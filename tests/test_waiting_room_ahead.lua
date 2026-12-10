@@ -82,8 +82,8 @@ T.test("a freight train waits here if the next station has only a platform to wa
 	assert(problem == "station Y has no track to wait on for blockade L (0 free, 0 trains on their way there)", tostring(problem))
 	assert(noted and noted[1] == "L" and noted[2] == "T1" and noted[3] == false and noted[4] == LineWaitReason.NO_ROOM_AHEAD and noted[5] == "Y")
 	-- The way out of this station is not set.
-	local letIn, reason = t:letOntoLine(exitX)
-	assert(letIn == false and reason == problem, tostring(reason))
+	local letIn, reason, lineID = t:letOntoLine(exitX)
+	assert(letIn == false and reason == problem and lineID == "L", tostring(reason))
 end)
 
 T.test("a passenger train may wait at a platform, a train stopping there only at a platform, and no train on a track a more important one needs", function()

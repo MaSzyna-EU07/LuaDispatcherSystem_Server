@@ -5,6 +5,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
+local Time = require("lua.core.Time")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
 
@@ -1111,6 +1112,22 @@ function Communication:setTrainConsist(timetableID, vehicles, length)
 	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
 	self:sendText(text)
 	self:sendText(lengthText)
+end
+
+---Sends what the dispatcher of a schematic does with a train, or why the train waits there, see `Dispatcher:sendStatuses()`.
+---@param timetableID string The timetable ID of the train.
+---@param schematic string The shortcut of the schematic.
+---@param entered boolean Whether the train has been on the schematic.
+---@param status TrainStatus? The status, or `nil` if the train is no longer handled there.
+function Communication:setTrainStatus(timetableID, schematic, entered, status)
+	self:initTimetable(timetableID)
+	self:sendBytes({Protocol.Op.SET_TRAIN_STATUS})
+	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
+	self:sendText(schematic)
+	self:sendBytes({entered and 1 or 0, Protocol.encodeOptionalEnum(status and status.reason)})
+	self:sendText(status and status.by or "")
+	self:sendBytes(self:timeToBytes(status and status.time))
+	self:sendBytes(self:timeToBytes(status and Time({s = status.since})))
 end
 
 ---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.

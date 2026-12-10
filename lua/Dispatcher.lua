@@ -19,6 +19,9 @@ function Dispatcher:new(schematic)
     ---A train disappears off the list when it has left the schematic or is gone otherwise, see `DispatcherTrain:getRemovalReason()`.
     ---@type table<string, DispatcherTrain>
     self.trains = {}
+    ---The statuses of the trains the client has been told last, keyed by their timetable IDs, as text, see `:sendStatuses()`.
+    ---@type table<string, string>
+    self.sentStatuses = {}
 
 	-- Initialize a station dispatch callback, which will be called once every 5-30 seconds.
 	_CreateLoopEvent("s_" .. schematic.shortcut, function() _DoCallback("station_" .. schematic.shortcut, self) end, 5, 25)
@@ -324,6 +327,24 @@ function Dispatcher:tick()
     -- The trains which depart earlier go first, so that they get the routes they share with the other trains.
     for i, timetableID in ipairs(self:getTrainOrder()) do
         self.trains[timetableID]:dispatch()
+    end
+    self:sendStatuses()
+end
+
+---Tells the client the statuses of the trains of this dispatcher which have changed since it has been told last (see `DispatcherTrain:setStatus()`),
+---and that the trains no longer handled here are gone.
+function Dispatcher:sendStatuses()
+    local ids = {}
+    for id, _ in pairs(self.trains) do ids[id] = true end
+    for id, _ in pairs(self.sentStatuses) do ids[id] = true end
+    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(ids)) do
+        local train = self.trains[timetableID]
+        local status = train and train.status
+        local text = status and string.format("%s|%d|%s|%s|%d", tostring(train.entered), status.reason, status.by or "", status.time and status.time:getInt() or "", status.since) or nil
+        if text ~= self.sentStatuses[timetableID] then
+            _Com:setTrainStatus(timetableID, self.schematic.shortcut, train ~= nil and train.entered, status)
+            self.sentStatuses[timetableID] = text
+        end
     end
 end
 

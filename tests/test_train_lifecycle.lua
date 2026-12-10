@@ -52,7 +52,7 @@ _Obj = {
 	getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
-_Com = {notify = function(_, text) table.insert(notifications, text) end}
+_Com = {notify = function(_, text) table.insert(notifications, text) end, setTrainStatus = function() end}
 
 local dispatcher
 local function reset()
@@ -63,7 +63,7 @@ local function reset()
 		end}
 		semaphores["S_" .. id] = {isStop = function(self) return self.stop end, stop = true, showsOnlySubstitute = function() return false end}
 	end
-	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
+	dispatcher = setmetatable({schematic = schematic, trains = {}, sentStatuses = {}}, {__index = Dispatcher})
 	schematic.dispatcher = dispatcher
 	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end
 	-- Whether the way of a train leads in through an exit is tested in `test_registration.lua`.
