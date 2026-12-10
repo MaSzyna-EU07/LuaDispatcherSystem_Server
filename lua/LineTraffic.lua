@@ -2,6 +2,9 @@ local Class = require("lua.core.class")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local LineWaitReason = require("lua.core.Enums.LineWaitReason")
+local Protocol = require("lua.core.Protocol")
+local Time = require("lua.core.Time")
 
 ---The traffic on the line tracks between the stations: which train the dispatchers let onto a blockade (see `Blockade`) and when.
 ---A line track takes the trains going one way at a time, so a train going the other way than its blockade is set turns it once it is free,
@@ -22,9 +25,10 @@ local REQUEST_STALE_TIME = 90
 local BOTH_WAYS_TIME = 30 * 60
 
 ---A train waiting to go onto a blockade: the way it goes, its importance (see `Timetable:getPriority()`) and its speed in km/h
----(see `Timetable:getMaxSpeed()`), when it has started waiting and when it has asked last, as `Time:getInt()`, and whether it could go
----if it was let in (see `LineTraffic:noteRequest()`).
----@alias LineTrafficRequest {direction: BlockadeDirection, priority: integer, speed: number, since: integer, asked: integer, ready: boolean}
+---(see `Timetable:getMaxSpeed()`), when it has started waiting and when it has asked last, as `Time:getInt()`, whether it could go
+---if it was let in (see `LineTraffic:noteRequest()`), and why it has not been let in, with the train or the station that reason names,
+---if it is known (see `LineTraffic:letIn()`), for the client (see `LineTraffic:sendQueues()`).
+---@alias LineTrafficRequest {direction: BlockadeDirection, priority: integer, speed: number, since: integer, asked: integer, ready: boolean, reason: LineWaitReason?, by: string?}
 
 ---Creates the traffic on the line tracks, with no train waiting.
 function LineTraffic:new()
@@ -44,6 +48,9 @@ function LineTraffic:new()
     ---whether the train has been let onto it, and whether it has been seen on it since.
     ---@type table<string, table<string, {letIn: boolean, entered: boolean}>>
     self.admissions = {}
+    ---The text of the trains waiting to go onto each blockade the client has been told last, keyed by the blockade ID, see `:sendQueues()`.
+    ---@type table<string, string>
+    self.sentQueues = {}
 end
 
 ---Admits the given train onto the closed track of the given blockade, as a work train, or takes the admission back, and tells the client
@@ -86,7 +93,8 @@ function LineTraffic:clearAdmissions(blockade)
 end
 
 ---Ends the admissions of the trains which have left the closed track they have been admitted onto: let onto it, seen on it (the blockade
----not free), and the blockade free again. The client is told. Called every second.
+---not free), and the blockade free again. The client is told, and so it is of the trains waiting at the blockades (see `:sendQueues()`).
+---Called every second.
 function LineTraffic:update()
     for i, blockadeID in ipairs(_Utils.tableGetSortedKeys(self.admissions)) do
         local blockade = _Obj:getBlockade(blockadeID)
@@ -103,6 +111,57 @@ function LineTraffic:update()
                 _Com:notify(text, NotificationColor.GREEN)
                 self:setAdmitted(blockade, timetableID, false)
             end
+        end
+    end
+    self:sendQueues()
+end
+
+---Tells the client the trains waiting to go onto each blockade whose queue has changed since it has been told last (see `Communication:setBlockadeQueue()`):
+---the ready ones first, as only they keep the others waiting (see `:noteRequest()`), then the more important ones, and then the ones waiting longer,
+---as they go (see `:letIn()`). The requests not asked for a while are forgotten, and a blockade nobody waits for any longer is told so once.
+---@private
+function LineTraffic:sendQueues()
+    local now = _CurrentTime:getInt()
+    local ids = {}
+    for id, _ in pairs(self.requests) do ids[id] = true end
+    for id, _ in pairs(self.sentQueues) do ids[id] = true end
+    for i, blockadeID in ipairs(_Utils.tableGetSortedKeys(ids)) do
+        local requests = self.requests[blockadeID] or {}
+        local timetableIDs = {}
+        for j, timetableID in ipairs(_Utils.tableGetSortedKeys(requests)) do
+            if now - requests[timetableID].asked > REQUEST_STALE_TIME then
+                requests[timetableID] = nil
+            else
+                table.insert(timetableIDs, timetableID)
+            end
+        end
+        table.sort(timetableIDs, function(a, b)
+            local ra, rb = requests[a], requests[b]
+            if ra.ready ~= rb.ready then
+                return ra.ready
+            end
+            if ra.priority ~= rb.priority then
+                return ra.priority > rb.priority
+            end
+            if ra.since ~= rb.since then
+                return ra.since < rb.since
+            end
+            return a < b
+        end)
+        ---@type LineQueueEntry[]
+        local entries = {}
+        for j, timetableID in ipairs(timetableIDs) do
+            local request = requests[timetableID]
+            table.insert(entries, {timetableID = timetableID, direction = request.direction, ready = request.ready,
+                since = Time({s = request.since}), reason = request.reason, by = request.by})
+        end
+        local text = Protocol.encodeLineQueue(entries)
+        if text ~= (self.sentQueues[blockadeID] or "") then
+            _Com:setBlockadeQueue(blockadeID, text)
+        end
+        self.sentQueues[blockadeID] = #entries > 0 and text or nil
+        if not next(requests) then
+            self.requests[blockadeID] = nil
         end
     end
 end
@@ -134,16 +193,31 @@ end
 function LineTraffic:letIn(blockade, direction, timetableID, priority, speed)
     local admitted = timetableID ~= nil and self:isAdmitted(blockade, timetableID)
     if blockade.closed and not admitted then
+        local waiting = timetableID and self:getRequests(blockade)[timetableID]
+        if waiting then
+            waiting.reason, waiting.by = LineWaitReason.CLOSED, nil
+        end
         return false, string.format("the track of blockade %s is closed", blockade.id)
     end
     local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
     local request = timetableID and self:noteRequest(blockade, timetableID, direction, priority or 1, true, speed)
     local requests = self:getRequests(blockade)
+    ---Notes why the train has not been let in, for the client, and returns the reason for its dispatcher.
+    ---@param reason LineWaitReason
+    ---@param by string?
+    ---@param text string
+    ---@return boolean, string
+    local function refuse(reason, by, text)
+        if request then
+            request.reason, request.by = reason, by
+        end
+        return false, text
+    end
     if blockade.direction == direction then
         if request then
             local waitingID, reason = self:findBlockingRequest(blockade, otherWay, request)
             if waitingID then
-                return false, string.format("%s waits at the other end of blockade %s, %s", waitingID, blockade.id, reason)
+                return refuse(LineWaitReason.TURN, waitingID, string.format("%s waits at the other end of blockade %s, %s", waitingID, blockade.id, reason))
             end
             requests[assert(timetableID)] = nil
         end
@@ -151,18 +225,18 @@ function LineTraffic:letIn(blockade, direction, timetableID, priority, speed)
         return true
     end
     if not blockade.bidirectional then
-        return false, string.format("blockade %s leads only the other way", blockade.id)
+        return refuse(LineWaitReason.ONE_WAY, nil, string.format("blockade %s leads only the other way", blockade.id))
     end
     if not blockade:isFree() then
-        return false, string.format("a train goes the other way on blockade %s", blockade.id)
+        return refuse(LineWaitReason.OTHER_WAY, nil, string.format("a train goes the other way on blockade %s", blockade.id))
     end
     if blockade:getEntryTrack(otherWay).reserved then
-        return false, string.format("a train from the other end has a route onto blockade %s", blockade.id)
+        return refuse(LineWaitReason.ROUTE_FROM_OTHER_END, nil, string.format("a train from the other end has a route onto blockade %s", blockade.id))
     end
     if request then
         local rivalID = self:findRival(blockade, otherWay, request)
         if rivalID then
-            return false, string.format("%s goes onto blockade %s from the other end first", rivalID, blockade.id)
+            return refuse(LineWaitReason.TURN, rivalID, string.format("%s goes onto blockade %s from the other end first", rivalID, blockade.id))
         end
         requests[assert(timetableID)] = nil
     end
@@ -181,14 +255,30 @@ end
 ---@param direction BlockadeDirection The way the train goes.
 ---@return boolean
 function LineTraffic:canEnter(blockade, direction)
+    return LineTraffic.getEntryProblem(blockade, direction) == nil
+end
+
+---Returns why a train could not go onto the given blockade the given way now, as far as the blockade goes (see `:canEnter()`), or `nil`
+---if it could: e.g. why the way of a train up to the blockade is taken, by a train coming the other way along it.
+---@param blockade Blockade The blockade.
+---@param direction BlockadeDirection The way the train goes.
+---@return LineWaitReason?
+function LineTraffic.getEntryProblem(blockade, direction)
     if blockade.closed then
-        return false
+        return LineWaitReason.CLOSED
     end
     if blockade.direction == direction then
-        return true
+        return nil
     end
     local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
-    return blockade.bidirectional and blockade:isFree() and not blockade:getEntryTrack(otherWay).reserved
+    if not blockade.bidirectional then
+        return LineWaitReason.ONE_WAY
+    elseif not blockade:isFree() then
+        return LineWaitReason.OTHER_WAY
+    elseif blockade:getEntryTrack(otherWay).reserved then
+        return LineWaitReason.ROUTE_FROM_OTHER_END
+    end
+    return nil
 end
 
 ---Notes that the given train has been let onto the given blockade the given way: the train the next ones going that way follow
@@ -217,8 +307,10 @@ end
 ---@param priority integer Its importance, see `Timetable:getPriority()`.
 ---@param ready boolean Whether it could go if it was let in.
 ---@param speed number? Its speed in km/h, see `Timetable:getMaxSpeed()`.
+---@param reason LineWaitReason? Why it waits, if it is known before it is asked to be let in, e.g. why it is not ready, see `:letIn()`.
+---@param by string? The train or the station the reason names.
 ---@return LineTrafficRequest
-function LineTraffic:noteRequest(blockade, timetableID, direction, priority, ready, speed)
+function LineTraffic:noteRequest(blockade, timetableID, direction, priority, ready, speed, reason, by)
     local now = _CurrentTime:getInt()
     local requests = self:getRequests(blockade)
     local request = requests[timetableID]
@@ -227,6 +319,7 @@ function LineTraffic:noteRequest(blockade, timetableID, direction, priority, rea
         requests[timetableID] = request
     end
     request.priority, request.asked, request.ready, request.speed = priority, now, ready, speed or 0
+    request.reason, request.by = reason, by
     if direction == BlockadeDirection.BACKWARD then
         self.backwardUsed[blockade.id] = now
     end

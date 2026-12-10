@@ -745,6 +745,15 @@ function Communication:setBlockadeAdmitted(id, timetableIDs)
 	self:sendText(table.concat(timetableIDs, ","))
 end
 
+---Sends the trains waiting to go onto a blockade, and why, see `LineTraffic:sendQueues()`.
+---@param id string The blockade ID.
+---@param text string The trains, see `Protocol.encodeLineQueue()`.
+function Communication:setBlockadeQueue(id, text)
+	self:sendBytes({Protocol.Op.SET_BLOCKADE_QUEUE})
+	self:sendBytes(self:getObjID(self.ids.blockades, id))
+	self:sendText(text)
+end
+
 ---Sends whether the track of a blockade is closed, see `Blockade:setClosed()`.
 ---@param id string The blockade ID.
 ---@param closed boolean Whether the track is closed.

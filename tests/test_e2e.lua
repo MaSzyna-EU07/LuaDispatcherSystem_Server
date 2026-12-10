@@ -89,6 +89,8 @@ _CurrentTime = Time.hm(10, 37)
 timetable:onFrontEntered("st_kotun")
 serverCom:setVehicleTimetable("veh1", "ROJ1")
 serverCom:setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
+serverCom:initBlockade("BL")
+serverCom:setBlockadeQueue("BL", "ROJ1,1,0,34800,6,Warszawa Rembertów")
 serverCom:nextTick()
 
 -------------------------------------------------- Client side
@@ -99,6 +101,8 @@ check("stream fully parsed (back in the function step)", clientCom.readData.step
 check("the seed and the time of day 1", clientCom.randomSeed == "12345" and clientCom.time == Time.dhms(1, 9, 5, 0))
 check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", clientObj:getSemaphore("SA").speed == math.huge and clientObj:getSemaphore("SA").next == nil and clientObj:getSemaphore("SB"):isDim() and clientObj:getSemaphore("SB").next == 40)
 check("semaphore signs: W24 and W26 of the suburban tracks on SA, W26 of the long-distance ones on SB", clientObj:getSemaphore("SA").w24 == true and clientObj:getSemaphore("SA").w26 == true and clientObj:getSemaphore("SB").w24 == false and clientObj:getSemaphore("SB").w26 == false)
+check("the trains waiting to go onto a blockade, with why they wait", clientObj:getBlockade("BL") ~= nil and #clientObj:getBlockade("BL").queue == 1
+	and clientObj:getBlockade("BL").queue[1].timetableID == "ROJ1" and clientObj:getBlockade("BL").queue[1].by == "Warszawa Rembertów")
 check("switch states: J1 in \"+\", J2 forced in \"-\"", clientObj:getSwitch("J1").state == true and not clientObj:getSwitch("J1").forced and clientObj:getSwitch("J2").state == false and clientObj:getSwitch("J2").forced)
 local train = clientObj:getTimetable("ROJ1")
 check("timetable ROJ1 exists and is a core Timetable", train ~= nil and train.getStopState ~= nil)
@@ -130,8 +134,8 @@ status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
 -- The status of a connection is shown by `com.updateStatus()` once a portion of the file has been read, which `feed()` does not do.
 check("older server (5.0) is accepted", clientCom.readData.step == "function" and status ~= "Błąd! (Wersja)")
-feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x12, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.18) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and clientObj:getTimetable("A") == nil)
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x13, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.19) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and clientObj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 

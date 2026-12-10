@@ -9,6 +9,7 @@ _CurrentTime = Time.hm(10, 0)
 _Log = {write = function() end}
 local DispatcherTrain = require("lua.DispatcherTrain")
 local TrainWays = require("lua.TrainWays")
+local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 
 -- Station Y on the schematic NEXT, entered through its exit W, left through its exit E onto the blockade L: track 1 at a platform, track 2
 -- without one. Each track is clear, or taken by the given trains.
@@ -42,7 +43,7 @@ local timetables = {IC1 = {getPriority = function() return 3 end}}
 _Obj = {
 	lineTraffic = {
 		canEnter = function() return canEnter end,
-		noteRequest = function(_, blockade, id, direction, priority, ready) noted = {blockade.id, id, ready} end,
+		noteRequest = function(_, blockade, id, direction, priority, ready, speed, reason, by) noted = {blockade.id, id, ready, reason, by} end,
 	},
 	trainTracker = {getLength = function() return nil end},
 	getTimetable = function(_, id) return timetables[id] end,
@@ -75,11 +76,11 @@ end)
 
 T.test("a freight train waits here if the next station has only a platform to wait on, and is noted as waiting, but not ready", function()
 	local t = train(1, false)
-	assert(t:findWaitingRoomAhead(exitX) == nil, "track 2 without a platform")
+	assert(t:findWaitingRoomAhead(exitX) == nil and noted == nil, "track 2 without a platform: not noted")
 	occupants = {["2"] = {"A2"}}
 	local problem = t:findWaitingRoomAhead(exitX)
 	assert(problem == "station Y has no track to wait on for blockade L (0 free, 0 trains on their way there)", tostring(problem))
-	assert(noted and noted[1] == "L" and noted[2] == "T1" and noted[3] == false)
+	assert(noted and noted[1] == "L" and noted[2] == "T1" and noted[3] == false and noted[4] == LineWaitReason.NO_ROOM_AHEAD and noted[5] == "Y")
 	-- The way out of this station is not set.
 	local letIn, reason = t:letOntoLine(exitX)
 	assert(letIn == false and reason == problem, tostring(reason))
