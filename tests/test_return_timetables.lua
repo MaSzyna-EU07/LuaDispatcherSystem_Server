@@ -10,12 +10,15 @@ _CurrentTime = Time.hm(10, 0)
 local logs = {}
 _Log = {write = function(text) table.insert(logs, text) end}
 
-local notifications, given = {}, {}
+local notifications, given, consists = {}, {}, {}
 _API = setmetatable({
 	canSetTimetableText = function() return true end,
 	vehicleSetTimetable = function(_, vehicle, text) table.insert(given, text) return true end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({notify = function(_, text) table.insert(notifications, text) end}, {__index = function() return function() end end})
+_Com = setmetatable({
+	notify = function(_, text) table.insert(notifications, text) end,
+	setTrainConsist = function(_, timetableID, vehicles) consists[timetableID] = #vehicles end,
+}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
@@ -139,6 +142,7 @@ T.test("a train with a return gets its return timetable once it has stopped, and
 	assert(#given == 1 and notifications[#notifications] == "Train R1 goes back as R0 at 10:30", tostring(notifications[#notifications]))
 	-- A cab change: 10 minutes after the planned arrival at 10:20.
 	assert(back.stations[1].name == "D" and back.stations[1].departure:str() == "10:30" and back.stations[4].name == "A")
+	assert(consists.R1 == 0, "the client forgets the consist of R1, as its vehicles go on as R0")
 	wait(ReturnTimetables.ISSUE_DELAY)
 	assert(#given == 1, "issued once")
 	-- R0 finishes too, and goes back as R1 again.

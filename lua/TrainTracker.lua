@@ -1149,9 +1149,12 @@ function TrainTracker:hasMoved(timetableID)
     return self.frontEntered[timetableID] ~= nil and next(self.frontEntered[timetableID]) ~= nil
 end
 
----Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now.
+---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now, or its
+---vehicles go on under another number, e.g. with its return timetable. The client is told that its consist is no longer known, so that
+---its vehicles are not shown as two trains (see `Communication:setTrainConsist()`).
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)
+    _Com:setTrainConsist(timetableID, {}, nil)
     self.heads[timetableID] = nil
     self.consists[timetableID] = nil
     self.frontEntered[timetableID] = nil

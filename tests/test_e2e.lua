@@ -89,6 +89,10 @@ _CurrentTime = Time.hm(10, 37)
 timetable:onFrontEntered("st_kotun")
 serverCom:setVehicleTimetable("veh1", "ROJ1")
 serverCom:setVehicleTimetable("veh2", "SCN7") -- timetable known only by name
+-- The consist of SCN7 is told, and then forgotten, as its vehicles go on under another number; nothing is told for one never known.
+serverCom:setTrainConsist("SCN7", {{vehicle = "veh2", reversed = false}}, 20)
+serverCom:setTrainConsist("SCN7", {}, nil)
+serverCom:setTrainConsist("NONE1", {}, nil)
 serverCom:initBlockade("BL")
 serverCom:setBlockadeQueue("BL", "ROJ1,1,0,34800,6,Warszawa Rembertów")
 serverCom:setTrainStatus("ROJ1", "Rem", true, {reason = 8, by = "Warszawa Rembertów t4", since = Time.hm(10, 49):getInt()})
@@ -104,6 +108,7 @@ check("semaphore speeds: Vmax without a next speed, dimmed with 40 next", client
 check("semaphore signs: W24 and W26 of the suburban tracks on SA, W26 of the long-distance ones on SB", clientObj:getSemaphore("SA").w24 == true and clientObj:getSemaphore("SA").w26 == true and clientObj:getSemaphore("SB").w24 == false and clientObj:getSemaphore("SB").w26 == false)
 check("the trains waiting to go onto a blockade, with why they wait", clientObj:getBlockade("BL") ~= nil and #clientObj:getBlockade("BL").queue == 1
 	and clientObj:getBlockade("BL").queue[1].timetableID == "ROJ1" and clientObj:getBlockade("BL").queue[1].by == "Warszawa Rembertów")
+check("a consist forgotten is gone, and nothing is told for a train never known", clientObj.trainConsists.SCN7 == nil and clientObj:getTimetable("NONE1") == nil)
 check("the status of a train on a schematic", clientObj.trainStatuses.ROJ1 ~= nil and clientObj.trainStatuses.ROJ1.Rem ~= nil
 	and clientObj.trainStatuses.ROJ1.Rem.reason == 8 and clientObj.trainStatuses.ROJ1.Rem.entered and clientObj.trainStatuses.ROJ1.Rem.since == Time.hm(10, 49))
 check("switch states: J1 in \"+\", J2 forced in \"-\"", clientObj:getSwitch("J1").state == true and not clientObj:getSwitch("J1").forced and clientObj:getSwitch("J2").state == false and clientObj:getSwitch("J2").forced)

@@ -46,6 +46,8 @@ _Obj = {
 	getTimetable = function() return nil end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end, vehicleGetSceneryName = function() return nil end, canReadConsists = function() return false end, canReadCabs = function() return false end}
+-- The client is told nothing here: e.g. the consists a train forgets (see `TrainTracker:forgetTrain()`).
+_Com = setmetatable({}, {__index = function() return function() end end})
 
 -------------------------------------------------- Boundaries
 T.test("boundaries between neighboring tracks, both ways", function()

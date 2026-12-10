@@ -1106,6 +1106,10 @@ function Communication:setTrainConsist(timetableID, vehicles, length)
 	if self.trainConsists[timetableID] == text .. "\0" .. lengthText then
 		return
 	end
+	if #entries == 0 and not self.trainConsists[timetableID] then
+		-- No consist has been told for the train, so there is none to forget.
+		return
+	end
 	self.trainConsists[timetableID] = text .. "\0" .. lengthText
 	self:initTimetable(timetableID)
 	self:sendBytes({Protocol.Op.SET_TRAIN_CONSIST})
