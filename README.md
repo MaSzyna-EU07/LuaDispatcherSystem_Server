@@ -108,7 +108,7 @@ blah blah
 
 # Timetables and circulations
 
-The timetables of a project and the circulations of its trains can be written ahead in a file next to the project file, e.g. `lk2dev_timetables.json` next to `lk2dev.json`. The client copies it to the simulator together with the project, and the server reads it when the session starts:
+The timetables of a project and the circulations of its trains can be written ahead in a file next to the project file, e.g. `lk2dev_timetables.json` next to `lk2dev.json`. The timetables can be edited in the client, in the window "Rozkłady", which saves the file with the project; the circulations are still written by hand. The client copies the file to the simulator together with the project, and the server reads it when the session starts:
 
 ```json
 {
@@ -124,7 +124,7 @@ The timetables of a project and the circulations of its trains can be written ah
 }
 ```
 
-A timetable is the data of the command `ttd` with its start time; `"06:10+1"` starts the given number of days after the first timetable of its circulation, and without the days a timetable starts on the first day it can after the arrival of the one before it. A circulation starts on a track, where the train stands or where its trainset is put, or at an end of the scenery (`{"sceneryEnd": "Nmo E_N", "trainset": ...}`), from the timetable going on or coming next when the session starts. Each timetable finished gives the train the next one of its circulation at its time; the mirror of the field `"return"` is only for the trains of no circulation. `"trainsets"` are put on the tracks when the session starts too, e.g. a shunting locomotive. The server tells the client what is wrong with the file.
+A timetable is the data of the command `ttd` with its start time; `"06:10+1"` starts the given number of days after the first timetable of its circulation, and without the days a timetable starts on the first day it can after the arrival of the one before it. A circulation starts on a track, where the train stands or where its trainset is put, or at an end of the scenery (`{"sceneryEnd": "Nmo E_N", "trainset": ...}`), from the timetable going on or coming next when the session starts. Each timetable finished gives the train the next one of its circulation at its time; the mirror of the field `"return"` is only for the trains of no circulation. `"trainsets"` are put on the tracks when the session starts too, e.g. a shunting locomotive. The server tells the client what is wrong with the file. `lua/core/TimetableFile.lua` reads, checks and writes it for both sides, so that the editor shows the times and the problems the server finds, and the file written changes only where its data has changed.
 
 `luajit tools/commands_to_timetables.lua <commands.txt> [lk2dev_timetables.json]` turns a block of commands pasted into the client (`st`, `ttd`, `spe`) into the skeleton of such a file: each timetable in a circulation of its own, with the trainset given right before it. The chains of the circulations are then written by hand.
 

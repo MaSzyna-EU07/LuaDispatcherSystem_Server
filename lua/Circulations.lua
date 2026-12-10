@@ -2,10 +2,9 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Timetable = require("lua.core.Timetable")
-local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
 local TrainWays = require("lua.TrainWays")
-local ServerTimetable = require("lua.ServerTimetable")
+local TimetableFile = require("lua.core.TimetableFile")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -23,8 +22,6 @@ local ServerTimetable = require("lua.ServerTimetable")
 ---@overload fun(): Circulations
 local Circulations = Class:derive("Circulations")
 
----The shortest time to turn around between two timetables of a circulation, in minutes, see `ReturnTimetables.getTurnaround()`.
-local MIN_LAYOVER = 10
 ---After how many seconds without a train on the track of the start of a circulation the client is told, see `:update()`.
 local START_WAIT_LIMIT = 2 * 60
 
@@ -64,41 +61,11 @@ function Circulations.getPath(projectPath)
 	return (projectPath:gsub("%.json$", "")) .. "_timetables.json"
 end
 
----Reads the start of a timetable: the time of day, and the number of days after the first timetable of its circulation, if given.
----Returns `nil` if it is not valid.
----@param text any The start, e.g. `"09:40"` or `"06:10+1"`.
----@return Time?, integer?
-function Circulations.parseStart(text)
-	if type(text) ~= "string" then
-		return nil
-	end
-	local time, days = text:match("^(%d%d?:%d%d[:%.%d]*)%+?(%d*)$")
-	if not time then
-		return nil
-	end
-	local success, result = pcall(_Time.timeToObj, time)
-	if not success then
-		return nil
-	end
-	return result, days ~= "" and tonumber(days) or nil
-end
+---Reads the start of a timetable, see `TimetableFile.parseStart()`.
+Circulations.parseStart = TimetableFile.parseStart
 
----Returns how long the given timetable takes from its start to its arrival at its final station, in seconds.
----@param data table The timetable data.
----@return number
-function Circulations.getDuration(data)
-	local total = 0
-	local stations = data.stations or {}
-	for i, station in ipairs(stations) do
-		if i > 1 then
-			total = total + (station.travelTime or 0)
-			if i < #stations then
-				total = total + (station.stopTime or 0)
-			end
-		end
-	end
-	return total * 60
-end
+---Returns how long the given timetable takes, see `TimetableFile.getDuration()`.
+Circulations.getDuration = TimetableFile.getDuration
 
 ---Loads the file of the timetables of the given project file, if there is one, and checks it (see `:check()`). The client is told
 ---what is wrong with it, and how many timetables and circulations it has. The file is written to the log of the session too, so that
@@ -149,76 +116,28 @@ function Circulations:setData(data)
 	end
 end
 
----Returns what is wrong with the timetables and the circulations: each timetable has a valid start and at least two stations, and its final station
----or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`); each circulation has a unique ID, timetables of the file which are
----in no other circulation, each starting at the station where the one before it ends, after a layover of at least `MIN_LAYOVER` minutes, and a start:
----a track which exists, or an end of the scenery letting the trains in, with a trainset, which a start on a track may have too.
+---Returns what is wrong with the timetables and the circulations, see `TimetableFile.check()`, and on the map: the final station of each timetable
+---or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), and the start of each circulation is a track which exists,
+---or an end of the scenery letting the trains in, with the track behind it.
 ---@return Message[]
 function Circulations:check()
-	local problems = {}
-	for i, number in ipairs(_Utils.tableGetSortedKeys(self.timetables)) do
-		local data = self.timetables[number]
-		if not Circulations.parseStart(data.start) then
-			table.insert(problems, Message("circulations.badStart", {train = number}))
-		end
-		if type(data.stations) ~= "table" or #data.stations < 2 then
-			table.insert(problems, Message("circulations.noStations", {train = number}))
-		elseif not TrainWays.getTarget(Circulations.preview(number, data)) then
-			table.insert(problems, Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)}))
-		end
-	end
-	local ids, used = {}, {}
-	for i, circulation in ipairs(self.circulations) do
-		local id = tostring(circulation.id)
-		local function problem(message)
-			table.insert(problems, Message("circulations.problem", {circulation = id, problem = message}))
-		end
-		if ids[id] then
-			problem(Message("circulations.idTwice"))
-		end
-		ids[id] = true
-		local numbers = type(circulation.timetables) == "table" and circulation.timetables or {}
-		if #numbers == 0 then
-			problem(Message("circulations.noTimetables"))
-		end
-		for j, number in ipairs(numbers) do
-			if not self.timetables[number] then
-				problem(Message("circulations.unknownTimetable", {train = number}))
-			elseif used[number] then
-				problem(Message("circulations.timetableTwice", {train = number, other = used[number]}))
+	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations}, {
+		checkTimetable = function(number, data)
+			if not TrainWays.getTarget(Circulations.preview(number, data)) then
+				return Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)})
 			end
-			used[number] = used[number] or id
-		end
-		for j = 2, #numbers do
-			local previous, next = self.timetables[numbers[j - 1]], self.timetables[numbers[j]]
-			local last = previous and type(previous.stations) == "table" and previous.stations[#previous.stations]
-			local first = next and type(next.stations) == "table" and next.stations[1]
-			if last and first and last.name ~= first.name then
-				problem(Message("circulations.notContinuous", {next = numbers[j], station = tostring(first.name), previousEnd = tostring(last.name), previous = numbers[j - 1]}))
-			end
-		end
-		local times = self:findTimes(circulation, nil) or {}
-		for j = 2, #times do
-			local layover = math.floor((times[j].start:getInt() - times[j - 1].arrival:getInt()) / 60)
-			if layover < MIN_LAYOVER then
-				local station = self.timetables[numbers[j]].stations[1].name
-				problem(Message("circulations.shortLayover", {previous = numbers[j - 1], next = numbers[j], station = tostring(station), minutes = layover, needed = MIN_LAYOVER}))
-			end
-		end
-		self:checkStart(circulation, problem)
-	end
-	return problems
+		end,
+		checkStart = function(start, problem)
+			self:checkStart(start, problem)
+		end,
+	})
 end
 
----Tells the given function what is wrong with the start of the given circulation, see `:check()`.
+---Tells the given function what is wrong on the map with the given start of a circulation, see `:check()`.
 ---@private
----@param circulation Circulation The circulation.
+---@param start CirculationStart The start of the circulation.
 ---@param problem fun(message: Message) Takes a problem.
-function Circulations:checkStart(circulation, problem)
-	local start = type(circulation.start) == "table" and circulation.start or {}
-	if start.trainset ~= nil and (type(start.trainset) ~= "string" or not start.trainset:find("^%s*trainset") or not start.trainset:find("endtrainset%s*$")) then
-		problem(Message("circulations.badTrainset"))
-	end
+function Circulations:checkStart(start, problem)
 	if start.track then
 		if not _Obj:getTrack(start.track) then
 			problem(Message("circulations.unknownTrack", {track = tostring(start.track)}))
@@ -232,11 +151,6 @@ function Circulations:checkStart(circulation, problem)
 			local values = {exit = tostring(tile.warpID), schematic = schematic.shortcut}
 			problem(Message(tile.trackID and "entry.noSpawnTrack" or "entry.noTrackID", values))
 		end
-		if not start.trainset then
-			problem(Message("circulations.noTrainset"))
-		end
-	else
-		problem(Message("circulations.noStart"))
 	end
 end
 
@@ -267,41 +181,14 @@ function Circulations.preview(number, data)
 	return preview
 end
 
----Returns the times of the timetables of the given circulation: the start of each one, and its arrival at its final station (see `:getDuration()`).
----The first one starts on the day nearest to the given time, or on day 0 without one; each next one on the day given by its start, or on the first day
----it can after the arrival of the timetable before it. Returns `nil` if a timetable of it is not in the file or has no valid start.
+---Returns the times of the timetables of the given circulation, see `TimetableFile.findTimes()`, or `nil` if a timetable of it is not in the file
+---or has no valid start.
 ---@private
 ---@param circulation Circulation The circulation.
 ---@param now Time? The current time.
 ---@return CirculationTimes?
 function Circulations:findTimes(circulation, now)
-	local times = {}
-	local firstDay = nil
-	local day = 24 * 3600
-	for i, number in ipairs(type(circulation.timetables) == "table" and circulation.timetables or {}) do
-		local data = self.timetables[number]
-		local timeOfDay, days = Circulations.parseStart(data and data.start)
-		if not data or not timeOfDay then
-			return nil
-		end
-		local start
-		if i == 1 then
-			start = now and ServerTimetable.getStartTimeForDay(timeOfDay, now) or timeOfDay
-			firstDay = math.floor(start:getInt() / day) - (days or 0)
-			start = Time({s = (firstDay + (days or 0)) * day + timeOfDay:getInt()})
-		elseif days then
-			start = Time({s = (firstDay + days) * day + timeOfDay:getInt()})
-		else
-			local arrival = times[i - 1].arrival:getInt()
-			local candidate = math.floor(arrival / day) * day + timeOfDay:getInt()
-			if candidate < arrival then
-				candidate = candidate + day
-			end
-			start = Time({s = candidate})
-		end
-		times[i] = {start = start, arrival = start + Circulations.getDuration(data)}
-	end
-	return times
+	return TimetableFile.findTimes(self.timetables, type(circulation.timetables) == "table" and circulation.timetables or {}, now)
 end
 
 ---Returns the times of the timetables of the given circulation (see `:findTimes()`), found once, from the current time.
