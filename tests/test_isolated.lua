@@ -28,7 +28,7 @@ live.sim.tellTrackLengths()
 local notify = _Com.notify
 ---@diagnostic disable-next-line: duplicate-set-field
 _Com.notify = function(self, text, color)
-	table.insert(notifications, text)
+	table.insert(notifications, tostring(text))
 	notify(self, text, color)
 end
 live.tick()

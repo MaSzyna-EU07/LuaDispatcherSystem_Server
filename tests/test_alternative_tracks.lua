@@ -49,7 +49,7 @@ local schematic = {
 }
 T.routeSchematic(schematic)
 _Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
-_Com = {notify = function(_, text) table.insert(notifications, text) end}
+_Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 
 ---Returns a train coming from exitW, planned to stop on track 1 of station X and to leave through exitE.

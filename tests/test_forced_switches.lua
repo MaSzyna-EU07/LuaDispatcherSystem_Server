@@ -36,7 +36,7 @@ T.test("the `j` command reports a forced switch", function()
 	local notify = com.notify
 	-- Catches the notification, and is put back below.
 	---@diagnostic disable-next-line: duplicate-set-field
-	com.notify = function(_, message) notified = message end
+	com.notify = function(_, message) notified = tostring(message) end
 	com:doCommand("j J2 +")
 	assert(notified == nil and switch.state == true, "a switch which is not forced is set silently")
 	switch:forceState(true)

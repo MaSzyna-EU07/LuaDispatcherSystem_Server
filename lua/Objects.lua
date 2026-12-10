@@ -10,6 +10,7 @@ local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
+local Message = require("lua.core.Message")
 local SetRoutes = require("lua.SetRoutes")
 local EntrySchedule = require("lua.EntrySchedule")
 local TrainLights = require("lua.TrainLights")
@@ -97,9 +98,9 @@ function Objects:setBlockadeClosed(blockade, closed)
     end
     local problem = closed and blockade:getClosingProblem()
     if problem then
-        local text = string.format("The track of blockade %s cannot be closed: %s", blockade.id, problem)
-        _Log.write(text, Severity.ERROR)
-        _Com:notify(text, NotificationColor.ORANGE)
+        local message = Message("blockade.cannotClose", {blockade = blockade.id, problem = problem})
+        _Log.write(tostring(message), Severity.ERROR)
+        _Com:notify(message, NotificationColor.ORANGE)
         return
     end
     blockade:setClosed(closed)
@@ -109,9 +110,9 @@ function Objects:setBlockadeClosed(blockade, closed)
     for i, name in ipairs(self:getSchematicList()) do
         self:assertGetSchematic(name).dispatcher:forgetTrains()
     end
-    local text = string.format("The track of blockade %s is %s", blockade.id, closed and "closed" or "open")
-    _Log.write(text, Severity.INFO)
-    _Com:notify(text, NotificationColor.GREEN)
+    local message = Message(closed and "blockade.closed" or "blockade.opened", {blockade = blockade.id})
+    _Log.write(tostring(message), Severity.INFO)
+    _Com:notify(message, NotificationColor.GREEN)
 end
 
 ---Admits the given train onto the closed track of the given blockade, e.g. a work train, or takes the admission back
@@ -122,18 +123,18 @@ end
 ---@param admitted boolean Whether the train is admitted.
 function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
     if admitted and not blockade.closed then
-        local text = string.format("Train %s is not admitted onto the track of blockade %s: the track is not closed", timetableID, blockade.id)
-        _Log.write(text, Severity.ERROR)
-        _Com:notify(text, NotificationColor.ORANGE)
+        local message = Message("blockade.notClosedToAdmit", {train = timetableID, blockade = blockade.id})
+        _Log.write(tostring(message), Severity.ERROR)
+        _Com:notify(message, NotificationColor.ORANGE)
         return
     end
     self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
     for i, name in ipairs(self:getSchematicList()) do
         self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
     end
-    local text = string.format(admitted and "Train %s is admitted onto the closed track of blockade %s" or "Train %s is no longer admitted onto the closed track of blockade %s", timetableID, blockade.id)
-    _Log.write(text, Severity.INFO)
-    _Com:notify(text, NotificationColor.GREEN)
+    local message = Message(admitted and "blockade.admitted" or "blockade.notAdmitted", {train = timetableID, blockade = blockade.id})
+    _Log.write(tostring(message), Severity.INFO)
+    _Com:notify(message, NotificationColor.GREEN)
 end
 
 ---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.
@@ -318,17 +319,17 @@ function Objects:startRunAround(track)
 	local timetableIDs = track:getTimetables()
 	local problem = nil
 	if not timetableID or _IsNoTimetableName(timetableID) then
-		problem = "there is no train with a timetable"
+		problem = Message("runAround.noTrain")
 	elseif #timetableIDs > 1 then
 		-- The run-around would be done for the first of them, which may not be the one meant.
-		problem = string.format("there are %d trains on the track (%s): give the command on a track where only one of them is", #timetableIDs, table.concat(timetableIDs, ", "))
+		problem = Message("runAround.manyTrains", {count = #timetableIDs, trains = table.concat(timetableIDs, ", ")})
 	elseif self.runArounds[timetableID] then
-		problem = "it is in progress already"
+		problem = Message("runAround.inProgress")
 	end
 	-- The track may be on more than one schematic: the run-around is planned where the locomotive can be shunted to and from it.
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	if not problem and not schematic then
-		problem = "the track has no shunting target on any schematic"
+		problem = Message("runAround.noShuntTarget")
 	end
 	-- See `RunAround` for why the timetable must say so. At a station which is not in its timetable, e.g. where the train waits
 	-- as it cannot go on, the driver has no W4 of its own station there: the locomotive is uncoupled by a command instead.
@@ -336,13 +337,13 @@ function Objects:startRunAround(track)
 	local station = _MapIndex:getStationForTrack(track.id)
 	local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
 	if not problem and not offTimetable and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
-		problem = "the timetable of the train has no run-around (`runAround`) at its current station"
+		problem = Message("runAround.notInTimetable")
 	elseif not problem and not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
 		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
-		problem = "the train has no stop at its current station"
+		problem = Message("runAround.noStop")
 	end
 	if problem then
-		_Com:notify(string.format("Run-around on %s not started: %s", track.id, problem), NotificationColor.RED)
+		_Com:notify(Message("runAround.notStartedOn", {track = track.id, problem = problem}), NotificationColor.RED)
 		return
 	end
 	assert(timetableID)
@@ -350,7 +351,7 @@ function Objects:startRunAround(track)
 	local runAround = RunAround(schematic, track.id, timetableID, offTimetable)
 	local planned, reason = runAround:plan()
 	if not planned then
-		_Com:notify(string.format("Run-around of %s on %s not started: %s", timetableID, track.id, reason), NotificationColor.RED)
+		_Com:notify(Message("runAround.notStarted", {train = timetableID, track = track.id, problem = reason}), NotificationColor.RED)
 		return
 	end
 	self.runArounds[timetableID] = runAround
@@ -364,7 +365,7 @@ function Objects:stopRunAround(track)
 		if self.runArounds[timetableID].trackID == track.id then
 			self.runArounds[timetableID]:stop()
 			self.runArounds[timetableID] = nil
-			_Com:notify(string.format("Run-around of %s on %s stopped", timetableID, track.id), NotificationColor.ORANGE)
+			_Com:notify(Message("runAround.stopped", {train = timetableID, track = track.id}), NotificationColor.ORANGE)
 		end
 	end
 end
@@ -465,19 +466,19 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
         return
     end
     if self.trainTracker:canReverse(timetable.id) ~= true then
-        local text = string.format("Train %s stands the wrong way, and no driver's cab leads it the other way: turn it by hand", timetable.id)
-        _Log.write(text, Severity.ERROR)
-        _Com:notify(text, NotificationColor.ORANGE)
+        local message = Message("train.wrongWayNoCab", {train = timetable.id})
+        _Log.write(tostring(message), Severity.ERROR)
+        _Com:notify(message, NotificationColor.ORANGE)
         return
     end
     local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
     if sent then
         self.trainTracker:startCabChange(timetable.id)
     end
-    local text = sent and string.format("Train %s stands the wrong way: its driver changes the cab", timetable.id)
-        or string.format("Train %s stands the wrong way, but its driver cannot be told to change the cab: %s", timetable.id, tostring(problem))
-    _Log.write(text, sent and Severity.INFO or Severity.ERROR)
-    _Com:notify(text, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+    local message = sent and Message("train.wrongWayCabChange", {train = timetable.id})
+        or Message("train.wrongWayCannotTell", {train = timetable.id, problem = problem})
+    _Log.write(tostring(message), sent and Severity.INFO or Severity.ERROR)
+    _Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
 end
 
 ---Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`. Called every second.

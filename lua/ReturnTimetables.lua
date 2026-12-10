@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Timetable = require("lua.core.Timetable")
+local Message = require("lua.core.Message")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60
@@ -267,12 +268,12 @@ function ReturnTimetables:issue(timetable)
 	local known = self.trains[timetable] or {}
 	local driver = known.driver or findNamelessDriver(id)
 	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
-	local problem = not number and "its number has no digits to pair, give the number in `return`"
-		or not driver and "its driver is not found" or not track and "the track it stands on is not known" or nil
+	local problem = not number and Message("return.noNumber")
+		or not driver and Message("return.noDriver") or not track and Message("return.noTrack") or nil
 	if problem then
-		local text = string.format("Train %s gets no return timetable: %s", id, problem)
-		_Log.write(text, Severity.ERROR)
-		_Com:notify(text, NotificationColor.RED)
+		local message = Message("return.none", {train = id, problem = problem})
+		_Log.write(tostring(message), Severity.ERROR)
+		_Com:notify(message, NotificationColor.RED)
 		return
 	end
 	assert(number and track)
@@ -283,10 +284,10 @@ function ReturnTimetables:issue(timetable)
 	local data = ReturnTimetables.mirror(timetable.data, id, final.track, runAround)
 	local start = ReturnTimetables.getStartTime(timetable, turnaround)
 	local sent, reason = track:setTimetable(number, data, string.format("%d:%02d", start.h, start.m), driver)
-	local text = sent and string.format("Train %s goes back as %s at %s", id, number, start:str())
-		or string.format("Train %s gets no return timetable: the simulator has not taken it (%s)", id, tostring(reason))
-	_Log.write(text, sent and Severity.INFO or Severity.ERROR)
-	_Com:notify(text, sent and NotificationColor.GREEN or NotificationColor.RED)
+	local message = sent and Message("return.goesBack", {train = id, number = number, time = start:str()})
+		or Message("return.notTaken", {train = id, reason = tostring(reason)})
+	_Log.write(tostring(message), sent and Severity.INFO or Severity.ERROR)
+	_Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.RED)
 	if sent then
 		_Obj.trainTracker:forgetTrain(id)
 		_Obj.trainLights:forget(id)

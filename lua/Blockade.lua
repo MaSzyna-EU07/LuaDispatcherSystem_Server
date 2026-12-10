@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Speed = require("lua.core.Enums.Speed")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local Message = require("lua.core.Message")
 
 -- Represents a blockade (C, Eap or Eac (SBL)) between two stations.
 ---@class Blockade : Class
@@ -159,15 +160,15 @@ end
 
 ---Returns why the track of this blockade cannot be closed now, or `nil` if it can: only an empty track is closed, with no train on it
 ---and no route set onto it from either end (see `:getEntryTrack()`).
----@return string?
+---@return Message?
 function Blockade:getClosingProblem()
     if not self:isFree() then
-        return "a train is on it"
+        return Message("blockade.trainOnIt")
     end
     for i, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
         local track = self:getEntryTrack(direction)
         if track.reserved then
-            return string.format("a route has been set onto it, to %s", track.id)
+            return Message("blockade.routeOntoIt", {track = track.id})
         end
     end
     return nil

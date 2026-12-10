@@ -16,7 +16,7 @@ _API = setmetatable({
 	vehicleSetTimetable = function(_, vehicle, text) table.insert(given, text) return true end,
 }, {__index = function() return function() end end})
 _Com = setmetatable({
-	notify = function(_, text) table.insert(notifications, text) end,
+	notify = function(_, text) table.insert(notifications, tostring(text)) end,
 	setTrainConsist = function(_, timetableID, vehicles) consists[timetableID] = #vehicles end,
 }, {__index = function() return function() end end})
 function _CreateLoopEvent() end

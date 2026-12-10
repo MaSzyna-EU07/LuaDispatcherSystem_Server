@@ -52,7 +52,7 @@ _Obj = {
 	getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
-_Com = {notify = function(_, text) table.insert(notifications, text) end, setTrainStatus = function() end}
+_Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end, setTrainStatus = function() end}
 
 local dispatcher
 local function reset()
@@ -172,7 +172,7 @@ T.test("leaving with unfinished steps is an error only if routes have been set f
 	local train = DispatcherTrain(schematic, t)
 	train.steps, train.entered = {{tile = exitW}, {tile = exitE}}, true
 	local reason, early = train:getRemovalReason()
-	assert(reason == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
+	assert(tostring(reason) == "it has left the schematic" and early == false, "nothing could be set here, e.g. on a line")
 	train.routesSet = true
 	reason, early = train:getRemovalReason()
 	assert(early == true)
@@ -185,7 +185,7 @@ T.test("a train which does not come is removed with an error only if some of its
 	_CurrentTime = Time.hm(10, 10)
 	train.steps, train.approachExit, train.lastSeenApproaching = {{tile = exitW}}, "W", Time.hm(10, 0)
 	local reason, early = train:getRemovalReason()
-	assert(reason == "it is no longer approaching exit W" and early == false, "a plan of one step has nothing to dispatch")
+	assert(tostring(reason) == "it is no longer approaching exit W" and early == false, "a plan of one step has nothing to dispatch")
 	train.steps = {{tile = exitW}, {tile = exitE}}
 	reason, early = train:getRemovalReason()
 	assert(reason and early == false, "no route has been set for it, e.g. it has gone away for a while")
@@ -233,7 +233,7 @@ T.test("a train whose timetable does not exist is removed", function()
 	dispatcher:tick()
 	timetables.R7 = nil
 	local reason, early = dispatcher.trains.R7:getRemovalReason()
-	assert(reason == "its timetable does not exist" and early == true, tostring(reason))
+	assert(tostring(reason) == "its timetable does not exist" and early == true, tostring(reason))
 	dispatcher:tick()
 	assert(dispatcher.trains.R7 == nil and #notifications == 1)
 end)

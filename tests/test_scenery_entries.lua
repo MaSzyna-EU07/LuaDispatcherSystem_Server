@@ -36,7 +36,7 @@ _API = setmetatable({
 local notifications = {}
 _Com = T.noop()
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(_, text) table.insert(notifications, text) end
+_Com.notify = function(_, text) table.insert(notifications, tostring(text)) end
 local com = require("lua.Communication.Communication")()
 ---@diagnostic disable-next-line: duplicate-set-field
 com.notify = _Com.notify

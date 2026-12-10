@@ -147,7 +147,7 @@ T.test("a train turning around stays with its dispatcher until it gets its retur
 	local finished = DispatcherTrain(schematic, timetable)
 	assert(finished:getRemovalReason() == nil, "it waits for its return timetable")
 	done = true
-	assert(finished:getRemovalReason() == "its timetable is finished")
+	assert(tostring(finished:getRemovalReason()) == "its timetable is finished")
 end)
 
 -- Where a train waiting for its way out waits: station ST, track 3 with a platform, track 5 with none, track 4 with one too.

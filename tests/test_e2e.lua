@@ -96,6 +96,9 @@ serverCom:setTrainConsist("NONE1", {}, nil)
 serverCom:initBlockade("BL")
 serverCom:setBlockadeQueue("BL", "ROJ1,1,0,34800,6,Warszawa Rembertów")
 serverCom:setTrainStatus("ROJ1", "Rem", true, {reason = 8, by = "Warszawa Rembertów t4", since = Time.hm(10, 49):getInt()})
+local Message = require("lua.core.Message")
+serverCom:notify(Message("return.goesBack", {train = "ROJ1", number = "ROJ0", time = "10:30"}))
+serverCom:setTrainStatus("ROJ0", "Rem", true, {reason = 16, by = Message("plan.noWayOut"), since = Time.hm(10, 50):getInt()})
 serverCom:nextTick()
 
 -------------------------------------------------- Client side
@@ -109,6 +112,8 @@ check("semaphore signs: W24 and W26 of the suburban tracks on SA, W26 of the lon
 check("the trains waiting to go onto a blockade, with why they wait", clientObj:getBlockade("BL") ~= nil and #clientObj:getBlockade("BL").queue == 1
 	and clientObj:getBlockade("BL").queue[1].timetableID == "ROJ1" and clientObj:getBlockade("BL").queue[1].by == "Warszawa Rembertów")
 check("a consist forgotten is gone, and nothing is told for a train never known", clientObj.trainConsists.SCN7 == nil and clientObj:getTimetable("NONE1") == nil)
+check("a message is told to the client in Polish", stream:find("Pociąg ROJ1 wraca jako ROJ0 o 10:30", 1, true) ~= nil and not stream:find("goes back as", 1, true))
+check("why a train cannot go on is told in Polish", clientObj.trainStatuses.ROJ0 ~= nil and clientObj.trainStatuses.ROJ0.Rem.by == "nie znaleziono drogi wyjazdu z tego schematu")
 check("the status of a train on a schematic", clientObj.trainStatuses.ROJ1 ~= nil and clientObj.trainStatuses.ROJ1.Rem ~= nil
 	and clientObj.trainStatuses.ROJ1.Rem.reason == 8 and clientObj.trainStatuses.ROJ1.Rem.entered and clientObj.trainStatuses.ROJ1.Rem.since == Time.hm(10, 49))
 check("switch states: J1 in \"+\", J2 forced in \"-\"", clientObj:getSwitch("J1").state == true and not clientObj:getSwitch("J1").forced and clientObj:getSwitch("J2").state == false and clientObj:getSwitch("J2").forced)

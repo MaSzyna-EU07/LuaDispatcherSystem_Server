@@ -5,6 +5,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 local Protocol = require("lua.core.Protocol")
 local Time = require("lua.core.Time")
+local Message = require("lua.core.Message")
 
 ---The traffic on the line tracks between the stations: which train the dispatchers let onto a blockade (see `Blockade`) and when.
 ---A line track takes the trains going one way at a time, so a train going the other way than its blockade is set turns it once it is free,
@@ -106,9 +107,9 @@ function LineTraffic:update()
             elseif admission.letIn and not blockade:isFree() then
                 admission.entered = true
             elseif admission.entered and blockade:isFree() then
-                local text = string.format("Train %s has left the closed track of blockade %s, and is no longer admitted onto it", timetableID, blockadeID)
-                _Log.write(text, Severity.INFO)
-                _Com:notify(text, NotificationColor.GREEN)
+                local message = Message("blockade.left", {train = timetableID, blockade = blockadeID})
+                _Log.write(tostring(message), Severity.INFO)
+                _Com:notify(message, NotificationColor.GREEN)
                 self:setAdmitted(blockade, timetableID, false)
             end
         end

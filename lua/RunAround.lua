@@ -3,6 +3,7 @@ local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Message = require("lua.core.Message")
 
 ---Runs the locomotive of a train around its train, so that it can leave the other way ("oblot").
 ---
@@ -73,11 +74,11 @@ end
 
 ---Writes a message about this run-around to the log, and optionally to the client.
 ---@private
----@param text string The message.
+---@param text Message The message.
 ---@param color NotificationColor? If given, the message is also shown in the client with this color.
 function RunAround:say(text, color)
-    local message = string.format("Run-around of %s on %s: %s", self.timetableID, self.trackID, text)
-    _Log.write(message, color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
+    local message = Message("runAround.message", {train = self.timetableID, track = self.trackID, text = text})
+    _Log.write(tostring(message), color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
     if color then
         _Com:notify(message, color)
     end
@@ -231,19 +232,19 @@ end
 
 ---Plans the three moves of the locomotive. Returns `false` and the reason if the run-around is not possible right now.
 ---All three moves must be possible on the tracks free right now, and the last one must come to the train from the side it has arrived from.
----@return boolean, string?
+---@return boolean, Message?
 function RunAround:plan()
     local head = _Obj.trainTracker:getHead(self.timetableID)
     if not head or head.track ~= self.trackID or not head.tile or not head.from then
-        return false, "the direction of the train is not known"
+        return false, Message("runAround.directionUnknown")
     end
     local trackInfo = self.schematic.index:getTrack(self.trackID)
     if not trackInfo or not trackInfo.shuntTarget then
-        return false, "the track of the train has no shunting target"
+        return false, Message("runAround.noTarget")
     end
     local start1 = self.schematic:getSemaphoreTileAhead(trackInfo, head)
     if not start1 then
-        return false, "there is no semaphore in front of the locomotive"
+        return false, Message("runAround.noSemaphore")
     end
     for i, x in ipairs(self:getShuntingTracks({[self.trackID] = true})) do
         local path1, arrivalX = self:findMove(start1, x)
@@ -257,11 +258,11 @@ function RunAround:plan()
             assert(start3, "The semaphore of the third move must exist")
             self.moves = {newMove(start1, x), newMove(start2, y), newMove(start3, self.trackID)}
             self.farEnd = self:getFirstTrackOff(path1)
-            self:say(string.format("planned through %s and %s", x, y))
+            self:say(Message("runAround.planned", {first = x, second = y}))
             return true
         end
     end
-    return false, "no free way around the train"
+    return false, Message("runAround.noWay")
 end
 
 ---Starts the run-around. The driver uncouples the locomotive on their own, or is told to, see the class description.
@@ -276,7 +277,7 @@ function RunAround:start()
         end
     end
     self.routeAllowedAt = _Ticks + ROUTE_DELAY
-    self:say(string.format("started, going through %s and %s", self.moves[1].target, self.moves[2].target), NotificationColor.GREEN)
+    self:say(Message("runAround.started", {first = self.moves[1].target, second = self.moves[2].target}), NotificationColor.GREEN)
 end
 
 ---Returns whether the run-around has finished.
@@ -308,7 +309,7 @@ function RunAround:update()
             -- The train tracker has seen the locomotive coming back to its cars, i.e. going the other way than the train will leave.
             -- The train will leave from here through the end the locomotive is at now.
             _Obj.trainTracker:setHead(self.timetableID, _Obj:assertGetTrack(self.trackID), self.farEnd)
-            self:say("done, the locomotive is at the other end of the train", NotificationColor.GREEN)
+            self:say(Message("runAround.done"), NotificationColor.GREEN)
             return
         end
         self.directionChangeAt = _Ticks + STOP_DELAY
@@ -374,7 +375,7 @@ end
 function RunAround:sendCommand(trackID, str, num1, num2)
     local sent, problem = _Obj:assertGetTrack(trackID):sendCommand(str, num1, num2, self.timetableID)
     if not sent then
-        self:say(string.format("stopped, as `%s %s %s` cannot be sent: %s", str, num1, num2, problem), NotificationColor.RED)
+        self:say(Message("runAround.cannotSend", {command = string.format("%s %s %s", str, num1, num2), problem = problem}), NotificationColor.RED)
         self:stop()
     end
     return sent
@@ -416,7 +417,7 @@ function RunAround:setRoute(move)
                 return
             end
         end
-        self:say(string.format("move %s of %s: to %s", self.move, #self.moves, move.target))
+        self:say(Message("runAround.move", {move = self.move, moves = #self.moves, target = move.target}))
     elseif dispatched > 0 then
         -- Continue from the semaphore where the dispatched part ends.
         move.start = route.itineraries[dispatched + 1].semaphore

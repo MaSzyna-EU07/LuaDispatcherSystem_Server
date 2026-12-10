@@ -12,7 +12,7 @@ _API = setmetatable({
 	trainGetName = function(_, vehicle) return vehicle.timetable end,
 	dynobjCommand = function(_, vehicle, values) table.insert(commands, string.format("%s:%s %s %s", vehicle.name, values.str, values.num1, values.num2)) end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({notify = function(_, text) table.insert(notifications, text) end}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")

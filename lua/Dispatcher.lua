@@ -4,6 +4,7 @@ local DispatcherTrain = require("lua.DispatcherTrain")
 local TrainWays = require("lua.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Message = require("lua.core.Message")
 
 ---Dispatches the trains through a schematic: decides which trains are handled here and when.
 ---How a single train is dispatched is up to `DispatcherTrain`.
@@ -302,9 +303,9 @@ function Dispatcher:removeGoneTrains(approaching)
             end
             if early then
                 if #leftSet > 0 then
-                    local text = string.format("Train %s removed (%s), routes may still be set at: %s. Cancel them with `su <semaphore>` if needed.", timetableID, reason, table.concat(leftSet, ", "))
-                    _Log.write(text, Severity.ERROR)
-                    _Com:notify(text, NotificationColor.ORANGE)
+                    local message = Message("train.removedRoutesLeft", {train = timetableID, reason = reason, semaphores = table.concat(leftSet, ", ")})
+                    _Log.write(tostring(message), Severity.ERROR)
+                    _Com:notify(message, NotificationColor.ORANGE)
                 end
             end
         end

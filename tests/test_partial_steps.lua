@@ -68,7 +68,7 @@ _Obj = {
 	getCabChangeLeft = function() return nil end},
 }
 local notifications = {}
-_Com = {notify = function(_, text) table.insert(notifications, text) end}
+_Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 
 local timetable = {id = "R1", stations = {}}
 local function newTrain()

@@ -18,7 +18,7 @@ local Protocol = require("lua.core.Protocol")
 local notifications, highlights = {}, {}
 _Com = T.noop()
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(_, text) table.insert(notifications, text) end
+_Com.notify = function(_, text) table.insert(notifications, tostring(text)) end
 ---@diagnostic disable-next-line: duplicate-set-field
 _Com.highlightTile = function(_, schematicID, x, y, type) table.insert(highlights, string.format("%s %d,%d %d", schematicID, x, y, type)) end
 ---@diagnostic disable-next-line: duplicate-set-field

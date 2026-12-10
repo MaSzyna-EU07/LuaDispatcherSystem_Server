@@ -6,6 +6,7 @@ local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
 local Time = require("lua.core.Time")
+local Message = require("lua.core.Message")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
 
@@ -50,9 +51,9 @@ function Communication:setRouteByHand(schematic, from, to, mode, find)
 		schematic:reportRouteProblems(best:getStartSemaphore() or from, to, best:getProblems())
 		return
 	end
-	local text = string.format("No %s route leads from %s to %s", mode == PathMode.SHUNT and "shunting" or "train", from, to)
-	_Log.write(text, Severity.INFO)
-	self:notify(text, NotificationColor.RED)
+	local message = Message(mode == PathMode.SHUNT and "route.noShuntRoute" or "route.noTrainRoute", {from = from, to = to})
+	_Log.write(tostring(message), Severity.INFO)
+	self:notify(message, NotificationColor.RED)
 end
 
 ---All commands which can be sent to the server, keyed by the command name.
@@ -98,7 +99,7 @@ local COM_COMMANDS = {
 		execute = function(com, switch, state)
 			local success = switch:setState(state)
 			if not success then
-				com:notify(string.format("Switch %s is forced. Unforce it with `ju %s` first.", switch.id, switch.id), NotificationColor.ORANGE)
+				com:notify(Message("command.switchForced", {switch = switch.id}), NotificationColor.ORANGE)
 			end
 		end
 	},
@@ -152,7 +153,7 @@ local COM_COMMANDS = {
 		execute = function(com, track, str, num1, num2)
 			local sent, problem = track:sendCommand(str, num1, num2)
 			if not sent then
-				com:notify(string.format("Command `%s` not sent: %s", str, problem), NotificationColor.RED)
+				com:notify(Message("command.notSent", {command = str, problem = problem}), NotificationColor.RED)
 			end
 		end
 	},
@@ -292,12 +293,12 @@ local COM_COMMANDS = {
 				local entry, problem = _Obj.entrySchedule:setTrainset(trainset)
 				if not entry then
 					_Obj.entrySchedule:dropPending()
-					com:notify(string.format("Entry not planned: %s", problem), NotificationColor.RED)
+					com:notify(Message("entry.notPlanned", {problem = problem}), NotificationColor.RED)
 					return
 				end
-				local text = string.format("Train %s comes in through end of the scenery %s of %s at %s", entry.timetableID, entry.exitID, entry.schematic.shortcut, entry.time:str())
-				_Log.write(text, Severity.INFO)
-				com:notify(text, NotificationColor.GREEN)
+				local message = Message("entry.planned", {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, time = entry.time:str()})
+				_Log.write(tostring(message), Severity.INFO)
+				com:notify(message, NotificationColor.GREEN)
 				return
 			end
 			local placed = _API:spawnTrainset(trainset)
@@ -322,7 +323,7 @@ local COM_COMMANDS = {
 			local entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, time, data)
 			if not entry then
 				com.entryRejected = true
-				com:notify(string.format("Entry of %s not planned: %s", number, problem), NotificationColor.RED)
+				com:notify(Message("entry.notPlannedOf", {train = number, problem = problem}), NotificationColor.RED)
 			end
 		end
 	},
@@ -330,7 +331,7 @@ local COM_COMMANDS = {
 		description = "Lists the trains planned to come into the scenery through its ends, see `spe`.",
 		parameters = {},
 		execute = function(com)
-			com:notify(_Obj.entrySchedule:describe() or "No trains are planned to come in", NotificationColor.GREEN)
+			com:notify(_Obj.entrySchedule:describe() or Message("entry.nonePlanned"), NotificationColor.GREEN)
 		end
 	},
 	tt = {
@@ -343,11 +344,11 @@ local COM_COMMANDS = {
 			-- Also the train whose wagons, which do not tell their train, are on the track.
 			local names = _Obj.trainTracker:getTrainsOnTrack(track)
 			if #names == 0 then
-				com:notify("No timetable found! :(", NotificationColor.RED)
+				com:notify(Message("command.noTimetable"), NotificationColor.RED)
 			elseif #names == 1 then
-				com:notify("Timetable: " .. names[1], NotificationColor.GREEN)
+				com:notify(Message("command.timetable", {name = names[1]}), NotificationColor.GREEN)
 			else
-				com:notify("Timetables: " .. table.concat(names, ", "), NotificationColor.GREEN)
+				com:notify(Message("command.timetables", {names = table.concat(names, ", ")}), NotificationColor.GREEN)
 			end
 		end
 	},
@@ -361,7 +362,7 @@ local COM_COMMANDS = {
 			if seed then
 				_SetRandomSeed(seed)
 			end
-			com:notify("Random seed: " .. _Random:getSeed(), NotificationColor.GREEN)
+			com:notify(Message("command.seed", {seed = _Random:getSeed()}), NotificationColor.GREEN)
 		end
 	},
 	ttd = {
@@ -379,7 +380,7 @@ local COM_COMMANDS = {
 		execute = function(com, track, number, time, data)
 			local sent, problem = track:setTimetable(number, data, time)
 			if not sent then
-				com:notify(string.format("Timetable %s not given: %s", number, problem), NotificationColor.RED)
+				com:notify(Message("command.timetableNotGiven", {train = number, problem = problem}), NotificationColor.RED)
 			end
 		end
 	}
@@ -528,9 +529,9 @@ function Communication:doCommand(command)
 	-- The trainset of a train coming in comes right after the command `spe`: without it, the entry is not planned.
 	if name ~= "st" and _Obj.entrySchedule:getPending() then
 		local entry = assert(_Obj.entrySchedule:dropPending())
-		local text = string.format("Entry of %s not planned: its trainset must come right after the command `spe`", entry.timetableID)
-		_Log.write(text, Severity.ERROR)
-		self:notify(text, NotificationColor.RED)
+		local message = Message("entry.trainsetMissing", {train = entry.timetableID})
+		_Log.write(tostring(message), Severity.ERROR)
+		self:notify(message, NotificationColor.RED)
 	end
 	manifest.execute(self, unpack(parameters, 1, #manifest.parameters))
 end
@@ -880,11 +881,15 @@ function Communication:print(message)
 	self:sendText(message)
 end
 
+---Shows the given message in the client, in the given color: in Polish if it is a `Message`, and writes it to the log in English.
+---@param message string|Message The message.
+---@param color NotificationColor? The color, green by default.
 function Communication:notify(message, color)
 	self:sendBytes({Protocol.Op.NOTIFY})
 	self:sendBytes({Protocol.encodeNotificationColor(color or NotificationColor.GREEN)})
-	self:sendText(message)
-	_Log.write("[COMMUNICATION] Notification: " .. message, Severity.INFO)
+	-- The client is told in Polish, and the log is in English (see `Message`).
+	self:sendText(Message.toText(message, "pl"))
+	_Log.write("[COMMUNICATION] Notification: " .. tostring(message), Severity.INFO)
 end
 
 function Communication:highlightTile(schematicID, x, y, type)
@@ -1129,7 +1134,8 @@ function Communication:setTrainStatus(timetableID, schematic, entered, status)
 	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
 	self:sendText(schematic)
 	self:sendBytes({entered and 1 or 0, Protocol.encodeOptionalEnum(status and status.reason)})
-	self:sendText(status and status.by or "")
+	-- E.g. why the train cannot go on, in Polish (see `Message`).
+	self:sendText(status and status.by and Message.toText(status.by, "pl") or "")
 	self:sendBytes(self:timeToBytes(status and status.time))
 	self:sendBytes(self:timeToBytes(status and Time({s = status.since})))
 end

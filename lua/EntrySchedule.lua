@@ -3,6 +3,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local TrainWays = require("lua.TrainWays")
+local Message = require("lua.core.Message")
 
 ---How much earlier than its running time from the end of the scenery to its first station on the map a train is put on the tracks,
 ---in seconds, as the way from the portal to that end and the start of the train are not counted.
@@ -101,24 +102,25 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@param startTime string The starting time of its timetable, e.g. `"10:30"`.
 ---@param data table The timetable data.
----@return SceneryEntry?, string?
+---@return SceneryEntry?, Message?
 function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
     local tile = schematic.index:getExit(exitID)
+    local values = {exit = exitID, schematic = schematic.shortcut}
     if not tile or not tile:isSceneryEnd() then
-        return nil, string.format("%s is not an end of the scenery on schematic %s", exitID, schematic.shortcut)
+        return nil, Message("entry.notSceneryEnd", values)
     end
     if not tile.sceneryEndIn then
-        return nil, string.format("end of the scenery %s on schematic %s lets no train in", exitID, schematic.shortcut)
+        return nil, Message("entry.noTrainIn", values)
     end
     if not tile.trackID then
-        return nil, string.format("end of the scenery %s on schematic %s has no track ID, so a train put behind it would not be seen", exitID, schematic.shortcut)
+        return nil, Message("entry.noTrackID", values)
     end
     if not tile.sceneryEndSpawnTrack then
-        return nil, string.format("end of the scenery %s on schematic %s has no track to put the trains on", exitID, schematic.shortcut)
+        return nil, Message("entry.noSpawnTrack", values)
     end
     for i, other in ipairs(self.entries) do
         if other.timetableID == timetableID and other.state == "spawned" then
-            return nil, string.format("train %s has been put on the tracks already", timetableID)
+            return nil, Message("entry.alreadySpawned", {train = timetableID})
         end
     end
     ---@type SceneryEntry
@@ -147,11 +149,11 @@ end
 ---yet, its timetable is issued (see `Objects:addTimetable()`), so that the client shows the train, and its time is known
 ---(see `EntrySchedule.getSpawnTime()`). Returns the entry, or `nil` and why the trainset cannot be taken: nothing is planned nor issued then.
 ---@param trainset string The trainset.
----@return SceneryEntry?, string?
+---@return SceneryEntry?, Message?
 function EntrySchedule:setTrainset(trainset)
     local entry = self:getPending()
     if not entry then
-        return nil, "no entry waits for its trainset"
+        return nil, Message("entry.noPending")
     end
     local tokens = _Utils.strSplit(_Utils.strTrim(trainset), " ")
     local words = {}
@@ -161,7 +163,7 @@ function EntrySchedule:setTrainset(trainset)
         end
     end
     if words[1] ~= "trainset" or #words < 6 or words[#words] ~= "endtrainset" then
-        return nil, "the trainset must start with `trainset <name> <track> <offset> <velocity>` and end with `endtrainset`"
+        return nil, Message("entry.badTrainset")
     end
     local names = {}
     for i, word in ipairs(words) do
@@ -170,7 +172,7 @@ function EntrySchedule:setTrainset(trainset)
         end
     end
     if next(names) == nil then
-        return nil, "the trainset has no vehicles"
+        return nil, Message("entry.noVehicles")
     end
     entry.name, entry.velocity = words[2], words[5]
     entry.vehicles = table.concat(words, " ", 6)
@@ -249,17 +251,17 @@ function EntrySchedule:giveTimetable(entry, tile)
     local driver = track and track:findDriver()
     if track and driver and assert(entry.vehicleNames)[_API:vehicleGetSceneryName(driver) or ""] then
         local given, problem = track:setTimetable(entry.timetableID, entry.data, entry.startTime, driver)
-        local text = given and string.format("Train %s has come in through end of the scenery %s of %s", entry.timetableID, entry.exitID, entry.schematic.shortcut)
-            or string.format("Train %s has come in through end of the scenery %s of %s, but its timetable has not been taken: %s", entry.timetableID, entry.exitID, entry.schematic.shortcut, tostring(problem))
-        _Log.write(text, given and Severity.INFO or Severity.ERROR)
-        _Com:notify(text, given and NotificationColor.GREEN or NotificationColor.RED)
+        local values = {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, problem = problem}
+        local message = Message(given and "entry.cameIn" or "entry.timetableNotTaken", values)
+        _Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
+        _Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
         return true
     end
     if _CurrentTime:getInt() - assert(entry.spawnedAt):getInt() >= SPAWN_TIMEOUT then
-        local text = string.format("Train %s has been put on track %s, but its driver has not come onto track %s of end of the scenery %s of %s: put the trains on a track within its isolated circuit",
-            entry.timetableID, tostring(tile.sceneryEndSpawnTrack), tostring(tile.trackID), entry.exitID, entry.schematic.shortcut)
-        _Log.write(text, Severity.ERROR)
-        _Com:notify(text, NotificationColor.RED)
+        local message = Message("entry.driverNotOnTrack", {train = entry.timetableID, spawn = tostring(tile.sceneryEndSpawnTrack), track = tostring(tile.trackID),
+            exit = entry.exitID, schematic = entry.schematic.shortcut})
+        _Log.write(tostring(message), Severity.ERROR)
+        _Com:notify(message, NotificationColor.RED)
         return true
     end
     return false
@@ -328,14 +330,15 @@ function EntrySchedule:getEntryDue(tile)
     return nil
 end
 
----Returns the planned entries as text, one per line, e.g. `ROJ123: Dzw E_N at 10:12 (planned)`, or `nil` if there are none.
----@return string?
+---Returns the planned entries, one per line, e.g. `ROJ123: Dzw E_N at 10:12 (planned)`, or `nil` if there are none.
+---@return Message?
 function EntrySchedule:describe()
     local lines = {}
     for i, entry in ipairs(self:getOrdered()) do
-        table.insert(lines, string.format("%s: %s %s at %s (%s)", entry.timetableID, entry.schematic.shortcut, entry.exitID, entry.time:str(), entry.state))
+        table.insert(lines, Message("entry.line", {train = entry.timetableID, schematic = entry.schematic.shortcut, exit = entry.exitID,
+            time = entry.time:str(), state = Message("entry.state." .. entry.state)}))
     end
-    return #lines > 0 and table.concat(lines, "\n") or nil
+    return #lines > 0 and Message.list(lines, "\n") or nil
 end
 
 return EntrySchedule

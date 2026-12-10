@@ -12,7 +12,7 @@ _Log = {write = function() end}
 _Com = T.noop()
 local notifications = {}
 ---@diagnostic disable-next-line: duplicate-set-field
-_Com.notify = function(_, text) table.insert(notifications, text) end
+_Com.notify = function(_, text) table.insert(notifications, tostring(text)) end
 _API = setmetatable({trainGetName = function() return "none" end}, {__index = function() return function() end end})
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.MapIndex")

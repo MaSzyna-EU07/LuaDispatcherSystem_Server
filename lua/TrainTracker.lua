@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Message = require("lua.core.Message")
 
 ---Keeps track of where the front of each train is and which way it is going.
 ---
@@ -977,9 +978,9 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
         end
     elseif not self.directionUnknownTold[timetableID] then
         self.directionUnknownTold[timetableID] = true
-        local text = string.format("Train %s: its direction cannot be told, as no isolated circuit of the server is found past its ends; check that it goes the right way", timetableID)
-        _Log.write(text, Severity.ERROR)
-        _Com:notify(text, NotificationColor.ORANGE)
+        local message = Message("tracker.directionUnknown", {train = timetableID})
+        _Log.write(tostring(message), Severity.ERROR)
+        _Com:notify(message, NotificationColor.ORANGE)
     end
 end
 

@@ -14,7 +14,7 @@ _API = setmetatable({
 	eventExists = function() return true end,
 	trainGetName = function(_, vehicle) return vehicle.timetable or "none" end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({notify = function(_, text) table.insert(notifications, text) end}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")

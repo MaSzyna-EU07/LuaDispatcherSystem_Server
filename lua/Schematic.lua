@@ -8,6 +8,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
+local Message = require("lua.core.Message")
 
 ---Represents a station schematic, comprised of tiles (see `TileGrid`).
 ---@class Schematic : TileGrid
@@ -35,7 +36,7 @@ function Schematic:reload(data)
 	self.index:generateIndex()
 	self.index:print()
 	self:say("Schematic reloaded!", Severity.SUCCESS)
-	_Com:notify(self.shortcut .. ": Schematic reloaded!")
+	_Com:notify(Message("schematic.reloaded", {schematic = self.shortcut}))
 end
 
 ---Returns another schematic of this project, or `nil` if there is none with that shortcut.
@@ -290,18 +291,18 @@ end
 ---@param problems ItineraryProblem[] The problems, see `Route:getProblems()`.
 ---@param upTo string? The semaphore up to which the route has been set, if it has been set in part.
 function Schematic:reportRouteProblems(from, to, problems, upTo)
-    local reason = #problems > 3 and string.format("%d obstacles, shown on the schematic", #problems) or nil
+    local reason = #problems > 3 and Message("route.obstacles", {count = #problems}) or nil
     if not reason then
         local texts = {}
         for i, problem in ipairs(problems) do
             table.insert(texts, problem.text)
         end
-        reason = #texts > 0 and table.concat(texts, "; ") or "its way is taken"
+        reason = #texts > 0 and Message.list(texts, "; ") or Message("route.wayTaken")
     end
-    local text = upTo and string.format("Route from %s to %s set only up to %s: %s", from, to, upTo, reason)
-        or string.format("Route from %s to %s not set: %s", from, to, reason)
-    _Log.write(text, Severity.INFO)
-    _Com:notify(text, NotificationColor.RED)
+    local message = upTo and Message("route.setUpTo", {from = from, to = to, upTo = upTo, reason = reason})
+        or Message("route.notSet", {from = from, to = to, reason = reason})
+    _Log.write(tostring(message), Severity.INFO)
+    _Com:notify(message, NotificationColor.RED)
     for i, problem in ipairs(problems) do
         for j, tile in ipairs(problem.tiles) do
             _Com:highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)

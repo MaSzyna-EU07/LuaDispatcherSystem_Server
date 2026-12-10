@@ -17,7 +17,7 @@ _API = setmetatable({
 	canReadTrackLength = function() return simLengths ~= nil end,
 	isolatedGetLength = function(_, name) return assert(simLengths)[name] end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({notify = function(_, text) table.insert(notifications, text) end}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")

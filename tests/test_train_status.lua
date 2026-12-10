@@ -8,6 +8,7 @@ _Time = require("lua.core.Utils.TimeUtils")
 _TileDB = require("lua.core.TileDatabase")()
 local Time = require("lua.core.Time")
 local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
+local Message = require("lua.core.Message")
 _CurrentTime = Time.hm(10, 0)
 
 -- The statuses told to the client, in their order.
@@ -108,9 +109,9 @@ end)
 T.test("a train which cannot go on from the schematic tells why once it has reached the end of its plan", function()
 	local train = setup()
 	train.steps = {train.steps[1]}
-	train:planParking("its way out of this schematic cannot be found")
+	train:planParking(Message("plan.noWayOut"))
 	train:dispatch()
-	assert(train.status and train.status.reason == TrainWaitReason.CANNOT_GO_ON and train.status.by == "its way out of this schematic cannot be found",
+	assert(train.status and train.status.reason == TrainWaitReason.CANNOT_GO_ON and tostring(train.status.by) == "its way out of this schematic cannot be found",
 		tostring(train.status and train.status.reason))
 end)
 

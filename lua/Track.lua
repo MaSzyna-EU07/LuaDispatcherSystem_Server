@@ -1,4 +1,5 @@
 local Class = require("lua.core.class")
+local Message = require("lua.core.Message")
 local Monitoring = require("lua.Monitoring")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Speed = require("lua.core.Enums.Speed")
@@ -250,24 +251,24 @@ end
 ---more than one train with a driver on this track and no timetable ID tells which one: a command given to all of them would
 ---e.g. uncouple the locomotive of another train, or give two trains the same timetable.
 ---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
----@return TDynamicObject*?, string?
+---@return TDynamicObject*?, Message?
 function Track:findDriver(timetableID)
 	local drivers, names = {}, {}
 	for i, vehicle in ipairs(self:getVehicles()) do
 		local name = _API:trainGetName(vehicle)
 		if name and (not timetableID or name == timetableID) then
 			table.insert(drivers, vehicle)
-			table.insert(names, _IsNoTimetableName(name) and "a train without a timetable" or name)
+			table.insert(names, _IsNoTimetableName(name) and Message("track.trainWithoutTimetable") or name)
 		end
 	end
 	if #drivers == 0 then
 		if timetableID then
-			return nil, string.format("train %s has no driver on track %s", timetableID, self.id)
+			return nil, Message("track.noDriverOf", {train = timetableID, track = self.id})
 		end
-		return nil, string.format("there is no train with a driver on track %s", self.id)
+		return nil, Message("track.noDriver", {track = self.id})
 	end
 	if #drivers > 1 and not timetableID then
-		return nil, string.format("there are %d trains with a driver on track %s (%s): give the command on a track where only one of them is", #drivers, self.id, table.concat(names, ", "))
+		return nil, Message("track.manyDrivers", {count = #drivers, track = self.id, trains = Message.list(names)})
 	end
 	return drivers[1]
 end
@@ -278,7 +279,7 @@ end
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
 ---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
----@return boolean, string?
+---@return boolean, (string|Message)?
 function Track:sendCommand(str, num1, num2, timetableID)
 	local driver, problem = self:findDriver(timetableID)
 	if not driver then
@@ -321,7 +322,7 @@ end
 ---@param data table The timetable data.
 ---@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
 ---@param driver TDynamicObject*? The vehicle with the driver, e.g. of a train put on this track by the server, see `EntrySchedule`.
----@return boolean, string?
+---@return boolean, (string|Message)?
 function Track:setTimetable(number, data, startTime, driver)
 	local problem = nil
 	if not driver then
