@@ -192,8 +192,9 @@ function Track:clearVehicles()
 	end
 end
 
----Returns the vehicles on this track, in the order of their names, so that whatever is done with each of them is done in the same order
----each time (the order of `pairs()` depends on where the vehicles are in the memory), e.g. when a session is replayed.
+---Returns the vehicles on this track, in the order of their labels (`tostring()`), so that whatever is done with each of them is done
+---in the same order each time a session is replayed: the label of a vehicle of the simulator is its address, which a replay gives its
+---stand-in (see `tools/lib/session.lua`), while the order of `pairs()` depends on where the stand-ins are in the memory.
 ---@return TDynamicObject*[]
 function Track:getVehicles()
 	local vehicles = {}

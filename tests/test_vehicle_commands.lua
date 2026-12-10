@@ -29,9 +29,14 @@ local function setup(...)
 	commands, written = {}, {}
 	return track
 end
-local loco = {name = "loco", timetable = "none"}
-local car = {name = "car"}
-local other = {name = "other", timetable = "ROJ2"}
+---Returns a stand-in vehicle with the given fields, labelled by its name as the stand-ins of a replay are (see `tools/lib/session.lua`),
+---so that the vehicles on a track come in the same order in each run (see `Track:getVehicles()`).
+local function vehicle(fields)
+	return setmetatable(fields, {__tostring = function(self) return self.name end})
+end
+local loco = vehicle({name = "loco", timetable = "none"})
+local car = vehicle({name = "car"})
+local other = vehicle({name = "other", timetable = "ROJ2"})
 
 T.test("a command goes only to the driver of the only train with one on the track, not to the cars", function()
 	local track = setup(loco, car)
