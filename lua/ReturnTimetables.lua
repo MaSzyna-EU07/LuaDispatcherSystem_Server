@@ -184,28 +184,72 @@ function ReturnTimetables.getTurnaround(timetable, runAround)
 	return readReturn(timetable.data) or (runAround and TURNAROUND_RUN_AROUND or TURNAROUND_CAB_CHANGE)
 end
 
----Returns when the given train, which finishes its timetable now or soon, is expected to leave on its return timetable (see `:getStartTime()`),
+---Returns the timetable the train of the given timetable gets once it has finished it: the next one of its circulation (see `Circulations:getNext()`),
+---starting at its time, or once the train has turned around (see `:getStartTime()`) if that is later; or, for a timetable with the field `"return"`,
+---its mirror (see `ReturnTimetables.mirror()`) under the other number of its pair. Its first station has the run-around if so given.
+---Returns `nil` if the train gets none: its number, if one could be found, its data, its start, and its circulation, if it is of one.
+---@param timetable ServerTimetable The timetable.
+---@param runAround boolean Whether the locomotive runs around the train before it leaves.
+---@return {number: string?, data: table, start: Time, circulation: string?}?
+function ReturnTimetables.getNext(timetable, runAround)
+	local earliest = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
+	local circulations = _Obj.circulations
+	local next = circulations and circulations:getNext(timetable.id)
+	if next then
+		local data = {}
+		for key, value in pairs(next.data) do
+			data[key] = value
+		end
+		data.stations = {}
+		for i, station in ipairs(next.data.stations) do
+			local copy = {}
+			for key, value in pairs(station) do
+				copy[key] = value
+			end
+			data.stations[i] = copy
+		end
+		data.stations[1].runAround = runAround or nil
+		local start = next.start:getInt() >= earliest:getInt() and next.start or earliest
+		return {number = next.number, data = data, start = start, circulation = next.circulation}
+	end
+	if not ReturnTimetables.hasReturn(timetable.data) then
+		return nil
+	end
+	local _, given = readReturn(timetable.data)
+	local final = timetable.stations[#timetable.stations]
+	return {number = ReturnTimetables.getNumber(timetable.id, given), data = ReturnTimetables.mirror(timetable.data, timetable.id, final.track, runAround), start = earliest}
+end
+
+---Returns whether the train of the given timetable gets another one once it has finished it, see `ReturnTimetables.getNext()`.
+---@param timetable ServerTimetable The timetable.
+---@return boolean
+function ReturnTimetables.hasNext(timetable)
+	local circulations = _Obj.circulations
+	return circulations ~= nil and circulations:getNext(timetable.id) ~= nil or ReturnTimetables.hasReturn(timetable.data)
+end
+
+---Returns when the given train, which finishes its timetable now or soon, is expected to leave on its next timetable (see `ReturnTimetables.getNext()`),
 ---or now if that is earlier, e.g. as the train comes late: so that its way out is not taken by another train meanwhile, see
 ---`DispatcherTrain:getTrainLeavingFirst()`.
----@param timetable ServerTimetable The timetable of the train, with a return.
+---@param timetable ServerTimetable The timetable of the train, with a next one.
 ---@return Time
 function ReturnTimetables.predictStart(timetable)
 	local runAround = _Obj.trainTracker:canReverse(timetable.id) == false
-	local start = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
+	local next = ReturnTimetables.getNext(timetable, runAround)
+	local start = next and next.start or ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
 	return start:getInt() > _CurrentTime:getInt() and start or _CurrentTime
 end
 
----Returns what the return timetable of the given timetable will be, for planning only: its stations (see `ReturnTimetables.mirror()`), under
+---Returns what the next timetable of the given timetable will be (see `ReturnTimetables.getNext()`), for planning only: its stations, under
 ---its number, but not issued, so that the client is not told and no train gets it. E.g. its way out of the station where the train turns around
 ---is found by it, see `DispatcherTrain:getReturnExit()`.
----@param timetable ServerTimetable The timetable, with a return.
+---@param timetable ServerTimetable The timetable, with a next one.
 ---@return Timetable
 function ReturnTimetables.preview(timetable)
-	local _, given = readReturn(timetable.data)
-	local data = ReturnTimetables.mirror(timetable.data, timetable.id, timetable.stations[#timetable.stations].track, false)
-	local preview = Timetable(ReturnTimetables.getNumber(timetable.id, given) or timetable.id)
-	preview:setHeader(data.category, data.name, data.line)
-	for i, station in ipairs(data.stations) do
+	local next = assert(ReturnTimetables.getNext(timetable, false), "The timetable has no next one")
+	local preview = Timetable(next.number or timetable.id)
+	preview:setHeader(next.data.category, next.data.name, next.data.line)
+	for i, station in ipairs(next.data.stations) do
 		preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
 	end
 	return preview
@@ -263,9 +307,11 @@ end
 ---@param timetable ServerTimetable The finished timetable.
 function ReturnTimetables:issue(timetable)
 	local id = timetable.id
-	local _, given = readReturn(timetable.data)
-	local number = ReturnTimetables.getNumber(id, given)
 	local known = self.trains[timetable] or {}
+	-- A train whose way back cannot be told is taken to turn around as most do, with a cab change: it is told if it cannot.
+	local runAround = known.canReverse == false
+	local next = ReturnTimetables.getNext(timetable, runAround)
+	local number = next and next.number
 	local driver = known.driver or findNamelessDriver(id)
 	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
 	local problem = not number and Message("return.noNumber")
@@ -276,15 +322,10 @@ function ReturnTimetables:issue(timetable)
 		_Com:notify(message, NotificationColor.RED)
 		return
 	end
-	assert(number and track)
-	-- A train whose way back cannot be told is taken to turn around as most do, with a cab change: it is told if it cannot.
-	local runAround = known.canReverse == false
-	local turnaround = ReturnTimetables.getTurnaround(timetable, runAround)
-	local final = timetable.stations[#timetable.stations]
-	local data = ReturnTimetables.mirror(timetable.data, id, final.track, runAround)
-	local start = ReturnTimetables.getStartTime(timetable, turnaround)
-	local sent, reason = track:setTimetable(number, data, string.format("%d:%02d", start.h, start.m), driver)
-	local message = sent and Message("return.goesBack", {train = id, number = number, time = start:str()})
+	assert(next and number and track)
+	local start = next.start
+	local sent, reason = track:setTimetable(number, next.data, start, driver)
+	local message = sent and Message(next.circulation and "return.goesOn" or "return.goesBack", {train = id, number = number, time = start:str()})
 		or Message("return.notTaken", {train = id, reason = tostring(reason)})
 	_Log.write(tostring(message), sent and Severity.INFO or Severity.ERROR)
 	_Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.RED)
@@ -297,12 +338,12 @@ function ReturnTimetables:issue(timetable)
 	end
 end
 
----Issues the return timetables of the timetables with a return (see `ReturnTimetables.hasReturn()`) which have been finished for
----`ISSUE_DELAY` seconds. Called every second.
+---Issues the next timetables of the timetables with one (see `ReturnTimetables.hasNext()`) which have been finished for `ISSUE_DELAY` seconds.
+---Called every second.
 function ReturnTimetables:update()
 	for i, id in ipairs(_Obj:getTimetableList()) do
 		local timetable = _Obj:assertGetTimetable(id)
-		if not self.done[timetable] and timetable:isFinished() and ReturnTimetables.hasReturn(timetable.data) then
+		if not self.done[timetable] and timetable:isFinished() and ReturnTimetables.hasNext(timetable) then
 			if not self.finishedFor[timetable] then
 				-- Before the driver drops the timetable name.
 				local tracker = _Obj.trainTracker

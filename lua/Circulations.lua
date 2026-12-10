@@ -1,0 +1,430 @@
+local Class = require("lua.core.class")
+local Severity = require("lua.core.Utils.LogSeverity")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
+local Timetable = require("lua.core.Timetable")
+local Time = require("lua.core.Time")
+local Message = require("lua.core.Message")
+local TrainWays = require("lua.TrainWays")
+local ServerTimetable = require("lua.ServerTimetable")
+
+---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
+---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
+---the session starts (see `:update()`), from the timetable going on or coming next then, and each timetable finished gives the train the next one
+---(see `ReturnTimetables.getNext()`), at its time from the file.
+---
+---The file: `{"version": 1, "timetables": {<number>: <timetable>}, "circulations": [<circulation>]}`. A timetable is the data of the command `ttd`,
+---with its start: `"09:40"`, or `"06:10+1"` for the given number of days after the first timetable of its circulation. Without the days,
+---a timetable starts on the first day it can after the arrival of the timetable before it.
+---A circulation: `{"id": "EN57-1", "start": <start>, "timetables": [<number>, ...]}`, where the start is the track the train stands on,
+---`{"track": "WWO_It5"}`, also with its trainset, `{"track": ..., "trainset": "trainset ... endtrainset"}`, which the server puts on the tracks
+---then, or an end of the scenery it comes in through, `{"sceneryEnd": "Nmo E_N", "trainset": ...}` (see `EntrySchedule`).
+---The file may also have `"trainsets"`: the trainsets of no circulation, e.g. of a shunting locomotive, put on the tracks when the session starts.
+---@class Circulations : Class
+---@overload fun(): Circulations
+local Circulations = Class:derive("Circulations")
+
+---The shortest time to turn around between two timetables of a circulation, in minutes, see `ReturnTimetables.getTurnaround()`.
+local MIN_LAYOVER = 10
+---After how many seconds without a train on the track of the start of a circulation the client is told, see `:update()`.
+local START_WAIT_LIMIT = 2 * 60
+
+---@alias CirculationStart {track: string?, sceneryEnd: string?, trainset: string?}
+---@alias Circulation {id: string, start: CirculationStart, timetables: string[]}
+---@alias CirculationTimes {start: Time, arrival: Time}[]
+
+---Creates the register, with no timetables.
+function Circulations:new()
+	---The data of each timetable of the file, keyed by its number.
+	---@type table<string, table>
+	self.timetables = {}
+	---The circulations of the file, in its order.
+	---@type Circulation[]
+	self.circulations = {}
+	---The circulation of each timetable and its place there, keyed by the number of the timetable.
+	---@type table<string, {circulation: Circulation, index: integer}>
+	self.byTimetable = {}
+	---The times of the timetables of each circulation, keyed by its ID, once found, see `:getTimes()`.
+	---@type table<string, CirculationTimes>
+	self.times = {}
+	---How each circulation has been started, keyed by its ID, see `:update()`: the timetable it starts with, whether its trainset
+	---has been put on the tracks, since when it has been waited for, whether the client has been told it does not come, and whether it has started.
+	---@type table<string, {index: integer, spawned: boolean, waitingSince: integer?, told: boolean, done: boolean}>
+	self.starts = {}
+	---The trainsets of no circulation, put on the tracks when the session starts, see `:update()`.
+	---@type string[]
+	self.trainsets = {}
+	---Whether those trainsets have been put on the tracks.
+	self.trainsetsSpawned = false
+end
+
+---Returns the path of the file of the timetables of the given project file, e.g. `scenery/luascript/lk2dev_timetables.json`.
+---@param projectPath string The path of the project file, e.g. `scenery/luascript/lk2dev.json`.
+---@return string
+function Circulations.getPath(projectPath)
+	return (projectPath:gsub("%.json$", "")) .. "_timetables.json"
+end
+
+---Reads the start of a timetable: the time of day, and the number of days after the first timetable of its circulation, if given.
+---Returns `nil` if it is not valid.
+---@param text any The start, e.g. `"09:40"` or `"06:10+1"`.
+---@return Time?, integer?
+function Circulations.parseStart(text)
+	if type(text) ~= "string" then
+		return nil
+	end
+	local time, days = text:match("^(%d%d?:%d%d[:%.%d]*)%+?(%d*)$")
+	if not time then
+		return nil
+	end
+	local success, result = pcall(_Time.timeToObj, time)
+	if not success then
+		return nil
+	end
+	return result, days ~= "" and tonumber(days) or nil
+end
+
+---Returns how long the given timetable takes from its start to its arrival at its final station, in seconds.
+---@param data table The timetable data.
+---@return number
+function Circulations.getDuration(data)
+	local total = 0
+	local stations = data.stations or {}
+	for i, station in ipairs(stations) do
+		if i > 1 then
+			total = total + (station.travelTime or 0)
+			if i < #stations then
+				total = total + (station.stopTime or 0)
+			end
+		end
+	end
+	return total * 60
+end
+
+---Loads the file of the timetables of the given project file, if there is one, and checks it (see `:check()`). The client is told
+---what is wrong with it, and how many timetables and circulations it has. The file is written to the log of the session too, so that
+---the session can be replayed (see `SessionRecorder:onProjectFile()`).
+---@param projectPath string The path of the project file.
+function Circulations:load(projectPath)
+	local path = Circulations.getPath(projectPath)
+	local text = _Recorder:onProjectFile(path, _Utils.loadFile(path))
+	self:new()
+	if not text then
+		_Log.write("No timetables file: " .. path, Severity.INFO)
+		return
+	end
+	local success, data = pcall(_Utils.decodeJson, text, path)
+	if not success or type(data) ~= "table" then
+		self:tell(Message("circulations.badFile", {file = path, problem = tostring(data)}))
+		return
+	end
+	self:setData(data)
+	local problems = self:check()
+	for i, problem in ipairs(problems) do
+		self:tell(problem)
+	end
+	local message = Message("circulations.loaded", {timetables = _Utils.tableCountKeys(self.timetables), circulations = #self.circulations})
+	_Log.write(tostring(message), Severity.SUCCESS)
+	_Com:notify(message, NotificationColor.GREEN)
+end
+
+---Tells the client the given problem, and writes it to the log.
+---@private
+---@param message Message The problem.
+function Circulations:tell(message)
+	_Log.write(tostring(message), Severity.ERROR)
+	_Com:notify(message, NotificationColor.RED)
+end
+
+---Takes the timetables and the circulations of the given data of the file.
+---@param data table The data of the file.
+function Circulations:setData(data)
+	self.timetables = type(data.timetables) == "table" and data.timetables or {}
+	self.circulations = type(data.circulations) == "table" and data.circulations or {}
+	self.trainsets = type(data.trainsets) == "table" and data.trainsets or {}
+	self.byTimetable = {}
+	for i, circulation in ipairs(self.circulations) do
+		for j, number in ipairs(type(circulation.timetables) == "table" and circulation.timetables or {}) do
+			self.byTimetable[number] = self.byTimetable[number] or {circulation = circulation, index = j}
+		end
+	end
+end
+
+---Returns what is wrong with the timetables and the circulations: each timetable has a valid start and at least two stations, and its final station
+---or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`); each circulation has a unique ID, timetables of the file which are
+---in no other circulation, each starting at the station where the one before it ends, after a layover of at least `MIN_LAYOVER` minutes, and a start:
+---a track which exists, or an end of the scenery letting the trains in, with a trainset, which a start on a track may have too.
+---@return Message[]
+function Circulations:check()
+	local problems = {}
+	for i, number in ipairs(_Utils.tableGetSortedKeys(self.timetables)) do
+		local data = self.timetables[number]
+		if not Circulations.parseStart(data.start) then
+			table.insert(problems, Message("circulations.badStart", {train = number}))
+		end
+		if type(data.stations) ~= "table" or #data.stations < 2 then
+			table.insert(problems, Message("circulations.noStations", {train = number}))
+		elseif not TrainWays.getTarget(Circulations.preview(number, data)) then
+			table.insert(problems, Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)}))
+		end
+	end
+	local ids, used = {}, {}
+	for i, circulation in ipairs(self.circulations) do
+		local id = tostring(circulation.id)
+		local function problem(message)
+			table.insert(problems, Message("circulations.problem", {circulation = id, problem = message}))
+		end
+		if ids[id] then
+			problem(Message("circulations.idTwice"))
+		end
+		ids[id] = true
+		local numbers = type(circulation.timetables) == "table" and circulation.timetables or {}
+		if #numbers == 0 then
+			problem(Message("circulations.noTimetables"))
+		end
+		for j, number in ipairs(numbers) do
+			if not self.timetables[number] then
+				problem(Message("circulations.unknownTimetable", {train = number}))
+			elseif used[number] then
+				problem(Message("circulations.timetableTwice", {train = number, other = used[number]}))
+			end
+			used[number] = used[number] or id
+		end
+		for j = 2, #numbers do
+			local previous, next = self.timetables[numbers[j - 1]], self.timetables[numbers[j]]
+			local last = previous and type(previous.stations) == "table" and previous.stations[#previous.stations]
+			local first = next and type(next.stations) == "table" and next.stations[1]
+			if last and first and last.name ~= first.name then
+				problem(Message("circulations.notContinuous", {next = numbers[j], station = tostring(first.name), previousEnd = tostring(last.name), previous = numbers[j - 1]}))
+			end
+		end
+		local times = self:findTimes(circulation, nil) or {}
+		for j = 2, #times do
+			local layover = math.floor((times[j].start:getInt() - times[j - 1].arrival:getInt()) / 60)
+			if layover < MIN_LAYOVER then
+				local station = self.timetables[numbers[j]].stations[1].name
+				problem(Message("circulations.shortLayover", {previous = numbers[j - 1], next = numbers[j], station = tostring(station), minutes = layover, needed = MIN_LAYOVER}))
+			end
+		end
+		self:checkStart(circulation, problem)
+	end
+	return problems
+end
+
+---Tells the given function what is wrong with the start of the given circulation, see `:check()`.
+---@private
+---@param circulation Circulation The circulation.
+---@param problem fun(message: Message) Takes a problem.
+function Circulations:checkStart(circulation, problem)
+	local start = type(circulation.start) == "table" and circulation.start or {}
+	if start.trainset ~= nil and (type(start.trainset) ~= "string" or not start.trainset:find("^%s*trainset") or not start.trainset:find("endtrainset%s*$")) then
+		problem(Message("circulations.badTrainset"))
+	end
+	if start.track then
+		if not _Obj:getTrack(start.track) then
+			problem(Message("circulations.unknownTrack", {track = tostring(start.track)}))
+		end
+	elseif start.sceneryEnd then
+		local tile, schematic = self:getSceneryEnd(start.sceneryEnd)
+		if not tile or not schematic or not tile.sceneryEndIn then
+			problem(Message("circulations.unknownSceneryEnd", {["end"] = tostring(start.sceneryEnd)}))
+		elseif not tile.trackID or not tile.sceneryEndSpawnTrack then
+			-- As when the entry is planned, see `EntrySchedule:plan()`.
+			local values = {exit = tostring(tile.warpID), schematic = schematic.shortcut}
+			problem(Message(tile.trackID and "entry.noSpawnTrack" or "entry.noTrackID", values))
+		end
+		if not start.trainset then
+			problem(Message("circulations.noTrainset"))
+		end
+	else
+		problem(Message("circulations.noStart"))
+	end
+end
+
+---Returns the tile of the end of the scenery given as `"<schematic> <exit>"`, e.g. `"Nmo E_N"`, or `nil` if there is no such end.
+---@private
+---@param text string The end of the scenery.
+---@return Tile?, Schematic?
+function Circulations:getSceneryEnd(text)
+	local shortcut, exitID = tostring(text):match("^(%S+)%s+(%S+)$")
+	local schematic = shortcut and _Obj:getSchematic(shortcut)
+	local tile = schematic and schematic.index:getExit(exitID)
+	if not tile or not tile:isSceneryEnd() then
+		return nil
+	end
+	return tile, schematic
+end
+
+---Returns the given timetable of the file as a timetable of CORE, not issued, for planning: e.g. its way (see `TrainWays.getTarget()`).
+---@param number string The number of the timetable.
+---@param data table The timetable data.
+---@return Timetable
+function Circulations.preview(number, data)
+	local preview = Timetable(number)
+	preview:setHeader(data.category, data.name, data.line)
+	for i, station in ipairs(data.stations or {}) do
+		preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
+	end
+	return preview
+end
+
+---Returns the times of the timetables of the given circulation: the start of each one, and its arrival at its final station (see `:getDuration()`).
+---The first one starts on the day nearest to the given time, or on day 0 without one; each next one on the day given by its start, or on the first day
+---it can after the arrival of the timetable before it. Returns `nil` if a timetable of it is not in the file or has no valid start.
+---@private
+---@param circulation Circulation The circulation.
+---@param now Time? The current time.
+---@return CirculationTimes?
+function Circulations:findTimes(circulation, now)
+	local times = {}
+	local firstDay = nil
+	local day = 24 * 3600
+	for i, number in ipairs(type(circulation.timetables) == "table" and circulation.timetables or {}) do
+		local data = self.timetables[number]
+		local timeOfDay, days = Circulations.parseStart(data and data.start)
+		if not data or not timeOfDay then
+			return nil
+		end
+		local start
+		if i == 1 then
+			start = now and ServerTimetable.getStartTimeForDay(timeOfDay, now) or timeOfDay
+			firstDay = math.floor(start:getInt() / day) - (days or 0)
+			start = Time({s = (firstDay + (days or 0)) * day + timeOfDay:getInt()})
+		elseif days then
+			start = Time({s = (firstDay + days) * day + timeOfDay:getInt()})
+		else
+			local arrival = times[i - 1].arrival:getInt()
+			local candidate = math.floor(arrival / day) * day + timeOfDay:getInt()
+			if candidate < arrival then
+				candidate = candidate + day
+			end
+			start = Time({s = candidate})
+		end
+		times[i] = {start = start, arrival = start + Circulations.getDuration(data)}
+	end
+	return times
+end
+
+---Returns the times of the timetables of the given circulation (see `:findTimes()`), found once, from the current time.
+---@param circulation Circulation The circulation.
+---@return CirculationTimes?
+function Circulations:getTimes(circulation)
+	local id = tostring(circulation.id)
+	self.times[id] = self.times[id] or self:findTimes(circulation, _CurrentTime)
+	return self.times[id]
+end
+
+---Returns the timetable which comes after the given one in its circulation: its number, its data, when it starts, and the circulation,
+---or `nil` if there is none.
+---@param timetableID string The number of the timetable.
+---@return {number: string, data: table, start: Time, circulation: string}?
+function Circulations:getNext(timetableID)
+	local place = self.byTimetable[timetableID]
+	local number = place and place.circulation.timetables[place.index + 1]
+	local times = place and self:getTimes(place.circulation)
+	if not number or not times or not self.timetables[number] then
+		return nil
+	end
+	return {number = number, data = self.timetables[number], start = times[place.index + 1].start, circulation = tostring(place.circulation.id)}
+end
+
+---Returns the timetable the given circulation starts with in the session: the first one not finished by now, and of them, for a train standing
+---on a track, the first one starting at the station of that track (see `MapIndex:getStationForTrack()`). Returns `nil` if all are finished.
+---@private
+---@param circulation Circulation The circulation.
+---@param times CirculationTimes The times of its timetables.
+---@return integer?
+function Circulations:pickStart(circulation, times)
+	local now = _CurrentTime:getInt()
+	local station = circulation.start.track and _MapIndex:getStationForTrack(circulation.start.track)
+	local first = nil
+	for i, number in ipairs(circulation.timetables) do
+		if times[i].arrival:getInt() > now then
+			first = first or i
+			local data = self.timetables[number]
+			if not station or data.stations[1].name == station then
+				return i
+			end
+		end
+	end
+	return first
+end
+
+---Starts the circulations once the session runs: from the timetable going on or coming next (see `:pickStart()`). A train coming in through
+---an end of the scenery is planned to (see `EntrySchedule:plan()`). The trainset of a train on a track is put on the tracks, and the train
+---standing there gets its timetable, once its driver is found there (see `Track:setTimetable()`). The client is told once if no train comes there
+---within `START_WAIT_LIMIT` seconds. The trainsets of no circulation are put on the tracks at first. Called every second.
+function Circulations:update()
+	if not _CurrentTime then
+		return
+	end
+	if not self.trainsetsSpawned then
+		self.trainsetsSpawned = true
+		for i, trainset in ipairs(self.trainsets) do
+			_API:spawnTrainset(trainset)
+		end
+	end
+	for i, circulation in ipairs(self.circulations) do
+		local id = tostring(circulation.id)
+		local times = type(circulation.start) == "table" and self:getTimes(circulation) or nil
+		local state = self.starts[id]
+		if times and not state then
+			local index = self:pickStart(circulation, times)
+			state = {index = index or 0, spawned = false, told = false, done = index == nil}
+			self.starts[id] = state
+		end
+		if times and state and not state.done then
+			self:startCirculation(circulation, state, times)
+		end
+	end
+end
+
+---Starts the given circulation, or goes on waiting for its train, see `:update()`.
+---@private
+---@param circulation Circulation The circulation.
+---@param state {index: integer, spawned: boolean, waitingSince: integer?, told: boolean, done: boolean} How it has been started.
+---@param times CirculationTimes The times of its timetables.
+function Circulations:startCirculation(circulation, state, times)
+	local id = tostring(circulation.id)
+	local number = circulation.timetables[state.index]
+	local data = self.timetables[number]
+	local start = times[state.index].start
+	if circulation.start.sceneryEnd then
+		state.done = true
+		local tile, schematic = self:getSceneryEnd(circulation.start.sceneryEnd)
+		local entry, problem = nil, nil
+		if tile and schematic then
+			entry, problem = _Obj.entrySchedule:plan(schematic, tostring(tile.warpID), number, string.format("%d:%02d", start.h, start.m), data)
+		end
+		if entry then
+			entry, problem = _Obj.entrySchedule:setTrainset(circulation.start.trainset)
+		end
+		if not entry then
+			_Obj.entrySchedule:dropPending()
+			self:tell(Message("circulations.problem", {circulation = id, problem = Message("entry.notPlannedOf", {train = number, problem = problem})}))
+		end
+		return
+	end
+	if circulation.start.trainset and not state.spawned then
+		state.spawned = true
+		_API:spawnTrainset(circulation.start.trainset)
+		return
+	end
+	local track = _Obj:getTrack(circulation.start.track)
+	local driver = track and track:findDriver()
+	if not track or not driver then
+		state.waitingSince = state.waitingSince or _CurrentTime:getInt()
+		if not state.told and _CurrentTime:getInt() - state.waitingSince >= START_WAIT_LIMIT then
+			state.told = true
+			self:tell(Message("circulations.problem", {circulation = id, problem = Message("circulations.noTrainOnTrack", {track = tostring(circulation.start.track)})}))
+		end
+		return
+	end
+	state.done = true
+	local given, problem = track:setTimetable(number, data, start, driver)
+	local message = given and Message("circulations.started", {circulation = id, train = number, time = start:str()})
+		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
+	_Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
+	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
+end
+
+return Circulations

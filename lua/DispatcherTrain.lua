@@ -953,7 +953,7 @@ function DispatcherTrain:dispatchStep()
         local timetable = self.timetable --[[@as ServerTimetable]]
         if self.cannotGoOn then
             self:setStatus(TrainWaitReason.CANNOT_GO_ON, self.cannotGoOn)
-        elseif ReturnTimetables.hasReturn(timetable.data) and timetable:isFinished() and not _Obj.returnTimetables:isDone(timetable) then
+        elseif ReturnTimetables.hasNext(timetable) and timetable:isFinished() and not _Obj.returnTimetables:isDone(timetable) then
             self:setStatus(TrainWaitReason.RETURN_PENDING, nil, ReturnTimetables.predictStart(timetable))
         else
             self:setStatus(TrainWaitReason.ROUTES_SET)
@@ -1799,7 +1799,7 @@ function DispatcherTrain:getWayLeaving()
             return nil
         end
         local final = self.steps[#self.steps]
-        if not (final.entry and final.tile.trackID and ReturnTimetables.hasReturn(timetable.data)) or _Obj.returnTimetables:isDone(timetable) then
+        if not (final.entry and final.tile.trackID and ReturnTimetables.hasNext(timetable)) or _Obj.returnTimetables:isDone(timetable) then
             return nil
         end
         local exitID = self:getReturnExit()
@@ -2284,7 +2284,7 @@ function DispatcherTrain:getRemovalReason()
     if timetable:isFinished() then
         -- A train which turns around here stays until it gets its return timetable, so that its way out is not taken meanwhile,
         -- see `:getTrainLeavingFirst()`.
-        if ReturnTimetables.hasReturn(timetable.data) and not _Obj.returnTimetables:isDone(timetable) and self:isOnSchematic() then
+        if ReturnTimetables.hasNext(timetable) and not _Obj.returnTimetables:isDone(timetable) and self:isOnSchematic() then
             return nil
         end
         return Message("removal.finished"), false

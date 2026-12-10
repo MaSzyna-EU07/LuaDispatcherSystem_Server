@@ -1,0 +1,235 @@
+-- The circulations of the trains, known ahead (`Circulations`): the file of the timetables checked, the circulations started when the session starts,
+-- and each timetable finished giving the train the next one of its circulation, at its time from the file.
+local T = dofile("tests/helper.lua")
+---@diagnostic disable: invisible
+require("lua.main_utils")
+_Utils = require("lua.core.utils")
+_Time = require("lua.core.Utils.TimeUtils")
+local Time = require("lua.core.Time")
+_CurrentTime = Time.hm(9, 0)
+local logs = {}
+_Log = {write = function(text) table.insert(logs, text) end}
+
+local notifications, given, spawned = {}, {}, {}
+_API = setmetatable({
+	canSetTimetableText = function() return true end,
+	vehicleSetTimetable = function(_, vehicle, text) table.insert(given, text) return true end,
+	trainGetName = function(_, vehicle) return vehicle.timetable end,
+	spawnTrainset = function(_, trainset) table.insert(spawned, trainset) return true end,
+}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
+_Recorder = {onProjectFile = function(_, path, contents) return contents end}
+function _CreateLoopEvent() end
+function _CreateCallback() end
+local Objects = require("lua.Objects")
+local Circulations = require("lua.Circulations")
+local ReturnTimetables = require("lua.ReturnTimetables")
+local TrainWays = require("lua.TrainWays")
+-- The stations are on no map here: each timetable is taken to have its way, unless a test says otherwise.
+---@diagnostic disable-next-line: duplicate-set-field
+TrainWays.getTarget = function() return {} end
+_MapIndex = {getStationForTrack = function(_, trackID) return ({TA = "A", TD = "D"})[trackID] end}
+
+---Returns the data of a timetable from A to D, or from D to A, of 20 minutes, starting at the given time.
+local function timetable(start, back)
+	local a, d = {name = "A", track = "1", speed = 100}, {name = "D", track = "2", travelTime = 20}
+	if back then
+		a, d = {name = "D", track = "2", speed = 100}, {name = "A", track = "1", travelTime = 20}
+	end
+	return {start = start, category = "R", stations = {a, d}}
+end
+
+---Returns the data of a file with the timetables R1 (A-D at 09:40), R2 (D-A at 10:10), R3 (A-D at 06:00 the next day, without the day given),
+---and the circulation C1 of them, starting on the track TA.
+local function file()
+	return {version = 1, timetables = {R1 = timetable("09:40"), R2 = timetable("10:10", true), R3 = timetable("06:00")},
+		circulations = {{id = "C1", start = {track = "TA"}, timetables = {"R1", "R2", "R3"}}}}
+end
+
+---Loads the given file of the timetables into a new register, on the tracks TA and TD.
+local function load(data)
+	notifications, given, spawned, logs = {}, {}, {}, {}
+	_Obj = Objects()
+	_Obj:addTrack("TA")
+	_Obj:addTrack("TD")
+	local circulations = _Obj.circulations
+	circulations:setData(data)
+	return circulations
+end
+
+T.test("a start is the time of day, maybe with the days after the first timetable, and a timetable takes the travel and stop times of its stations", function()
+	local time, days = Circulations.parseStart("06:10+1")
+	assert(time and time:str() == "06:10" and days == 1)
+	time, days = Circulations.parseStart("9:40")
+	assert(time and time:str() == "09:40" and days == nil)
+	assert(Circulations.parseStart("soon") == nil and Circulations.parseStart(940) == nil)
+	assert(Circulations.getDuration({stations = {{name = "A"}, {name = "B", travelTime = 6, stopTime = 1}, {name = "C", travelTime = 4, stopTime = 2}}}) == 11 * 60, "no stop at the final station")
+	assert(Circulations.getPath("scenery/luascript/lk2dev.json") == "scenery/luascript/lk2dev_timetables.json")
+end)
+
+T.test("each timetable starts after the one before it, on the next day if its time has passed, or on the day given", function()
+	local circulations = load(file())
+	_CurrentTime = Time.hm(9, 0)
+	local times = assert(circulations:findTimes(circulations.circulations[1], _CurrentTime))
+	assert(times[1].start == Time.hm(9, 40) and times[1].arrival == Time.hm(10, 0))
+	assert(times[2].start == Time.hm(10, 10), "the same day")
+	assert(times[3].start == Time.dhms(1, 6, 0, 0), "06:00 has passed: the next day")
+	local data = file()
+	data.timetables.R2.start = "10:10+1"
+	times = assert(load(data):findTimes(data.circulations[1], _CurrentTime))
+	assert(times[2].start == Time.dhms(1, 10, 10, 0) and times[3].start == Time.dhms(2, 6, 0, 0), "a day given")
+end)
+
+T.test("the file is checked: the timetables, the circulations, their chains of stations, their layovers and their starts", function()
+	assert(#load(file()):check() == 0, "a good file")
+	local data = file()
+	data.timetables.R4 = {start = "later", stations = {{name = "A"}}}
+	data.timetables.R2.stations[1].name = "X"
+	-- R2 arrives at A at 10:30.
+	data.timetables.R3.start = "10:35"
+	table.insert(data.circulations, {id = "C1", start = {sceneryEnd = "Nowhere E"}, timetables = {"R1", "R9"}})
+	local texts = {}
+	for i, problem in ipairs(load(data):check()) do
+		table.insert(texts, tostring(problem))
+	end
+	local all = table.concat(texts, "\n")
+	for _, expected in ipairs({
+		"Timetable R4 has no valid start time",
+		"Timetable R4 has fewer than two stations",
+		"Circulation C1: timetable R2 starts at X, not at D, where R1 ends",
+		"Circulation C1: the layover between R2 and R3 at A lasts 5 min, shorter than a cab change (10 min)",
+		"Circulation C1: its ID is used twice",
+		"Circulation C1: timetable R1 is in circulation C1 too",
+		"Circulation C1: timetable R9 is not in the file",
+		"Circulation C1: Nowhere E of its start is not an end of the scenery letting the trains in",
+		"Circulation C1: its start through an end of the scenery needs a trainset (`trainset`)",
+	}) do
+		assert(all:find(expected, 1, true), "missing: " .. expected .. "\n" .. all)
+	end
+	data = file()
+	data.circulations[1].start = {track = "NoSuchTrack", trainset = "trainset broken"}
+	all = ""
+	for i, problem in ipairs(load(data):check()) do
+		all = all .. tostring(problem) .. "\n"
+	end
+	assert(all:find("track NoSuchTrack of its start does not exist", 1, true) and all:find("must start with `trainset`", 1, true), all)
+	-- An end of the scenery without the track ID behind it, as when the entry is planned.
+	data = file()
+	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset x endtrainset"}
+	local circulations = load(data)
+	---@diagnostic disable-next-line: duplicate-set-field
+	circulations.getSceneryEnd = function() return {warpID = "W", sceneryEndIn = true, sceneryEndSpawnTrack = "x"}, {shortcut = "E"} end
+	all = ""
+	for i, problem in ipairs(circulations:check()) do
+		all = all .. tostring(problem) .. "\n"
+	end
+	assert(all:find("end of the scenery W on schematic E has no track ID", 1, true), all)
+end)
+
+---Puts a train with a driver, without a timetable yet, on the given track.
+local function putTrain(trackID)
+	local track = _Obj:assertGetTrack(trackID)
+	track.vehicles[{timetable = "none"}] = 1
+	track.occupied = true
+end
+
+T.test("a circulation on a track starts once its train is there, its trainset put on the tracks first, and the client is told if it does not come", function()
+	local data = file()
+	data.circulations[1].start.trainset = "trainset none TA 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"
+	local circulations = load(data)
+	_CurrentTime = Time.hm(9, 0)
+	circulations:update()
+	assert(#spawned == 1 and #given == 0, "the trainset put on the tracks")
+	circulations:update()
+	assert(#spawned == 1, "once")
+	_CurrentTime = Time.hm(9, 3)
+	circulations:update()
+	assert(notifications[#notifications] == "Circulation C1: no train with a driver has come onto track TA of its start", tostring(notifications[#notifications]))
+	putTrain("TA")
+	circulations:update()
+	assert(#given == 1 and _Obj:getTimetable("R1") and _Obj:getTimetable("R1").stations[1].departure == Time.hm(9, 40))
+	assert(notifications[#notifications] == "Circulation C1 starts with R1 at 09:40", tostring(notifications[#notifications]))
+end)
+
+T.test("the trainsets of no circulation are put on the tracks once when the session starts", function()
+	local data = file()
+	data.trainsets = {"trainset none T1 0 0 node -1 0 sm42 dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}
+	local circulations = load(data)
+	_CurrentTime = Time.hm(9, 0)
+	circulations:update()
+	circulations:update()
+	assert(#spawned == 1 and spawned[1]:find("sm42", 1, true))
+end)
+
+T.test("a circulation starting when the session runs starts from the timetable going on or coming next, at the station of its track", function()
+	-- At 10:05, R1 has finished: R2 starts at D, but the train stands on TA, at A: R3 the next day.
+	local circulations = load(file())
+	_CurrentTime = Time.hm(10, 5)
+	circulations:update()
+	assert(circulations.starts.C1.index == 3, tostring(circulations.starts.C1.index))
+	-- On TD, at D: R2.
+	local data = file()
+	data.circulations[1].start.track = "TD"
+	circulations = load(data)
+	circulations:update()
+	assert(circulations.starts.C1.index == 2)
+	putTrain("TD")
+	circulations:update()
+	assert(_Obj:getTimetable("R2") and _Obj:getTimetable("R1") == nil)
+end)
+
+T.test("a circulation starting through an end of the scenery is planned to come in there", function()
+	local data = file()
+	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset none X 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}
+	local circulations = load(data)
+	local planned = {}
+	---@diagnostic disable-next-line: duplicate-set-field
+	circulations.getSceneryEnd = function() return {warpID = "W", sceneryEndIn = true}, {shortcut = "E"} end
+	_Obj.entrySchedule.plan = function(_, schematic, exitID, number, startTime) table.insert(planned, string.format("%s %s %s %s", schematic.shortcut, exitID, number, startTime)) return {} end
+	_Obj.entrySchedule.setTrainset = function(_, trainset) table.insert(planned, trainset:sub(1, 8)) return {} end
+	_CurrentTime = Time.hm(9, 0)
+	circulations:update()
+	assert(table.concat(planned, "|") == "E W R1 9:40|trainset", table.concat(planned, "|"))
+	circulations:update()
+	assert(#planned == 2, "once")
+end)
+
+T.test("a timetable finished gets the next one of its circulation at its time, or once the train has turned around, instead of its mirror", function()
+	local circulations = load(file())
+	_CurrentTime = Time.hm(9, 0)
+	local r1 = _Obj:addTimetable("R1", file().timetables.R1, Time.hm(9, 40))
+	r1["return"] = nil
+	assert(ReturnTimetables.hasNext(r1))
+	local next = assert(ReturnTimetables.getNext(r1, false))
+	assert(next.number == "R2" and next.start == Time.hm(10, 10) and next.circulation == "C1")
+	-- A run-around takes 20 minutes from the arrival at 10:00, so R2 leaves at 10:20.
+	next = assert(ReturnTimetables.getNext(r1, true))
+	assert(next.start == Time.hm(10, 20) and next.data.stations[1].runAround == true and circulations.timetables.R2.stations[1].runAround == nil)
+	assert(ReturnTimetables.preview(r1).id == "R2")
+	-- The last timetable of the circulation has none, and a timetable of no circulation has its mirror only with the field `"return"`.
+	local r3 = _Obj:addTimetable("R3", file().timetables.R3, Time.dhms(1, 6, 0, 0))
+	assert(not ReturnTimetables.hasNext(r3))
+	local other = _Obj:addTimetable("X1", {category = "R", ["return"] = true, stations = timetable("09:00").stations}, "09:00")
+	assert(ReturnTimetables.getNext(other, false).number == "X0")
+end)
+
+T.test("the train of a finished timetable is given the next one of its circulation, and the client is told it goes on", function()
+	load(file())
+	_CurrentTime = Time.hm(9, 40)
+	local r1 = _Obj:addTimetable("R1", file().timetables.R1, Time.hm(9, 40))
+	_CurrentTime = Time.hm(10, 0)
+	r1.stations[2].arrivalAct = _CurrentTime
+	r1.stationTrackID = "TD"
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.findDriverVehicle = function() return {} end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.canReverse = function() return true end
+	for i = 1, ReturnTimetables.ISSUE_DELAY do
+		_Obj:updateReturnTimetables()
+	end
+	local r2 = assert(_Obj:getTimetable("R2"), "issued")
+	assert(r2.stations[1].departure == Time.hm(10, 10))
+	assert(notifications[#notifications] == "Train R1 goes on as R2 at 10:10", tostring(notifications[#notifications]))
+end)
+
+T.finish()

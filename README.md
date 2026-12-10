@@ -106,6 +106,28 @@ But assuming it works, you can now control stuff from the client app. Probably.
 
 blah blah
 
+# Timetables and circulations
+
+The timetables of a project and the circulations of its trains can be written ahead in a file next to the project file, e.g. `lk2dev_timetables.json` next to `lk2dev.json`. The client copies it to the simulator together with the project, and the server reads it when the session starts:
+
+```json
+{
+  "version": 1,
+  "timetables": {
+    "ROJ11899": {"start": "09:40", "line": "S2", "stations": [...]},
+    "ROJ10898": {"start": "10:08", "line": "S2", "stations": [...]}
+  },
+  "circulations": [
+    {"id": "EN57-1", "start": {"track": "WWO_It5", "trainset": "trainset ... endtrainset"}, "timetables": ["ROJ11899", "ROJ10898"]}
+  ],
+  "trainsets": ["trainset ... endtrainset"]
+}
+```
+
+A timetable is the data of the command `ttd` with its start time; `"06:10+1"` starts the given number of days after the first timetable of its circulation, and without the days a timetable starts on the first day it can after the arrival of the one before it. A circulation starts on a track, where the train stands or where its trainset is put, or at an end of the scenery (`{"sceneryEnd": "Nmo E_N", "trainset": ...}`), from the timetable going on or coming next when the session starts. Each timetable finished gives the train the next one of its circulation at its time; the mirror of the field `"return"` is only for the trains of no circulation. `"trainsets"` are put on the tracks when the session starts too, e.g. a shunting locomotive. The server tells the client what is wrong with the file.
+
+`luajit tools/commands_to_timetables.lua <commands.txt> [lk2dev_timetables.json]` turns a block of commands pasted into the client (`st`, `ttd`, `spe`) into the skeleton of such a file: each timetable in a circulation of its own, with the trainset given right before it. The chains of the circulations are then written by hand.
+
 # Tests
 
 The tests run in plain LuaJIT, without the simulator: the parts of MaSzyna they need are replaced with stand-ins. Run them from the repository root:

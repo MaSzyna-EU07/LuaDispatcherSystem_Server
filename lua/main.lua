@@ -58,6 +58,8 @@ function _Init(scenario, filename)
 
 	-- Create schematics and load their data.
 	_LoadSchematics()
+	-- The timetables and the circulations known ahead, once, as their trains are put on the tracks when the session starts.
+	_Obj.circulations:load(_Filename:sub(1, _Filename:len() - 5) .. ".json")
 
 	_CreateLoopEvent("loop", _TryLoop, 1)
 	_API:eventCreate("onstart_lua", 0.1, 0, function() _DoCallback("start") end)

@@ -10,6 +10,7 @@ local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
+local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
 local SetRoutes = require("lua.SetRoutes")
 local EntrySchedule = require("lua.EntrySchedule")
@@ -55,6 +56,8 @@ function Objects:new()
     self.trainLights = TrainLights()
     ---The return timetables of the trains which turn around at their final stations, see `ReturnTimetables`.
     self.returnTimetables = ReturnTimetables()
+    ---The timetables of the project and the circulations of the trains, known ahead, see `Circulations`.
+    self.circulations = Circulations()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -151,7 +154,7 @@ end
 ---Returns the created object.
 ---@param id string The timetable ID (its full name).
 ---@param data table The timetable data.
----@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
+---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
     local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
@@ -481,8 +484,10 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
     _Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
 end
 
----Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`. Called every second.
+---Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`, and starts the circulations,
+---see `Circulations:update()`. Called every second.
 function Objects:updateReturnTimetables()
+    self.circulations:update()
     self.returnTimetables:update()
 end
 

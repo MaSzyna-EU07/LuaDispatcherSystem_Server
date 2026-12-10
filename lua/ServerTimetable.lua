@@ -3,13 +3,14 @@ local Timetable = require("lua.core.Timetable")
 ---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
 ---exports itself to the simulator and keeps the client up to date.
 ---@class ServerTimetable : Timetable
----@overload fun(id: string, data: table, startTime: string): ServerTimetable
+---@overload fun(id: string, data: table, startTime: string|Time): ServerTimetable
 local ServerTimetable = Timetable:derive("ServerTimetable")
 
 ---Creates a new Timetable from the timetable data and sends it to the client.
 ---@param id string Timetable ID (train number).
 ---@param data table Timetable data.
----@param startTime string The starting timetable time, e.g. `"10:30"`. Fractions are allowed, like `"10:30.5"`.
+---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, on the day nearest to the current time (see `getStartTimeForDay()`).
+---Fractions are allowed, like `"10:30.5"`. A time with its day, e.g. of a timetable of a circulation (see `Circulations`), is taken as it is.
 function ServerTimetable:new(id, data, startTime)
     Timetable.new(self, id)
     ---The track of the current station the front of the train has last been on.
@@ -26,11 +27,11 @@ function ServerTimetable:new(id, data, startTime)
     ---The timetable data it has been made of, as for the command `ttd`, e.g. for its return timetable (see `ReturnTimetables`).
     ---@type table
     self.data = data
-    _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, startTime))
+    _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, tostring(startTime)))
     self:setHeader(data.category, data.name, data.line)
 
     -- Generate actual data.
-    local time = ServerTimetable.getStartTimeForDay(_Time.timeToObj(startTime), _CurrentTime)
+    local time = type(startTime) == "table" and startTime or ServerTimetable.getStartTimeForDay(_Time.timeToObj(startTime --[[@as string]]), _CurrentTime)
     for i, stationData in ipairs(data.stations) do
         ---@type TimetableEntry
         local station = {

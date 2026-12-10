@@ -161,7 +161,7 @@ T.test("the recorded session has the inputs: events and their ends, answers of t
 	assert(counts[Op.SCENERY_SCRIPT_RESUMED] == 1 and counts[Op.CLIENT_COMMAND] == 6 and counts[Op.SET_RANDOM_SEED] == 2)
 	assert(counts[Op.SCENERY_CALLBACK] == bells and counts[Op.SCENERY_CALLBACK_END] == bells, "the callbacks of the scenery: " .. tostring(counts[Op.SCENERY_CALLBACK]))
 	assert(counts[Op.WRITE_SIM_FILE] == 2, "the timetables of IC1 and TMS1")
-	assert(counts[Op.SIM_PROJECT_FILE] == 2, "the project file, when the server has started and when the station has been loaded again")
+	assert(counts[Op.SIM_PROJECT_FILE] == 3, "the project file, when the server has started and when the station has been loaded again, and the file of the timetables, none here")
 	assert((counts[Op.SIM_VEHICLE_NAME] or 0) >= 3, "the names of the locomotive (none, then IC1) and of the wagon")
 	assert(counts[Op.SIM_VEHICLE_SCENERY_NAME] == 1, "the name of the locomotive in the scenery, once, and none for the wagon: " .. tostring(counts[Op.SIM_VEHICLE_SCENERY_NAME]))
 	local logText = table.concat(live.sim.logLines, "\n")
