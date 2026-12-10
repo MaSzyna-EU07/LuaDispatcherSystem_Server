@@ -580,15 +580,17 @@ end
 ---The time it needs to come is counted as for overtaking, see `Overtaking.getRunningTime()`.
 ---@private
 ---@param trackID string The track ID.
+---@param schematic Schematic? The schematic of the track, if it is not the one of this train, e.g. of the station ahead (see `:findWaitingRoomAhead()`).
 ---@return string?
-function DispatcherTrain:getTrainNeedingTrack(trackID)
-    local dispatcher = self.schematic.dispatcher
+function DispatcherTrain:getTrainNeedingTrack(trackID, schematic)
+    schematic = schematic or self.schematic
+    local dispatcher = schematic.dispatcher
     for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
         if id ~= self.timetable.id and dispatcher.trains[id]:willGoOver(trackID) then
             return id
         end
     end
-    local index = self.schematic.index
+    local index = schematic.index
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(index.exits)) do
         for j, exitOut in ipairs(_Utils.tableGetSortedKeys(index.exits)) do
             local info = index:getRoutingInfo(exitIn, exitOut)
@@ -596,7 +598,7 @@ function DispatcherTrain:getTrainNeedingTrack(trackID)
                 for k, id in ipairs(_Obj:getTimetableList()) do
                     if id ~= self.timetable.id then
                         local other = _Obj:assertGetTimetable(id)
-                        local way = TrainWays.getWayThrough(other, self.schematic, exitIn, exitOut)
+                        local way = TrainWays.getWayThrough(other, schematic, exitIn, exitOut)
                         if way and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
                             return id
                         end
@@ -1069,13 +1071,13 @@ function DispatcherTrain:letOntoLine(exitTile)
         end
         return true
     end
-    local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
-    if not blockade or not direction then
-        return true
-    end
     local problem = self:waitForLine(exitTile)
     if problem then
         return false, problem
+    end
+    local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
+    if not blockade or not direction then
+        return true
     end
     return _Obj.lineTraffic:letIn(blockade, direction, self.timetable.id, self.timetable:getPriority(), self.timetable:getMaxSpeed())
 end
@@ -1084,21 +1086,106 @@ end
 ---also while its way to the exit is taken, e.g. by a train coming the other way along the line, so that it is waited for at the other end.
 ---Returns why it could not go even if it was let onto the line, or `nil` if it could: on a blockade used both ways
 ---(see `LineTraffic:isUsedBothWays()`), or going the other way than forward on it, the station at the other end must have a track for it
----(see `:findRoomBehindLine()`). A train which could not go does not keep the trains from the other end waiting, as one of them leaving
----may make the room for it. Nothing is noted for an exit without a blockade behind it.
+---(see `:findRoomBehindLine()`), and the next station must have a place for it to wait on if it is to wait there for its way out of it
+---(see `:findWaitingRoomAhead()`), also behind an exit without a blockade. A train which could not go does not keep the trains from the other
+---end waiting, as one of them leaving may make the room for it. Nothing is noted for an exit without a blockade behind it.
 ---@private
 ---@param exitTile Tile The exit tile.
 ---@return string?
 function DispatcherTrain:waitForLine(exitTile)
     local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
-    if not blockade or not direction then
+    local traffic = _Obj.lineTraffic
+    local problem = nil
+    if blockade and direction and (direction ~= BlockadeDirection.FORWARD or traffic:isUsedBothWays(blockade)) then
+        problem = self:findRoomBehindLine(exitTile, blockade, direction)
+    end
+    problem = problem or self:findWaitingRoomAhead(exitTile)
+    if blockade and direction then
+        traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil, self.timetable:getMaxSpeed())
+    end
+    return problem
+end
+
+---Returns why the next station on the way of this train behind the given exit, where it does not end its run, has no place for it to wait
+---on for its way out of it, as it cannot go onto the blockade behind that way out now (see `LineTraffic:canEnter()`), e.g. as the track
+---is closed or a train goes the other way on it. Returns `nil` if it has one, or if the train does not have to wait there. The station is
+---the first one on the way of this train behind the exit where routes are set (see `TrainWays.getMapPath()`). The places are the tracks of it
+---which can be reached from its entrance and lead to its way out, and which are clear or will be cleared (see `:willBeCleared()`), as in
+---`:mayWaitAt()`: for a train which stops there, the tracks of its station (only the ones with a platform if it stops at a platform),
+---and for the other ones, the tracks with no reason not to wait long on (see `:getWaitingProblem()`). Each other train coming to that station
+---which leaves it through the same way out takes one (see `Dispatcher.trains`). The train is noted as waiting for that blockade, but not
+---ready, so that it does not keep the trains from its other end waiting (see `LineTraffic:noteRequest()`).
+---@private
+---@param exitTile Tile The exit tile.
+---@return string?
+function DispatcherTrain:findWaitingRoomAhead(exitTile)
+    local destination = exitTile:getWarpDestination()
+    local path = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
+    local node = nil
+    for i, pathNode in ipairs(path or {}) do
+        if pathNode.schematic.index.hasControllableSemaphores then
+            node = pathNode
+            break
+        end
+    end
+    if not node then
         return nil
     end
+    local index = node.schematic.index
+    local entrance = node.exitIn and index:getExit(node.exitIn)
+    local wayOut = node.exitOut and index:getExit(node.exitOut)
+    if not entrance or not wayOut or wayOut:isSceneryEnd() or not wayOut.trackID then
+        return nil
+    end
+    local blockade, direction = _MapIndex:getBlockadeEntry(wayOut.trackID)
     local traffic = _Obj.lineTraffic
-    local bothWays = direction ~= BlockadeDirection.FORWARD or traffic:isUsedBothWays(blockade)
-    local problem = bothWays and self:findRoomBehindLine(exitTile, blockade, direction) or nil
-    traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil, self.timetable:getMaxSpeed())
-    return problem
+    if not blockade or not direction or traffic:canEnter(blockade, direction) then
+        return nil
+    end
+    traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), false, self.timetable:getMaxSpeed())
+    local otherWay = direction == BlockadeDirection.FORWARD and BlockadeDirection.BACKWARD or BlockadeDirection.FORWARD
+    local free, shown = 0, nil
+    for i, name in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
+        local station = index.stations[name]
+        local stops = self:stopsAt(name)
+        local needsPlatform = stops and self:stopsAtPlatform(name, station)
+        shown = shown or name
+        for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+            local tile = station.tracks[trackName]
+            local track = tile:getTrack()
+            if track and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile)
+                and (stops or not self:getWaitingProblem(tile.trackID, node.schematic))
+                and (track:isClear() or self:willBeCleared(track, node.schematic, blockade, otherWay))
+                and node.schematic:doesPathExist({entrance, tile, wayOut}, PathMode.TRAIN) then
+                free = free + 1
+            end
+        end
+    end
+    local coming = 0
+    for i, id in ipairs(_Utils.tableGetSortedKeys(node.schematic.dispatcher.trains)) do
+        local train = node.schematic.dispatcher.trains[id]
+        local last = train.steps[#train.steps]
+        if id ~= self.timetable.id and not train.entered and last and last.tile.warpID == node.exitOut then
+            coming = coming + 1
+        end
+    end
+    if free > coming then
+        return nil
+    end
+    return string.format("station %s has no track to wait on for blockade %s (%d free, %d trains on their way there)", tostring(shown), blockade.id, free, coming)
+end
+
+---Returns whether this train stops at the given station, which it has not left yet: for some time, or as its final station.
+---@private
+---@param name string The station name.
+---@return boolean
+function DispatcherTrain:stopsAt(name)
+    for i, entry in ipairs(self.timetable.stations) do
+        if entry.name == name and not entry.departureAct then
+            return entry.arrival ~= nil and (entry.departure == nil or entry.departure ~= entry.arrival)
+        end
+    end
+    return false
 end
 
 ---Returns why the station at the other end of the given blockade, which this train goes onto through the given exit the given way,
@@ -1682,26 +1769,28 @@ end
 ---train will need it soon (see `:getTrainNeedingTrack()`, `Timetable:getPriority()`), or this train carries no passengers and the track has a platform.
 ---@private
 ---@param trackID string The track ID.
+---@param schematic Schematic? The schematic of the track, if it is not the one of this train.
 ---@return string?
-function DispatcherTrain:getWaitingProblem(trackID)
+function DispatcherTrain:getWaitingProblem(trackID, schematic)
     local priority = self.timetable:getPriority()
-    local other = self:getTrainNeedingTrack(trackID)
+    local other = self:getTrainNeedingTrack(trackID, schematic)
     local otherTimetable = other and _Obj:getTimetable(other)
     if other and (not otherTimetable or otherTimetable:getPriority() > priority) then
         return string.format("is needed by %s", other)
     end
-    if priority < PASSENGER_PRIORITY and self:hasPlatform(trackID) then
+    if priority < PASSENGER_PRIORITY and self:hasPlatform(trackID, schematic) then
         return "has a platform"
     end
     return nil
 end
 
----Returns whether the given track is a track of a station of this schematic with a platform.
+---Returns whether the given track is a track of a station with a platform.
 ---@private
 ---@param trackID string The track ID.
+---@param schematic Schematic? The schematic of the track, if it is not the one of this train.
 ---@return boolean
-function DispatcherTrain:hasPlatform(trackID)
-    for name, station in pairs(self.schematic.index.stations) do
+function DispatcherTrain:hasPlatform(trackID, schematic)
+    for name, station in pairs((schematic or self.schematic).index.stations) do
         for trackName, tile in pairs(station.tracks) do
             if tile.trackID == trackID and station.platforms[trackName] then
                 return true

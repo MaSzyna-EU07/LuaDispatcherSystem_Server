@@ -3,6 +3,9 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local DispatcherTrain = require("lua.DispatcherTrain")
+-- Whether the next station has a place to wait on is tested in `test_waiting_room_ahead.lua`.
+---@diagnostic disable-next-line: duplicate-set-field, invisible
+DispatcherTrain.findWaitingRoomAhead = function() return nil end
 local TrainTracker = require("lua.TrainTracker")
 
 -- Station X with track 1 (st1), the way out (exitE) starting from S_back, behind the train, which faces S_ahead.

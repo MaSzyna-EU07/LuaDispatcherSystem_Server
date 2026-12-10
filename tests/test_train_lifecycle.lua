@@ -5,6 +5,9 @@ require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Dispatcher = require("lua.Dispatcher")
 local DispatcherTrain = require("lua.DispatcherTrain")
+-- Whether the next station has a place to wait on is tested in `test_waiting_room_ahead.lua`.
+---@diagnostic disable-next-line: duplicate-set-field, invisible
+DispatcherTrain.findWaitingRoomAhead = function() return nil end
 
 -- A schematic with two exits (W, E) and one station track between them: exitW -> st1 -> exitE.
 local tracks, timetables, semaphores, approaching, notifications = {}, {}, {}, {}, {}
