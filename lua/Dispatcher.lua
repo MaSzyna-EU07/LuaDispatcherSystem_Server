@@ -91,6 +91,12 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
             -- A free switch, the end of the tracks, or a switch on a track which has been passed already.
             return nil
         end
+        if Dispatcher.meetsSwitchSetOtherWay(foundTile, follower.direction) then
+            -- The track has a switch set the other way, e.g. for the route of a train going out through another exit, which stands on it:
+            -- no train comes from there through this exit. The follower stops at such a switch only when it leaves it, so the train on it
+            -- would be taken for one approaching.
+            return nil
+        end
         local timetableIDs = _Obj.trainTracker:getTrainsOnTrack(track)
         if #timetableIDs == 0 then
             -- Only vehicles without a timetable (`"none"`), and no train they could belong to.
@@ -123,6 +129,28 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         end
         passed[track.id] = true
     end
+end
+
+---Returns whether the scan of an exit, which has come onto the track of the given tile going the given way, meets a switch of that track
+---set the other way, going on along it: one which leads it off to another track than the one it has come from.
+---@param tile Tile The tile the scan has come onto.
+---@param direction integer The way the scan goes, see `DirUtils.DIRS`.
+---@return boolean
+function Dispatcher.meetsSwitchSetOtherWay(tile, direction)
+    local follower = TrackFollower(tile, direction)
+    for i = 1, 1000 do
+        local current = follower:getTile()
+        if current.trackID ~= tile.trackID then
+            return false
+        end
+        if current:isSwitch() and not current:hasTraversibleTrackInDirection(_Dir.invertDir(follower.direction)) then
+            return true
+        end
+        if not follower:step() then
+            return false
+        end
+    end
+    return false
 end
 
 ---Returns `true` if the given train, found by the scan of an exit, is leaving through that exit instead of approaching it.

@@ -113,6 +113,35 @@ T.test("a train which ends its run on the schematic is registered there", functi
 	assert(st.dispatcher.trains.IC2 and st.dispatcher.trains.IC2.approachExit == "E")
 end)
 
+T.test("a train on a track whose switch is set the other way is not taken for one coming through the exit", function()
+	setup()
+	local st, le = _Obj:assertGetSchematic("ST"), _Obj:assertGetSchematic("LE")
+	-- The scan of the exit W of the line LE looks into the station: through W2 onto track 2, as the route of another train is set there,
+	-- and to TW1 through its curve, onto W1 from its leg to track 2. X1 stands on TW1, whose switch W1 leads to track 1 or 2.
+	local w1, w2 = st:assertGetTile(4, 2), st:assertGetTile(11, 2)
+	for _, state in ipairs({true, false}) do
+		_Obj:assertGetSwitch("W2").state = state
+		if w2:hasTraversibleTrackInDirection(8) then
+			break
+		end
+	end
+	assert(w2:hasTraversibleTrackInDirection(8), "W2 leads to track 2")
+	_Obj:assertGetTrack("TW2").reserved = true
+	occupy("TW1", "X1")
+	_Obj.trainTracker.heads.X1 = {track = "TW1", from = "SA"}
+	-- W1 leads to track 1: X1 goes there, and not out through E.
+	_Obj:assertGetSwitch("W1").state = not _Obj:assertGetSwitch("W1").state
+	if w1:hasTraversibleTrackInDirection(2) then
+		_Obj:assertGetSwitch("W1").state = not _Obj:assertGetSwitch("W1").state
+	end
+	assert(not w1:hasTraversibleTrackInDirection(2))
+	local exitW = le.index:assertGetExit("W")
+	assert(le.dispatcher:getApproachingTrainTimetableForExit(exitW) == nil, tostring(le.dispatcher:getApproachingTrainTimetableForExit(exitW)))
+	-- W1 leads to track 2: X1 comes towards the exit.
+	_Obj:assertGetSwitch("W1").state = not _Obj:assertGetSwitch("W1").state
+	assert(le.dispatcher:getApproachingTrainTimetableForExit(exitW) == "X1")
+end)
+
 ---Puts the front of a train on a track, having come from another one.
 local function place(timetableID, track, from)
 	_Obj.trainTracker.heads[timetableID] = {track = track, from = from}
