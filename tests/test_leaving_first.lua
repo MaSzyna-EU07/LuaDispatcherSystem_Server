@@ -1,5 +1,7 @@
 -- A train leaving first: the route of a train coming in is not set while another train of the station needs a track of it, and leaves
 -- before the train coming in arrives: a train standing there, ready to leave, or one whose timetable ends there and which turns around.
+-- A train standing there lets a more important train leaving soon go first, and a train waiting for its way out does not wait long
+-- on a track a more important train needs, nor, if it carries no passengers, on a platform.
 ---@diagnostic disable: invisible
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
@@ -22,9 +24,10 @@ local function route(...)
 	return {getTracks = function() return tracks end}
 end
 
----Returns a stand-in train of the station, which leaves by the given route at the given time, or does not leave if no route is given.
-local function leaving(way, departure)
-	return {steps = {}, getWayLeaving = function() return way, departure end}
+---Returns a stand-in train of the station, which leaves by the given route at the given time, or does not leave if no route is given,
+---of the given priority (2 if not given).
+local function leaving(way, departure, priority)
+	return {steps = {}, getWayLeaving = function() return way, departure end, timetable = {getPriority = function() return priority or 2 end}}
 end
 
 -- A1 comes in through the exit W at 40 km/h, the given number of semaphores before its entrance semaphore: 1.3 km and 117 s each, the entrance
@@ -35,7 +38,7 @@ local distance = 9
 TrainWays.getDistanceToEntrance = function() return distance end
 local dispatcher = {trains = {}}
 local schematic = {shortcut = "ST", dispatcher = dispatcher}
-local timetable = {id = "A1", getRunningTime = function(_, km) return km / 40 * 3600 end}
+local timetable = {id = "A1", getRunningTime = function(_, km) return km / 40 * 3600 end, getPriority = function() return 2 end}
 local train = DispatcherTrain(schematic, timetable)
 train.approachExit = "W"
 dispatcher.trains.A1 = train
@@ -77,11 +80,20 @@ T.test("it does not wait for a train leaving by other tracks, or after it comes 
 	assert(train:getTrainLeavingFirst(route("X1")) == nil, "it does not leave")
 end)
 
-T.test("only the routes of a train still coming are held", function()
-	others({B1 = leaving(route("X1"), _CurrentTime)})
+T.test("a train standing here lets only a more important train go first, and only one leaving soon", function()
 	train.entered = true
-	assert(train:getTrainLeavingFirst(route("X1")) == nil)
+	others({B1 = leaving(route("X1"), _CurrentTime)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "as important: the order of the dispatcher decides")
+	others({B1 = leaving(route("X1"), _CurrentTime + 4 * 60, 3)})
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "more important, leaving within 5 minutes")
+	others({B1 = leaving(route("X1"), _CurrentTime + 6 * 60, 3)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "not soon enough")
+	others({B1 = leaving(route("X1"), _CurrentTime, 1)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "less important")
 	train.entered = false
+end)
+
+T.test("a train coming in whose distance is not known is not held", function()
 	distance = nil
 	assert(train:getTrainLeavingFirst(route("X1")) == nil, "its distance is not known")
 	distance = 9
@@ -136,6 +148,43 @@ T.test("a train turning around stays with its dispatcher until it gets its retur
 	assert(finished:getRemovalReason() == nil, "it waits for its return timetable")
 	done = true
 	assert(finished:getRemovalReason() == "its timetable is finished")
+end)
+
+-- Where a train waiting for its way out waits: station ST, track 3 with a platform, track 5 with none, track 4 with one too.
+local index = {stations = {ST = {tracks = {["3"] = {trackID = "T3"}, ["4"] = {trackID = "T4"}, ["5"] = {trackID = "T5"}}, platforms = {["3"] = true, ["4"] = true}}}}
+local timetables = {}
+
+---Returns a train of the given priority on its way through the station without a stop, waiting for its way out at the end of track T3,
+---a more important train needing the given track, and the side track it would wait on instead.
+local function waiting(priority, needed, side)
+	_Obj = {getTimetable = function(_, id) return timetables[id] end}
+	timetables.IC9 = {getPriority = function() return 3 end}
+	timetables.R9 = {getPriority = function() return 2 end}
+	local w = DispatcherTrain({shortcut = "ST", name = "Station", index = index, dispatcher = {trains = {}}}, {id = "TM1", getPriority = function() return priority end})
+	w.steps = {{tile = {trackID = "IN"}}, {tile = {trackID = "OUT", warpID = "E"}}}
+	w.getTrainNeedingTrack = function(_, trackID) return needed[trackID] end
+	w.getSideTrackTile = function() return side end
+	return w
+end
+local partOnT3 = {count = function() return 1 end, getLastTrackOf = function() return "T3" end}
+
+T.test("a freight train does not wait for long on a platform: it waits on a side track without one, or in front of the station", function()
+	local w = waiting(1, {}, {trackID = "T5", stationTrack = "5"})
+	assert(w:mayWaitAt(partOnT3) == false and #w.steps == 3 and w.steps[2].waitsForLine and w.steps[2].tile.trackID == "T5", "on track 5")
+	w = waiting(1, {}, {trackID = "T4", stationTrack = "4"})
+	assert(w:mayWaitAt(partOnT3) == false and #w.steps == 2, "not on another platform: in front of the station")
+	w = waiting(2, {}, nil)
+	assert(w:mayWaitAt(partOnT3) == true, "a passenger train may")
+end)
+
+T.test("a train gives up the track it would wait on only to a more important train, and a train stopping there waits on its track", function()
+	local w = waiting(2, {T3 = "IC9"}, {trackID = "T5", stationTrack = "5"})
+	assert(w:mayWaitAt(partOnT3) == false and w.steps[2].waitsForLine, "to the more important IC9")
+	w = waiting(2, {T3 = "R9"}, nil)
+	assert(w:mayWaitAt(partOnT3) == true, "not to R9, as important")
+	w = waiting(1, {}, nil)
+	w.steps[2].entry = {name = "Station"}
+	assert(w:mayWaitAt(partOnT3) == true, "it stops there")
 end)
 
 T.finish()

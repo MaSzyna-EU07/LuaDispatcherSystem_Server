@@ -61,6 +61,7 @@ local function reset()
 		semaphores["S_" .. id] = {isStop = function(self) return self.stop end, stop = true, showsOnlySubstitute = function() return false end}
 	end
 	dispatcher = setmetatable({schematic = schematic, trains = {}}, {__index = Dispatcher})
+	schematic.dispatcher = dispatcher
 	dispatcher.getApproachingTrainTimetableForExit = function(_, exitTile) return approaching[exitTile.warpID] end
 	-- Whether the way of a train leads in through an exit is tested in `test_registration.lua`.
 	dispatcher.isComingThrough = function() return true end

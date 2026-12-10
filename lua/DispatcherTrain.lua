@@ -25,6 +25,7 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@field hold TrainHold? Set when the train waits on this step to let a faster train pass, see `Overtaking`.
 ---@field waitingSince number? Set while the train waits for the best way out of this step to be cleared by a passing train, see `DispatcherTrain:mayTakeWorseWay()`.
 ---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
+---@field waitsForLine boolean? Set on the side track a train which does not stop on the station waits on for its way out, see `DispatcherTrain:mayWaitAt()`.
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
 ---@class TrainHold
@@ -53,6 +54,11 @@ local CLEARING_TIME = 60
 ---How long before a train coming in the tracks of its route must be cleared by a train leaving first, in seconds, so that it is not held up
 ---in front of its entrance semaphore, see `DispatcherTrain:getTrainLeavingFirst()`.
 local CLEARING_MARGIN = 60
+---How soon a more important train must leave for a train standing on the station to let it go first by the tracks they share, in seconds,
+---see `DispatcherTrain:getTrainLeavingFirst()`.
+local STANDING_LOOKAHEAD = 5 * 60
+---The lowest priority of the passenger trains (see `Timetable:getPriority()`): the trains of a lower one carry no passengers, e.g. freight trains.
+local PASSENGER_PRIORITY = 2
 ---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
 ---A train which does not fit on the track it stops on never clears the tracks behind it.
 local PASSING_WAIT = 60
@@ -974,8 +980,12 @@ function DispatcherTrain:dispatchStep()
         if partial and self:leavesWayFirst(partial) then
             return false
         end
-        if partial then
+        -- The train may wait long there, e.g. until it is let onto a single track: not on a track a more important train needs.
+        if partial and self:mayWaitAt(partial) then
             self:dispatchRoute(partial, "the way on from there is taken")
+            return false
+        end
+        if partial then
             return false
         end
     end
@@ -992,9 +1002,9 @@ function DispatcherTrain:dispatchStep()
         if not letIn then
             -- The train comes up to the exit semaphore and waits there, rather than in front of the station.
             local part = route:withoutLast()
-            if part then
+            if part and self:mayWaitAt(part) then
                 self:dispatchRoute(part, reason)
-            else
+            elseif not part then
                 _Log.write(string.format("Train %s not dispatched further: %s", id, tostring(reason)), Severity.INFO)
             end
             return false
@@ -1515,38 +1525,47 @@ function DispatcherTrain:mayTakeWorseWay(resumeTile, tile, best)
     return false, string.format("%s is clearing the best way", passing)
 end
 
----Returns the train of this schematic which needs a track of the given route of this train first, and when it is expected to leave,
----if this train is still coming (only the routes of a train coming are held, as a train standing here needs its way now): a train which
----leaves before this one comes in, by `CLEARING_TIME` and `CLEARING_MARGIN` at least, so that it clears that track in time.
----This train comes in after its running time from where it is to its entrance semaphore (see `TrainWays.getDistanceToEntrance()`,
----`Overtaking.KM_PER_SEMAPHORE`). The trains leaving are:
+---Returns the train of this schematic which needs a track of the given route of this train first, and when it is expected to leave:
+--- - if this train is still coming, a train which leaves before this one comes in, by `CLEARING_TIME` and `CLEARING_MARGIN` at least,
+---   so that it clears that track in time. This train comes in after its running time from where it is to its entrance semaphore
+---   (see `TrainWays.getDistanceToEntrance()`, `Overtaking.KM_PER_SEMAPHORE`);
+--- - if this train stands on this schematic, a more important train (see `Timetable:getPriority()`) which leaves within `STANDING_LOOKAHEAD`,
+---   e.g. a passenger train about to turn around, so that a freight train waiting there does not take its way out just before it.
+---The trains leaving are:
 --- - the ones standing here, ready to leave at their departure times, on their next routes;
 --- - the ones whose timetables end here and which turn around (see `ReturnTimetables`), once they come in, at their expected
 ---   return departures (see `ReturnTimetables.predictStart()`), on their ways back out, see `:getReturnExit()`.
 ---The trains which wait to let this one pass do not count (see `:getTrainsWaitingForThis()`). Returns `nil` if no train leaves first,
----or this train is not coming or its distance is not known.
+---or this train is coming but its distance is not known.
 ---@private
 ---@param route Route The route of this train.
 ---@return string?, Time?
 function DispatcherTrain:getTrainLeavingFirst(route)
-    if not self.approachExit or self.entered then
+    -- The latest time a train leaving counts, and how important it must be at least.
+    local latest, priority
+    if self.entered then
+        latest, priority = _CurrentTime:getInt() + STANDING_LOOKAHEAD, self.timetable:getPriority() + 1
+    elseif self.approachExit then
+        local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
+        if not distance then
+            return nil
+        end
+        local arrival = _CurrentTime:getInt() + Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
+        latest = arrival - CLEARING_TIME - CLEARING_MARGIN
+    else
         return nil
     end
-    local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
-    if not distance then
-        return nil
-    end
-    local arrival = _CurrentTime:getInt() + Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
-    local tracks = route:getTracks()
+    local tracks = nil
     local waiting = self:getTrainsWaitingForThis()
     local dispatcher = self.schematic.dispatcher
     for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
         local other = dispatcher.trains[id]
-        if other ~= self and not waiting[id] then
+        if other ~= self and not waiting[id] and (not priority or other.timetable:getPriority() >= priority) then
             local way, departure = other:getWayLeaving()
             -- A train late leaves now.
             local leaves = departure and (departure:getInt() > _CurrentTime:getInt() and departure or _CurrentTime)
-            if way and leaves and leaves:getInt() + CLEARING_TIME + CLEARING_MARGIN <= arrival then
+            if way and leaves and leaves:getInt() <= latest then
+                tracks = tracks or route:getTracks()
                 for trackID, _ in pairs(way:getTracks()) do
                     if tracks[trackID] then
                         return id, leaves
@@ -1626,6 +1645,70 @@ end
 function DispatcherTrain.canLeaveThrough(exitTile)
     local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
     return not (blockade and direction) or _Obj.lineTraffic:canEnter(blockade, direction)
+end
+
+---Returns whether this train, which is to wait on this station for its way out (see `:letOntoLine()`), maybe for long, e.g. until it is let
+---onto a single track, may wait at the end of the given part of its route, up to the semaphore where its way out starts.
+---A train which stops here waits on its track, and so does a train on a track which no more important train will need soon
+---(see `:getTrainNeedingTrack()`, `Timetable:getPriority()`), and, for a train which carries no passengers (the lowest priority, e.g. a freight
+---train), one without a platform, as it may keep it from the passenger trains for long. Otherwise the train is to wait
+---on a side track (see `:getSideTrackTile()`), which is put in its plan before its way out (see `TrainStep.waitsForLine`), or, if there is
+---none, in front of the station, so that it does not keep a platform from the trains stopping here while it waits, maybe for long,
+---e.g. for a single track. Returns `false` in these cases, as the given part is not set then.
+---@private
+---@param part Route The part of the route of this train, up to the semaphore where its way out starts.
+---@return boolean
+function DispatcherTrain:mayWaitAt(part)
+    local step, nextStep = self.steps[self.step], self.steps[self.step + 1]
+    if step.entry or nextStep.entry or nextStep.waitsForLine or step.waitsForLine then
+        return true
+    end
+    local trackID = part:getLastTrackOf(part:count())
+    local reason = trackID and self:getWaitingProblem(trackID)
+    if not reason then
+        return true
+    end
+    local side = self:getSideTrackTile(step.tile, nextStep.tile)
+    if side and not self:getWaitingProblem(side.trackID) then
+        table.insert(self.steps, self.step + 1, {tile = side, waitsForLine = true})
+        _Log.write(string.format("Train %s waits for its way out on track %s of %s, not on track %s, which %s", self.timetable.id, tostring(side.stationTrack), self.schematic.name, trackID, reason), Severity.INFO)
+    else
+        _Log.write(string.format("Train %s not dispatched further: it waits for its way out in front of the station, as track %s, where it would wait, %s, and no side track is free", self.timetable.id, trackID, reason), Severity.INFO)
+    end
+    return false
+end
+
+---Returns why this train should not wait long on the given track, see `:mayWaitAt()`, e.g. "has a platform", or `nil` if it may: a more important
+---train will need it soon (see `:getTrainNeedingTrack()`, `Timetable:getPriority()`), or this train carries no passengers and the track has a platform.
+---@private
+---@param trackID string The track ID.
+---@return string?
+function DispatcherTrain:getWaitingProblem(trackID)
+    local priority = self.timetable:getPriority()
+    local other = self:getTrainNeedingTrack(trackID)
+    local otherTimetable = other and _Obj:getTimetable(other)
+    if other and (not otherTimetable or otherTimetable:getPriority() > priority) then
+        return string.format("is needed by %s", other)
+    end
+    if priority < PASSENGER_PRIORITY and self:hasPlatform(trackID) then
+        return "has a platform"
+    end
+    return nil
+end
+
+---Returns whether the given track is a track of a station of this schematic with a platform.
+---@private
+---@param trackID string The track ID.
+---@return boolean
+function DispatcherTrain:hasPlatform(trackID)
+    for name, station in pairs(self.schematic.index.stations) do
+        for trackName, tile in pairs(station.tracks) do
+            if tile.trackID == trackID and station.platforms[trackName] then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 ---Returns whether this train does not get the given route now, as another train leaves by it first (see `:getTrainLeavingFirst()`),
