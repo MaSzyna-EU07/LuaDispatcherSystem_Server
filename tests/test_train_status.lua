@@ -102,7 +102,7 @@ T.test("a train whose station track is taken waits for it, if no other one may b
 	_Obj:assertGetTrack("T2").vehicles[{timetable = "X2"}] = 1
 	_Obj:assertGetTrack("T2"):busy()
 	train:dispatch()
-	assert(train.status and train.status.reason == TrainWaitReason.TRACK_TAKEN and train.status.by == "Station t1", tostring(train.status and train.status.reason))
+	assert(train.status and train.status.reason == TrainWaitReason.TRACK_TAKEN and train.status.by == "Station, tor 1", tostring(train.status and train.status.reason))
 end)
 
 T.test("a train which cannot go on from the schematic tells why once it has reached the end of its plan", function()

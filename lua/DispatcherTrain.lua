@@ -11,6 +11,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
+local Protocol = require("lua.core.Protocol")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.
@@ -909,13 +910,13 @@ function DispatcherTrain:setStatus(reason, by, time)
 end
 
 ---Returns how the given tile is told to the client in the status of a train (see `:setStatus()`): the station and its track,
----e.g. `"Warszawa Rembertów t3"`, the schematic an exit leads to, or the track.
+---e.g. `"Warszawa Rembertów, tor 3"` (see `Protocol.encodeStationTrack()`), the schematic an exit leads to, or the track.
 ---@param tile Tile The tile.
 ---@return string
 function DispatcherTrain.getPlaceText(tile)
     local name = tile.stationName
     if name then
-        return tile.stationTrack and string.format("%s t%s", name, tile.stationTrack) or name
+        return Protocol.encodeStationTrack(name, tile.stationTrack)
     end
     return tostring(tile.warp or tile.trackID)
 end
