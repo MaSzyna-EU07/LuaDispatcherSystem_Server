@@ -1,5 +1,6 @@
 -- The return timetables: a train whose timetable has the field `"return"` gets the mirror of it under the other number of its pair once it has
--- finished it, departing after the time to turn around, and its locomotive runs around it if it cannot go the other way otherwise.
+-- finished it, departing after the time to turn around, and its locomotive runs around it if it cannot go the other way otherwise. The way back
+-- of the way back is the timetable it has come from again.
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 _Utils = require("lua.core.utils")
@@ -56,6 +57,19 @@ T.test("the mirror goes back through the stations with their stops, travel times
 	assert(back["return"].turnaround == 15 and back["return"].number == "R1", "it comes back under its number now")
 	assert(back.category == "R" and back.name == "Test")
 	assert(ReturnTimetables.mirror(DATA, "R1", nil, true).stations[1].runAround == true)
+end)
+
+T.test("the way back of the way back is the timetable it has come from, with the tracks of the stations between", function()
+	local data = withReturn(true)
+	data.stations = {DATA.stations[1], {name = "B", track = "3", km = 5, travelTime = 6, stopTime = 1, tracks = 1}, DATA.stations[3], DATA.stations[4]}
+	local back = ReturnTimetables.mirror(data, "R1", "1", false)
+	assert(back.stations[3].name == "B" and back.stations[3].track == nil, "the trains of the other direction stop on other tracks")
+	local again = ReturnTimetables.mirror(back, "R0", "4", true)
+	assert(again.stations[2].name == "B" and again.stations[2].track == "3", "track 3 again")
+	assert(again.stations[1].track == "4" and again.stations[1].runAround == true, "where it stands, running around")
+	assert(again["return"] == true and again.category == "R", "under its own return again")
+	assert(data.stations[1].track == "2" and data.stations[1].runAround == nil, "the timetable it has come from stays")
+	assert(ReturnTimetables.mirror(again, "R1", "1", false).stations[3].track == nil, "and back the same way")
 end)
 
 T.test("the number of the way back is the other one of its pair, unless one is given", function()

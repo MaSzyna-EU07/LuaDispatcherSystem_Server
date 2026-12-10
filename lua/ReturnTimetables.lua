@@ -53,6 +53,30 @@ local function readReturn(data)
 	return nil, nil
 end
 
+---Returns a copy of the given timetable data of a train going back the way it has come, see `ReturnTimetables.mirror()`, with the first station
+---on the given track, where the train stands, if it is known, and with the run-around there as given.
+---@param data table The timetable data, as for the command `ttd`.
+---@param track string? The station track the train stands on at its first station.
+---@param runAround boolean Whether the locomotive runs around the train at the first station (see `RunAround`).
+---@return table
+local function restore(data, track, runAround)
+	local copy = {}
+	for key, value in pairs(data) do
+		copy[key] = value
+	end
+	copy.stations = {}
+	for i, station in ipairs(data.stations) do
+		local stationCopy = {}
+		for key, value in pairs(station) do
+			stationCopy[key] = value
+		end
+		copy.stations[i] = stationCopy
+	end
+	copy.stations[1].track = track or copy.stations[1].track
+	copy.stations[1].runAround = runAround or nil
+	return copy
+end
+
 ---Returns whether the given timetable data asks for a return timetable.
 ---@param data table? The timetable data.
 ---@return boolean
@@ -99,13 +123,19 @@ end
 ---as it applies before the station (see `TimetableEntry.speed`), it moves to the other end of the section, and so does the number of tracks,
 ---which applies after it (see `TimetableEntry.tracks`). The first station has the given track, where the train stands, and the final one
 ---the track of the first station of the given timetable; the stations between have no track, as the trains of the other direction often stop
----on other ones. The header stays, and the field `"return"` gives the train its return back, under the number it has now.
+---on other ones. The header stays, and the field `"return"` gives the train its return back, under the number it has now, and keeps the given
+---data in its field `original`: the way back of a way back is that data again, with all its tracks (see `restore()`), rather than a mirror
+---of a mirror, which would have lost the tracks of the stations between.
 ---@param data table The timetable data, as for the command `ttd`.
 ---@param timetableID string The timetable ID of the train now, the number of the return of its return.
 ---@param track string? The station track the train stands on at its final station.
 ---@param runAround boolean Whether the locomotive runs around the train at the first station (see `RunAround`).
 ---@return table
 function ReturnTimetables.mirror(data, timetableID, track, runAround)
+	local original = type(data["return"]) == "table" and data["return"].original
+	if original then
+		return restore(original, track, runAround)
+	end
 	local stations = data.stations
 	local n = #stations
 	-- The speed of the section up to each station, and the number of tracks past it, carried on where they are not given.
@@ -141,7 +171,7 @@ function ReturnTimetables.mirror(data, timetableID, track, runAround)
 	mirrored[1].runAround = runAround or nil
 	mirrored[n].track = stations[1].track
 	local turnaround = readReturn(data)
-	return {category = data.category, name = data.name, line = data.line, stations = mirrored, ["return"] = {turnaround = turnaround, number = timetableID}}
+	return {category = data.category, name = data.name, line = data.line, stations = mirrored, ["return"] = {turnaround = turnaround, number = timetableID, original = data}}
 end
 
 ---Returns the time to turn around of the given train, in minutes: the one its timetable gives, or the default one, longer if its locomotive
