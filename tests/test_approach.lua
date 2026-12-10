@@ -152,6 +152,27 @@ T.test("a train known to be approaching goes before a train whose front is not k
 	leave("L1")
 end)
 
+T.test("of two trains coming on one track, the one which has entered it first is approaching, whatever their numbers", function()
+	-- Z_FIRST has entered L1 before A_SECOND, which has come onto the same block section behind it.
+	local first, second = {timetable = "Z_FIRST"}, {timetable = "A_SECOND"}
+	_Ticks = 100
+	enter("L2", first)
+	_Ticks = 101
+	enter("L1", first)
+	leave("L2")
+	_Ticks = 102
+	enter("L2", second)
+	_Ticks = 103
+	enter("L1", second)
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "Z_FIRST", tostring(dispatcher:getApproachingTrainTimetableForExit(exitE)))
+	-- Z_FIRST has come in: A_SECOND is approaching now.
+	_Ticks = 104
+	enter("X", first)
+	tracks.L1.vehicles[first] = nil
+	assert(dispatcher:getApproachingTrainTimetableForExit(exitE) == "A_SECOND")
+	leave("L1"); leave("L2"); leave("X")
+end)
+
 T.test("a train which has come in through the exit does not hide the train coming behind it", function()
 	-- The locomotive of IN_DONE has come in through L1 to X, and only its wagons, which do not tell their train, are still on L1.
 	local loco, coming = {timetable = "IN_DONE"}, {timetable = "COMING"}

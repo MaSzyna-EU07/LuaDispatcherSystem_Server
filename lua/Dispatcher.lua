@@ -96,14 +96,24 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         -- More than one train can be on the track, e.g. two trains on one block section.
         -- A train known to be coming through the track goes first, then a train whose front is not known.
         -- The trains leaving through the exit are not approaching it.
-        local unknown = nil
+        -- Of the trains coming, the one in front goes first: its front is on a track the scan has gone through, nearer the exit,
+        -- or it has entered the found track first (see `TrainTracker:getFrontEnteredChange()`), as the train behind it would take its route.
+        local unknown, first, firstNear, firstEntered = nil, nil, false, 0
         for i, timetableID in ipairs(timetableIDs) do
             local head = _Obj.trainTracker:getHead(timetableID)
             if head and not self:isTrainLeavingThrough(timetableID, track.id, prevTrackID, scanned) then
-                return timetableID
+                local near = head.track ~= track.id
+                -- A train whose front has not entered the track as followed, e.g. one put there, has been there before the others.
+                local entered = near and 0 or _Obj.trainTracker:getFrontEnteredChange(timetableID, track.id) or 0
+                if not first or near and not firstNear or near == firstNear and entered < firstEntered then
+                    first, firstNear, firstEntered = timetableID, near, entered
+                end
             elseif not head then
                 unknown = unknown or timetableID
             end
+        end
+        if first then
+            return first
         end
         if unknown then
             return unknown

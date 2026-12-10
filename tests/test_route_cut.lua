@@ -65,9 +65,9 @@ local lineEast = {name = "Line East", shortcut = "LE", w = 3, h = 1, tiles = {
 }}
 
 
----Loads the schematics, creates the train IC1 going to Fin and stopping on track 1 of the station, registers it there, approaching
----through the exit W, and returns it.
-local function setup()
+---Loads the schematics, creates the train IC1 going to Fin and stopping on track 1 of the station, or, if so given, going through
+---the station without a stop there, registers it there, approaching through the exit W, and returns it.
+local function setup(through)
 	_CurrentTime = Time.hm(10, 0)
 	_Obj = Objects()
 	_MapIndex = MapIndex()
@@ -76,7 +76,11 @@ local function setup()
 	end
 	_MapIndex:generate()
 	notifications = {}
-	_Obj:addTimetable("IC1", {category = "IC", stations = {{name = "Origin", speed = 160}, {name = "Station", track = "1", travelTime = 5, stopTime = 1}, {name = "Fin", travelTime = 10}}}, "10:00")
+	local stations = {{name = "Origin", speed = 160}, {name = "Station", track = "1", travelTime = 5, stopTime = 1}, {name = "Fin", travelTime = 10}}
+	if through then
+		table.remove(stations, 2)
+	end
+	_Obj:addTimetable("IC1", {category = "IC", stations = stations}, "10:00")
 	_Obj.trainTracker.heads.IC1 = {track = "L3", from = "L2"}
 	local st = _Obj:assertGetSchematic("ST")
 	st.dispatcher:registerTrain(st.index:assertGetExit("W"), _Obj:assertGetTimetable("IC1"))
@@ -120,6 +124,28 @@ T.test("a route taken by another train passing its semaphore is set again for th
 	end
 	train:dispatch()
 	assert(train.step == 2 and _Obj:assertGetTrack("T1").reserved, "set again")
+end)
+
+T.test("a train in front taking a route through the station semaphore by semaphore makes it set again from the first one", function()
+	local train = setup(true)
+	train:dispatch()
+	assert(train.step == 2 and _Obj:assertGetTrack("TX").reserved, "the route through the station, from S_W and S_E1, is set")
+	-- X1 passes S_W, and then S_E1, along the route of IC1.
+	local tw1, tw2 = _Obj:assertGetTrack("TW1"), _Obj:assertGetTrack("TW2")
+	tw1.vehicles[{timetable = "X1"}] = 1
+	tw1:busy()
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_W")
+	tw2.vehicles[{timetable = "X1"}] = 1
+	tw2:busy()
+	assert(train.steps[1].resumeSemaphore == "S_W", "it goes on from S_W, not from S_E1: " .. tostring(train.steps[1].resumeSemaphore))
+	-- X1 has gone through the station and the line behind it.
+	for i, trackID in ipairs({"TW1", "T1W", "T1", "T2", "TW2", "TX", "M1"}) do
+		local track = _Obj:assertGetTrack(trackID)
+		track.vehicles = {}
+		track:free()
+	end
+	train:dispatch()
+	assert(train.step == 2 and tw1.reserved and tw2.reserved, "set again from S_W through S_E1")
 end)
 
 T.test("a route is not set again when the train itself goes along it", function()

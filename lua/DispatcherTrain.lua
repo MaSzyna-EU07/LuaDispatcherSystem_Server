@@ -1414,11 +1414,17 @@ end
 ---the train goes back in its plan to that step, and the rest of the route is set again from that semaphore on the next tick.
 ---If routes out of later steps have been set already, e.g. as the next stop is passed without a wait, only that route is set again,
 ---see `:relightPending()`, as going back in the plan would set the later routes again.
+---A train already taken back to an earlier semaphore of the same step stays there, as the route set again from that one goes
+---through the given one too (see `:comesAfterResume()`): e.g. a train in front which has taken a route through the station passes
+---each of its semaphores in turn.
 ---@private
 ---@param semaphoreID string The ID of the semaphore.
 ---@param stepIndex integer The step the route from it leads out of.
 ---@param relight boolean Whether the semaphore is to show its substitute signal again at once, see `TrainStep.relight`.
 function DispatcherTrain:takeBackTo(semaphoreID, stepIndex, relight)
+    if stepIndex == self.step and self:comesAfterResume(semaphoreID) then
+        return
+    end
     if stepIndex >= self.step - 1 then
         self.step = stepIndex
         local step = self.steps[stepIndex]
@@ -1426,6 +1432,23 @@ function DispatcherTrain:takeBackTo(semaphoreID, stepIndex, relight)
     else
         self.pendingRelights[semaphoreID] = stepIndex
     end
+end
+
+---Returns whether the given semaphore comes after the semaphore this train goes on from on its current step (see `TrainStep.resumeSemaphore`),
+---on the best route from that one to the next step (see `:findRoute()`), so that the route set from that one goes through the given one.
+---@private
+---@param semaphoreID string The ID of the semaphore.
+---@return boolean
+function DispatcherTrain:comesAfterResume(semaphoreID)
+    local step, nextStep = self.steps[self.step], self.steps[self.step + 1]
+    local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
+    local route = resumeTile and nextStep and self:findRoute(resumeTile, nextStep.tile, true)
+    for i, itinerary in ipairs(route and route.itineraries or {}) do
+        if i > 1 and itinerary.semaphore == semaphoreID then
+            return true
+        end
+    end
+    return false
 end
 
 ---Lights the substitute signal of the given semaphore again, if it has gone out before this train has passed that semaphore,

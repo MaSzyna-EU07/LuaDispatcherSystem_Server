@@ -670,6 +670,17 @@ function TrainTracker:hasFrontEnteredSince(timetableID, trackID, change)
     return entered ~= nil and entered[trackID] ~= nil and entered[trackID] > change
 end
 
+---Returns the number of the change (see `:getChange()`) at which the front of the given train has entered the given track last,
+---or `nil` if it has not entered it while followed, e.g. as it has been put there: of two trains on one track going the same way,
+---the one whose front has entered it first is in front.
+---@param timetableID string The timetable ID of the train.
+---@param trackID string The track ID.
+---@return integer?
+function TrainTracker:getFrontEnteredChange(timetableID, trackID)
+    local entered = self.frontEntered[timetableID]
+    return entered and entered[trackID]
+end
+
 ---Returns the vehicle with the driver of the given train: on the track of its front, or on the first track it is counted on.
 ---Returns `nil` if it is on no track. Also used to give the driver commands, e.g. to switch the head lights (see `TrainLights`).
 ---@param timetableID string The timetable ID of the train.
