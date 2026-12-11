@@ -925,6 +925,13 @@ end
 
 ---Dispatches as many steps of this train as possible.
 function DispatcherTrain:dispatch()
+    local parking = _Obj:getParking(self.timetable.id)
+    if parking then
+        -- The train is parked, or going there or back, and the parking sets its own routes.
+        _Log.write(string.format("Train %s not dispatched: it is parked during its layover", self.timetable.id), Severity.INFO)
+        self:setStatus(TrainWaitReason.PARKED, parking:getParkingTrack(), parking.backAt)
+        return
+    end
     if _Obj:getRunAround(self.timetable.id) then
         -- The locomotive is running around the train, and the run-around sets its own routes.
         _Log.write(string.format("Train %s not dispatched: its locomotive is running around it", self.timetable.id), Severity.INFO)

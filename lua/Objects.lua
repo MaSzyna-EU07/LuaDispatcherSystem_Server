@@ -8,6 +8,7 @@ local Switch = require("lua.Switch")
 local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
+local Parking = require("lua.Parking")
 local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local Circulations = require("lua.Circulations")
@@ -44,6 +45,9 @@ function Objects:new()
     ---The run-arounds in progress, keyed by the timetable IDs of their trains.
     ---@type table<string, RunAround>
     self.runArounds = {}
+    ---The trains of the circulations parked during their long layovers, or going there or back, keyed by their timetable IDs, see `Parking`.
+    ---@type table<string, Parking>
+    self.parkings = {}
     ---The front each train has been checked to stand the wrong way at last, as `track|from`, keyed by the timetable ID,
     ---see `:turnTrainsStandingTheWrongWay()`.
     ---@type table<string, string>
@@ -507,6 +511,57 @@ end
 ---Ends the admissions of the trains which have left the closed tracks, see `LineTraffic:update()`. Called every second.
 function Objects:updateLineTraffic()
     self.lineTraffic:update()
+end
+
+---Returns the parking of the train with the given timetable, if it is parked, or going there or back, see `Parking`.
+---@param timetableID string The timetable ID of the train.
+---@return Parking?
+function Objects:getParking(timetableID)
+	return self.parkings[timetableID]
+end
+
+---Returns whether the given parking track is taken by a parking in progress, see `Parking.canTake()`.
+---@param trackID string The track.
+---@return boolean
+function Objects:isParkingTaken(trackID)
+	for timetableID, parking in pairs(self.parkings) do
+		if parking:getParkingTrack() == trackID then
+			return true
+		end
+	end
+	return false
+end
+
+---Starts parking the train standing on the given track with the given plan, see `Parking.plan()`.
+---@param track Track The track the train stands on.
+---@param timetableID string The timetable ID of the train.
+---@param plan ParkingPlan The plan.
+---@param backAt Time When the train goes back.
+function Objects:startParking(track, timetableID, plan, backAt)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	if not schematic then
+		return
+	end
+	local parking = Parking(schematic, track.id, timetableID, plan, backAt)
+	self.parkings[timetableID] = parking
+	parking:start()
+end
+
+---Advances the parkings in progress and forgets the finished ones: a train back at the platform which cannot be driven from its front end
+---gets its locomotive run around it. Called every second.
+function Objects:updateParkings()
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.parkings)) do
+		local parking = self.parkings[timetableID]
+		parking:update()
+		if parking:isDone() then
+			self.parkings[timetableID] = nil
+			-- The plan of the train was made before: it is made again for the train standing back at the platform.
+			parking.schematic.dispatcher:removeTrain(timetableID)
+			if parking.runAroundNeeded then
+				self:startRunAround(self:assertGetTrack(parking.trackID), true)
+			end
+		end
+	end
 end
 
 ---Advances the run-arounds in progress and forgets the finished ones. Called every second.

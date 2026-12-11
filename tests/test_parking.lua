@@ -1,0 +1,223 @@
+-- Parking a train of a circulation during its long layover: planning the parking track, the move there and back, and the decision
+-- when its next timetable is issued. The station of the run-around (`test_run_around.lua`), with TX behind the east switch as its parking track.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+_TileDB = require("lua.core.TileDatabase")()
+local Speed = require("lua.core.Enums.Speed")
+local Time = require("lua.core.Time")
+local Parking = require("lua.Parking")
+_Random = require("lua.core.Random")(1)
+_CurrentTime = Time.hm(10, 0)
+
+local commands, notifications = {}, {}
+_API = setmetatable({
+	eventExists = function() return true end,
+	trainGetName = function(_, vehicle) return vehicle.timetable end,
+	dynobjCommand = function(_, vehicle, values) table.insert(commands, string.format("%s:%s %s %s", vehicle.name, values.str, values.num1, values.num2)) end,
+}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
+function _CreateLoopEvent() end
+function _CreateCallback() end
+local Objects = require("lua.Objects")
+_MapIndex = require("lua.MapIndex")()
+
+-- A station with the platform track T1 between the switches W1 and W2, and the track T2 next to it. TA and TX are behind the switches.
+--   y=1:                 /T2 ═ T2 ═ T2 ═ T2 ═ T2\
+--   y=2:  TA  TA*  >    W1    <   T1  T1*  T1  T1   >    W2    <   TX  TX*  TX
+--        (x=1..2)  x3   x4   x5  (x=6..9)         x10   x11  x12  (x=13..15)      * = shunting target
+local tiles = {
+	["1,2"] = {id = "track-", trackID = "TA"},
+	["2,2"] = {id = "track-", trackID = "TA", shuntTarget = true},
+	["3,2"] = {id = "semaphore3", trackID = "TW1", semaphoreID = "S_A", semaphoreAllowShunt = true},
+	["4,2"] = {id = "switchL7", trackID = "TW1", switchID = "W1"},
+	["5,2"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_1W", semaphoreAllowShunt = true},
+	["6,2"] = {id = "track-", trackID = "T1"},
+	["7,2"] = {id = "track-", trackID = "T1", shuntTarget = true, stationName = "Station", stationTrack = "1"},
+	["8,2"] = {id = "track-", trackID = "T1"},
+	["9,2"] = {id = "track-", trackID = "T1"},
+	["10,2"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_1E", semaphoreAllowShunt = true},
+	["11,2"] = {id = "switchR3", trackID = "TW2", switchID = "W2"},
+	["12,2"] = {id = "semaphore7", trackID = "TW2", semaphoreID = "S_X", semaphoreAllowShunt = true},
+	["13,2"] = {id = "track-", trackID = "TX"},
+	["14,2"] = {id = "track-", trackID = "TX", shuntTarget = true, parkingTrack = true},
+	["15,2"] = {id = "track-", trackID = "TX"},
+	["5,1"] = {id = "curve6", trackID = "T2"},
+	["6,1"] = {id = "track-", trackID = "T2"},
+	["7,1"] = {id = "track-", trackID = "T2", stationName = "Station", stationTrack = "2"},
+	["8,1"] = {id = "track-", trackID = "T2"},
+	["9,1"] = {id = "track-", trackID = "T2"},
+	["10,1"] = {id = "curve7", trackID = "T2"},
+}
+
+-- Only the locomotive has a driver, and so the name of the train: the cars have none, as in the simulator.
+local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1"}, {name = "car2"}
+local function track(id) return _Obj:assertGetTrack(id) end
+---A vehicle enters a track, as the simulator reports it.
+local function enter(trackID, vehicle)
+	_Ticks = _Ticks + 1
+	track(trackID):addVehicle(vehicle)
+	if not track(trackID).occupied then
+		track(trackID):busy()
+	end
+end
+local function free(trackID) track(trackID):free() end
+
+---Creates the station and the timetable of the train, which is at its second station, with or without a run-around there.
+---@param runAround boolean Whether the timetable has a run-around at the station.
+---@param stopTime number|false? The stopping time at the station in minutes, 20 by default, `false` for no stop.
+local function createStation(runAround, stopTime)
+	_Obj = Objects()
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
+	_MapIndex:generate()
+	local timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
+		{name = "Start", stopTime = 1},
+		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},
+		{name = "Start", travelTime = 10},
+	}}, "10:00")
+	timetable.currentStation = 2
+	commands, notifications = {}, {}
+	_Ticks = 0
+end
+
+---Sets up the station with the train standing on T1, having arrived from the west: the locomotive is at its east end.
+---@param runAround boolean? `false` if the timetable has no run-around at the station.
+---@param stopTime number|false? See `createStation()`.
+local function setUp(runAround, stopTime)
+	createStation(runAround ~= false, stopTime)
+	enter("TW1", loco)
+	enter("T1", loco)
+	free("TW1")
+	enter("T1", car1)
+	enter("T1", car2)
+end
+
+---Waits the given number of seconds, updating the parkings every second.
+local function wait(seconds)
+	for _ = 1, seconds do
+		_Ticks = _Ticks + 1
+		_Obj:updateParkings()
+	end
+end
+
+T.test("a parking track is found ahead of the train, and not one which is taken, of another carrier, or too short", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	assert(plan.parkingTrack == "TX" and plan.start == "S_1E" and not plan.changeDirection)
+	-- Of a carrier: only for its trains.
+	schematic.index:getTrack("TX").carrier = "KM"
+	assert(Parking.plan(schematic, "T1", "TME1", nil) == nil and Parking.plan(schematic, "T1", "TME1", "IC") == nil)
+	assert(Parking.plan(schematic, "T1", "TME1", "KM"), "of its carrier")
+	schematic.index:getTrack("TX").carrier = nil
+	-- Taken by a train.
+	enter("TX", {name = "other"})
+	assert(Parking.plan(schematic, "T1", "TME1", nil) == nil)
+end)
+
+T.test("a parking track behind the train is gone to the other way, the driver changing the cab first", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	schematic.index:getTrack("TX").parking = nil
+	schematic.index:getTrack("TA").parking = true
+	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	assert(plan.parkingTrack == "TA" and plan.start == "S_1W" and plan.changeDirection)
+	_Obj:startParking(track("T1"), "TME1", plan, Time.hm(11, 0))
+	assert(commands[1] == "loco:Change_direction 0 0", table.concat(commands, ","))
+end)
+
+T.test("the whole train goes to the parking track, stays there, and comes back before its departure, its driver waiting for orders", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	schematic.dispatcher.trains.TME1 = {}
+	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	_Obj:startParking(track("T1"), "TME1", plan, Time.hm(10, 30))
+	local parking = assert(_Obj:getParking("TME1"))
+	assert(#commands == 0, "no uncoupling: " .. table.concat(commands, ","))
+	assert(_Obj:isParkingTaken("TX") and not Parking.canTake(schematic, "TX", nil, nil), "taken by the parking")
+	wait(19)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the shunting signal in front of the train")
+	-- The whole train goes to TX.
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	wait(1)
+	assert(parking.state == "parked", parking.state)
+	-- Not back before its time.
+	wait(60)
+	assert(parking.state == "parked" and #commands == 0)
+	_CurrentTime = Time.hm(10, 30)
+	wait(1)
+	assert(parking.state == "back" and commands[1] == "loco:Change_direction 0 0", parking.state .. " " .. table.concat(commands, ","))
+	-- The cab change: to another vehicle, as the consist is not known here (`TrainTracker:startCabChange()`).
+	wait(180 + 19)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "too early")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2, "the shunting signal back to the platform")
+	commands = {}
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T1", vehicle)
+	end
+	free("TX")
+	free("TW2")
+	wait(1)
+	assert(_Obj:getParking("TME1") == nil and commands[1] == "loco:Wait_for_orders 0 0", table.concat(commands, ","))
+	assert(schematic.dispatcher.trains.TME1 == nil, "a new plan from the platform")
+	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("the way back taken by another train is tried again, and the client is told once", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	_Obj:startParking(track("T1"), "TME1", assert(Parking.plan(schematic, "T1", "TME1", nil)), Time.hm(10, 0))
+	local parking = assert(_Obj:getParking("TME1"))
+	wait(20)
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	wait(1)
+	enter("T1", {name = "intruder"})
+	notifications = {}
+	wait(100)
+	assert(parking.state == "parked" and #notifications == 1 and notifications[1]:find("no free way back", 1, true), table.concat(notifications, "|"))
+end)
+
+T.test("the train of a circulation is parked when its layover is long enough, the parking of its circulation allows it, and it stays long enough", function()
+	setUp()
+	local ReturnTimetables = require("lua.ReturnTimetables")
+	local returns = ReturnTimetables()
+	local timetable = _Obj:assertGetTimetable("TME1")
+	local function next(start, parking)
+		return {start = start, circulation = "C1", parking = parking, data = {stations = {{}}}}
+	end
+	_CurrentTime = Time.hm(10, 0)
+	assert(returns:planParking(timetable, next(Time.hm(10, 20)), track("T1"), false) == nil, "20 minutes: shorter than 30")
+	local planned = assert(returns:planParking(timetable, next(Time.hm(10, 45)), track("T1"), false))
+	local back = planned.backAt:getInt()
+	assert(back >= Time.hm(10, 35):getInt() and back <= Time.hm(10, 40):getInt(), "5 to 10 minutes before: " .. planned.backAt:str())
+	assert(returns:planParking(timetable, next(Time.hm(10, 25), 20), track("T1"), true) == nil, "with a run-around back 20-30 minutes before: too short a stay")
+	planned = assert(returns:planParking(timetable, next(Time.hm(11, 30)), track("T1"), true))
+	back = planned.backAt:getInt()
+	assert(back >= Time.hm(11, 0):getInt() and back <= Time.hm(11, 10):getInt(), planned.backAt:str())
+	assert(returns:planParking(timetable, next(Time.hm(11, 30), 0), track("T1"), false) == nil, "not parked in its circulation")
+	assert(returns:planParking(timetable, next(Time.hm(10, 45), 60), track("T1"), false) == nil, "shorter than the parking of its circulation")
+	local noCirculation = next(Time.hm(11, 30))
+	noCirculation.circulation = nil
+	assert(returns:planParking(timetable, noCirculation, track("T1"), false) == nil, "a mirror is not parked")
+	-- The carrier of the circulation: only its parking tracks besides the ones of nobody.
+	_Obj:assertGetSchematic("ST").index:getTrack("TX").carrier = "KM"
+	assert(returns:planParking(timetable, next(Time.hm(11, 30)), track("T1"), false) == nil, "a track of another carrier")
+	local ofKM = next(Time.hm(11, 30))
+	ofKM.carrier = "KM"
+	assert(returns:planParking(timetable, ofKM, track("T1"), false), "of its carrier")
+end)
+
+T.finish()

@@ -87,7 +87,7 @@ function RunAround:say(text, color)
 end
 
 ---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account, or `nil` if there is none.
----@private
+---@protected
 ---@param startTile Tile The semaphore tile to start from.
 ---@param targetTile Tile The target tile.
 ---@return Path?
@@ -98,7 +98,7 @@ function RunAround:findPath(startTile, targetTile)
 end
 
 ---Returns where the locomotive will be after going along the given path, when it enters the given track.
----@private
+---@protected
 ---@param path Path The path.
 ---@param trackID string The track.
 ---@return TrainHead?
@@ -111,7 +111,7 @@ function RunAround:getArrival(path, trackID)
 end
 
 ---Returns the semaphore tiles on the given track behind a locomotive arriving there as given, i.e. the ones it can go back from.
----@private
+---@protected
 ---@param trackID string The track.
 ---@param arrival TrainHead Where the locomotive arrives.
 ---@return Tile[]
@@ -330,7 +330,7 @@ end
 
 ---Starts watching the given track of the route of the given move, to know when the locomotive has gone over it.
 ---The track is watched for being occupied, as a short track could be occupied for less time than between two updates.
----@private
+---@protected
 ---@param move RunAroundMove The move.
 ---@param trackID string The track ID.
 function RunAround:watch(move, trackID)
@@ -354,7 +354,7 @@ function RunAround:onTrackBusy(move, trackID)
 end
 
 ---Stops watching the tracks of the route of the given move.
----@private
+---@protected
 ---@param move RunAroundMove The move.
 function RunAround:stopWatching(move)
     for trackID, _ in pairs(move.tracks) do
@@ -368,7 +368,7 @@ end
 ---Sends a command to the locomotive of the train, on the given track, and to no other vehicle (see `Track:findDriver()`).
 ---If it cannot be sent, e.g. as the locomotive is not there, the run-around stops, as its moves would go on without the locomotive.
 ---Returns whether it has been sent.
----@private
+---@protected
 ---@param trackID string The track the locomotive is on.
 ---@param str string The command string.
 ---@param num1 number The first parameter.
@@ -446,7 +446,7 @@ end
 ---Returns whether the locomotive has cleared the route of the given move: the target track is occupied, and all the other tracks of the route
 ---have been occupied and are free again, e.g. the switches it goes back through. The target track alone does not tell it,
 ---as on the last move the cars of the train keep it occupied all the time.
----@private
+---@protected
 ---@param move RunAroundMove The move.
 ---@return boolean
 function RunAround:isMoveDone(move)

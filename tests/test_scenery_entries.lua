@@ -102,6 +102,16 @@ local function placeOnEndTrack()
 	track:busy()
 end
 
+T.test("a trainset given turned the other way is put on the tracks turned, the end of the scenery turning it too", function()
+	load()
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	com:doCommand((TRAINSET:gsub("0%.1 node", "0.1 reversed node", 1)))
+	_CurrentTime = Time.hm(10, 8)
+	_Obj:updateEntries()
+	-- The end of the scenery turns the trains, so the trainset turned is put on the tracks as it is.
+	assert(#spawned == 1 and spawned[1] == "trainset rozklad t_portal 150 0.1 node -1 0 loco1 dynamic a b c 0 headdriver 99 0 enddynamic node -1 0 car1 dynamic a b c 0 nobody 99 0 enddynamic endtrainset", tostring(spawned[1]))
+end)
+
 T.test("a train coming in is put on the tracks before its first station on the map, with its trainset on the track of its end", function()
 	load()
 	plan()

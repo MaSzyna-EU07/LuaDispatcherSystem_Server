@@ -27,7 +27,7 @@ local stationTracks = {st_kotun = "Kotuń"}
 local serverObj = {
 	getSchematicList = function() return {"S"} end,
 	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
-	getRunAround = function() return nil end,
+	getRunAround = function() return nil end, getParking = function() return nil end,
 }
 -- Typed as a table, so that LuaLS does not check it against the server's `Objects`.
 local clientObj = Objects() --[[@as table]]
@@ -147,8 +147,9 @@ status = nil
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x00, 0x00, 0xFF, 0xFF))
 -- The status of a connection is shown by `com.updateStatus()` once a portion of the file has been read, which `feed()` does not do.
 check("older server (5.0) is accepted", clientCom.readData.step == "function" and status ~= "Błąd! (Wersja)")
-feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, 0x14, 0x00, 0xFF, 0xF7, 0x41, 0x00))
-check("newer server (5.20) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and clientObj:getTimetable("A") == nil)
+-- A minor version newer than the one of this code.
+feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x05, Protocol.VERSION[2] + 1, 0x00, 0xFF, 0xF7, 0x41, 0x00))
+check("newer server (5.x+1) is rejected and further bytes are ignored", clientCom.readData.step == "unsupported" and status == "Błąd! (Wersja)" and clientObj:getTimetable("A") == nil)
 feed(string.char(0x70, 0xA0, 0xE0, 0x07, 0x06, 0x00, 0x00, 0xFF))
 check("different major version (6.0) is rejected", clientCom.readData.step == "unsupported")
 

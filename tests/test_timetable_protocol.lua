@@ -66,7 +66,7 @@ local stationTracks = {st_kotun = "Kotuń"}
 _Obj = {
 	getSchematicList = function() return {"S"} end,
 	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
-	getRunAround = function() return nil end,
+	getRunAround = function() return nil end, getParking = function() return nil end,
 }
 -- The line tracks are not on the schematic of the stations.
 _MapIndex = {getSchematicForStation = function() return {index = {getTrack = function() return nil end}} end, getStationForTrack = function(_, id) return stationTracks[id] end}

@@ -29,7 +29,7 @@ local schematic = {
 	doesPathExist = function() return true end,
 }
 T.routeSchematic(schematic)
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getSemaphore = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getSemaphore = function() return nil end}
 _Com = T.noop()
 
 local function entry(name, arrival, departure)

@@ -4,6 +4,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Timetable = require("lua.core.Timetable")
 local Message = require("lua.core.Message")
 local TimetableFile = require("lua.core.TimetableFile")
+local Parking = require("lua.Parking")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60
@@ -59,6 +60,33 @@ ReturnTimetables.getNumber = TimetableFile.getReturnNumber
 ---Returns the timetable data of the way back of the given one, see `TimetableFile.mirror()`.
 ReturnTimetables.mirror = TimetableFile.mirror
 
+---Returns the plan of parking the train of the given finished timetable during its layover before the given next timetable of its circulation
+---(see `Parking`), and when it goes back, or `nil` if it is not parked: the layover is shorter than the parking of the circulation
+---(see `TimetableFile.PARKING_DEFAULT`), or than the least stay and the time to go back, or no parking track can take it.
+---@param timetable ServerTimetable The finished timetable.
+---@param next table The next timetable, see `ReturnTimetables.getNext()`.
+---@param track Track The track the train stands on.
+---@param runAround boolean Whether the train will need its locomotive run around it before it leaves.
+---@return {plan: ParkingPlan, backAt: Time}?
+function ReturnTimetables:planParking(timetable, next, track, runAround)
+	local minutes = next.parking or TimetableFile.PARKING_DEFAULT
+	if not next.circulation or minutes <= 0 or not _CurrentTime then
+		return nil
+	end
+	local layover = next.start:getInt() - _CurrentTime:getInt()
+	local backAt = next.start - Parking.getBackLead(runAround) * 60
+	if layover < minutes * 60 or backAt:getInt() - _CurrentTime:getInt() < Parking.MIN_STAY then
+		return nil
+	end
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	local plan = schematic and Parking.plan(schematic, track.id, timetable.id, next.carrier)
+	if not plan then
+		_Log.write(string.format("Train %s is not parked during its layover: no parking track can take it", timetable.id), Severity.INFO)
+		return nil
+	end
+	return {plan = plan, backAt = backAt}
+end
+
 ---Returns the time to turn around of the given train, in minutes: the one its timetable gives, or the default one, longer if its locomotive
 ---has to run around it.
 ---@param timetable ServerTimetable The timetable of the train.
@@ -75,7 +103,7 @@ end
 ---Returns `nil` if the train gets none: its number, if one could be found, its data, its start, and its circulation, if it is of one.
 ---@param timetable ServerTimetable The timetable.
 ---@param runAround boolean Whether the locomotive runs around the train before it leaves.
----@return {number: string?, data: table, start: Time, circulation: string?}?
+---@return {number: string?, data: table, start: Time, circulation: string?, parking: number?, carrier: string?}?
 function ReturnTimetables.getNext(timetable, runAround)
 	local circulations = _Obj.circulations
 	local next = circulations and circulations:getNext(timetable.id)
@@ -95,7 +123,7 @@ function ReturnTimetables.getNext(timetable, runAround)
 		data.stations[1].runAround = runAround or nil
 		-- The start of the file, whatever the layover: the author of the file has planned it, e.g. of a metro. A train not ready by then,
 		-- e.g. late, or still turning around, leaves once it is, late on its timetable, as the dispatchers wait for it.
-		return {number = next.number, data = data, start = next.start, circulation = next.circulation}
+		return {number = next.number, data = data, start = next.start, circulation = next.circulation, parking = next.parking, carrier = next.carrier}
 	end
 	if not ReturnTimetables.hasReturn(timetable.data) then
 		return nil
@@ -210,6 +238,12 @@ function ReturnTimetables:issue(timetable)
 	end
 	assert(next and number and track)
 	local start = next.start
+	-- A long layover of a circulation: the train is parked, see `Parking`. Planned for the train as the train tracker knows it now.
+	local parking = self:planParking(timetable, next, track, runAround)
+	if parking then
+		-- The mark of the station lets the driver go on shunting, see `Parking`; the run-around, if needed, is done back at the platform.
+		next.data.stations[1].runAround = true
+	end
 	local sent, reason = track:setTimetable(number, next.data, start, driver)
 	local message = sent and Message(next.circulation and "return.goesOn" or "return.goesBack", {train = id, number = number, time = start:str()})
 		or Message("return.notTaken", {train = id, reason = tostring(reason)})
@@ -218,7 +252,9 @@ function ReturnTimetables:issue(timetable)
 	if sent then
 		_Obj.trainTracker:forgetTrain(id)
 		_Obj.trainLights:forget(id)
-		if runAround then
+		if parking then
+			_Obj:startParking(track, number, parking.plan, parking.backAt)
+		elseif runAround then
 			-- The driver has stopped with the timetable before, without the mark of the run-around: the locomotive is uncoupled by a command.
 			_Obj:startRunAround(track, true)
 		end

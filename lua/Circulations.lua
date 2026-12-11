@@ -26,7 +26,7 @@ local Circulations = Class:derive("Circulations")
 local START_WAIT_LIMIT = 2 * 60
 
 ---@alias CirculationStart {track: string?, sceneryEnd: string?, trainset: string?}
----@alias Circulation {id: string, start: CirculationStart, timetables: string[]}
+---@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?}
 ---@alias CirculationTimes {start: Time, arrival: Time}[]
 
 ---Creates the register, with no timetables.
@@ -203,7 +203,8 @@ end
 ---Returns the timetable which comes after the given one in its circulation: its number, its data, when it starts, and the circulation,
 ---or `nil` if there is none.
 ---@param timetableID string The number of the timetable.
----@return {number: string, data: table, start: Time, circulation: string}?
+---With the parking of the circulation (see `TimetableFile.PARKING_DEFAULT`) and its carrier, if they are given.
+---@return {number: string, data: table, start: Time, circulation: string, parking: number?, carrier: string?}?
 function Circulations:getNext(timetableID)
 	local place = self.byTimetable[timetableID]
 	local number = place and place.circulation.timetables[place.index + 1]
@@ -211,7 +212,9 @@ function Circulations:getNext(timetableID)
 	if not number or not times or not self.timetables[number] then
 		return nil
 	end
-	return {number = number, data = self.timetables[number], start = times[place.index + 1].start, circulation = tostring(place.circulation.id)}
+	local circulation = place.circulation
+	return {number = number, data = self.timetables[number], start = times[place.index + 1].start, circulation = tostring(circulation.id),
+		parking = tonumber(circulation.parking), carrier = circulation.carrier}
 end
 
 ---Returns the timetable the given circulation starts with in the session: the first one not finished by now, and of them, for a train standing

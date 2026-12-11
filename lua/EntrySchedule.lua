@@ -39,6 +39,7 @@ EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 ---@field name string? The timetable name of the trainset, from its header, e.g. `"rozklad"`.
 ---@field velocity string? The velocity of the trainset, from its header.
 ---@field vehicles string? The rest of the trainset: its vehicles, up to `endtrainset`.
+---@field reversed boolean? Whether the trainset is to be put on the tracks the other way (`reversed` after its header).
 ---@field vehicleNames table<string, true>? The names of its vehicles.
 ---@field spawnedAt Time? When the trainset has been put on the tracks.
 ---@field waitReported string? Why the train, whose time has come, waits to be put on the tracks, as last written to the log, see `:update()`.
@@ -175,7 +176,9 @@ function EntrySchedule:setTrainset(trainset)
         return nil, Message("entry.noVehicles")
     end
     entry.name, entry.velocity = words[2], words[5]
-    entry.vehicles = table.concat(words, " ", 6)
+    -- `reversed` after the header turns the train the other way, as the end of the scenery may too (see `:spawn()`).
+    entry.reversed = words[6] == "reversed"
+    entry.vehicles = table.concat(words, " ", entry.reversed and 7 or 6)
     entry.vehicleNames = names
     for i = #self.entries, 1, -1 do
         local other = self.entries[i]
@@ -233,7 +236,9 @@ end
 ---@param tile Tile The end of the scenery.
 function EntrySchedule:spawn(entry, tile)
     local header = string.format("trainset %s %s %s %s", entry.name, tile.sceneryEndSpawnTrack, tostring(tile.sceneryEndSpawnOffset or 0), entry.velocity)
-    local trainset = header .. (tile.sceneryEndSpawnReversed and " reversed " or " ") .. entry.vehicles
+    -- Turned the other way by the end of the scenery or by the trainset, but not by both.
+    local reversed = (tile.sceneryEndSpawnReversed == true) ~= (entry.reversed == true)
+    local trainset = header .. (reversed and " reversed " or " ") .. entry.vehicles
     _Log.write(string.format("Putting train %s on the tracks behind end of the scenery %s of %s", entry.timetableID, entry.exitID, entry.schematic.shortcut), Severity.INFO)
     _API:spawnTrainset(trainset)
     entry.state, entry.spawnedAt = "spawned", _CurrentTime

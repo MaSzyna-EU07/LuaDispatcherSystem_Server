@@ -48,7 +48,7 @@ local schematic = {
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[1].trackID] end,
 }
 T.routeSchematic(schematic)
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 

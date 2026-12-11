@@ -852,17 +852,44 @@ function TrainTracker:canReverse(timetableID)
     if not (consist and head and head.from) then
         return nil
     end
-    local rear = consist[#consist]
-    if not hasCabTowards(rear, false) then
+    return TrainTracker.canDriveFrom(consist[#consist], false)
+end
+
+---Returns whether the driver can drive the train from the given vehicle at one of its ends: it has a driver's cab at that end, and a drive,
+---or it is coupled with the control to the rest of the train, as the simulator tells the cabs of a passenger car too: its `.mmd` defines them
+---for the views of the passengers (see `API:vehicleGetCabs()`).
+---@param entry TrainConsistVehicle The vehicle, at an end of the consist.
+---@param towardsStart boolean Whether its end facing the start of the consist is meant, i.e. the vehicle is the first one.
+---@return boolean
+function TrainTracker.canDriveFrom(entry, towardsStart)
+    if not hasCabTowards(entry, towardsStart) then
         return false
     end
-    local _, engineType = _API:vehicleGetData(rear.vehicle)
+    local _, engineType = _API:vehicleGetData(entry.vehicle)
     if engineType and engineType ~= "None" then
         return true
     end
-    -- The end of the vehicle facing the rest of the train: its front end, unless it is turned the other way.
-    local _, _, couplings = _API:vehicleGetCoupler(rear.vehicle, rear.reversed and 1 or 0)
+    -- The end of the vehicle facing the rest of the train.
+    local inner = (towardsStart ~= entry.reversed) and 1 or 0
+    local _, _, couplings = _API:vehicleGetCoupler(entry.vehicle, inner)
     return couplings ~= nil and math.floor(couplings / CONTROL) % 2 == 1
+end
+
+---Returns whether the given train can be driven from its front end, the way it goes: the vehicle at its front end has a driver's cab there,
+---and a drive or the control (see `TrainTracker.canDriveFrom()`), e.g. not a train hauled by a locomotive which has pushed it, with the locomotive
+---at its rear end. Returns `nil` if it is not known, see `:canReverse()`.
+---@param timetableID string The timetable ID of the train.
+---@return boolean?
+function TrainTracker:canLead(timetableID)
+    if not _API:canReadCabs() then
+        return nil
+    end
+    local head = self:getHead(timetableID)
+    local consist = self:getConsist(timetableID)
+    if not (consist and head and head.from) then
+        return nil
+    end
+    return TrainTracker.canDriveFrom(consist[1], true)
 end
 
 ---Returns whether the driver of the given train changes the cab within its vehicle when the train goes the other way: the vehicle at the rear

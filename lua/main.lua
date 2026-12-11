@@ -149,6 +149,7 @@ end
 function _Loop()
 	_UpdateCurrentTime()
 	_Obj:updateRunArounds()
+	_Obj:updateParkings()
 	_Obj:turnTrainsStandingTheWrongWay()
 	_Obj:updateLineTraffic()
 	_Obj:updateEntries()

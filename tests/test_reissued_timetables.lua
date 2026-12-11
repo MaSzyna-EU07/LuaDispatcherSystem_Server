@@ -59,7 +59,7 @@ local tracker = {
 }
 -- No blockades behind the exits.
 _MapIndex = {getBlockadeEntry = function() return nil end}
-_Obj = {trainTracker = tracker, getRunAround = function() return nil end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
+_Obj = {trainTracker = tracker, getRunAround = function() return nil end, getParking = function() return nil end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
 -- The way out of the schematic is found by the final station: exitE for B, none for another one. It is tested in `test_registration.lua`.
 DispatcherTrain.getExitTile = function(self) return self.timetable.stations[#self.timetable.stations].name == "B" and exitE or nil end
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
