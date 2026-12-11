@@ -122,7 +122,7 @@ local function finish(value, canReverse)
 	_Obj.trainTracker.getTracks = function() return {} end
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
-	_Obj.startRunAround = function(_, track) table.insert(runArounds, track.id) end
+	_Obj.startRunAround = function(_, track, givenStanding) table.insert(runArounds, track.id .. (givenStanding and " standing" or "")) end
 	return timetable, runArounds
 end
 
@@ -156,7 +156,7 @@ T.test("a locomotive which cannot go the other way runs around its train, which 
 	local _, runArounds = finish(true, false)
 	wait(ReturnTimetables.ISSUE_DELAY)
 	local back = assert(_Obj:getTimetable("R0"))
-	assert(back:hasRunAroundAt(1) and #runArounds == 1 and runArounds[1] == "T1", "the run-around is started")
+	assert(back:hasRunAroundAt(1) and #runArounds == 1 and runArounds[1] == "T1 standing", "the run-around is started, uncoupling by a command: " .. tostring(runArounds[1]))
 	assert(back.stations[1].departure:str() == "10:40", "20 minutes: " .. back.stations[1].departure:str())
 end)
 

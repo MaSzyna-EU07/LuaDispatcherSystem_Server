@@ -193,7 +193,7 @@ T.test("a circulation starting through an end of the scenery is planned to come 
 	assert(#planned == 2, "once")
 end)
 
-T.test("a timetable finished gets the next one of its circulation at its time, or once the train has turned around, instead of its mirror", function()
+T.test("a timetable finished gets the next one of its circulation at its time in the file, however short the layover, instead of its mirror", function()
 	local circulations = load(file())
 	_CurrentTime = Time.hm(9, 0)
 	local r1 = _Obj:addTimetable("R1", file().timetables.R1, Time.hm(9, 40))
@@ -201,9 +201,14 @@ T.test("a timetable finished gets the next one of its circulation at its time, o
 	assert(ReturnTimetables.hasNext(r1))
 	local next = assert(ReturnTimetables.getNext(r1, false))
 	assert(next.number == "R2" and next.start == Time.hm(10, 10) and next.circulation == "C1")
-	-- A run-around takes 20 minutes from the arrival at 10:00, so R2 leaves at 10:20.
+	-- A run-around would take 20 minutes from the arrival at 10:00, but R2 starts at 10:10 as planned: a train not ready by then leaves late.
 	next = assert(ReturnTimetables.getNext(r1, true))
-	assert(next.start == Time.hm(10, 20) and next.data.stations[1].runAround == true and circulations.timetables.R2.stations[1].runAround == nil)
+	assert(next.start == Time.hm(10, 10) and next.data.stations[1].runAround == true and circulations.timetables.R2.stations[1].runAround == nil)
+	-- A layover of 3 minutes, e.g. of a metro.
+	circulations.timetables.R2.start = "10:03"
+	circulations.times = {}
+	next = assert(ReturnTimetables.getNext(r1, false))
+	assert(next.start == Time.hm(10, 3), tostring(next.start))
 	assert(ReturnTimetables.preview(r1).id == "R2")
 	-- The last timetable of the circulation has none, and a timetable of no circulation has its mirror only with the field `"return"`.
 	local r3 = _Obj:addTimetable("R3", file().timetables.R3, Time.dhms(1, 6, 0, 0))

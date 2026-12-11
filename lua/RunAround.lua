@@ -18,7 +18,9 @@ local Message = require("lua.core.Message")
 ---With it, the driver uncouples the locomotive on their own after stopping (with the cars behind it), goes on shunting and no longer
 ---looks at that W4. That is why no command is sent to uncouple: sent to an uncoupled locomotive, `Shunt 0 0` would hold it in place.
 ---At a station which is not in the timetable of the train, the driver has no W4 of its own station, so no mark is needed there,
----and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`). Either way, the driver drives as a train again once it has coupled
+---and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`), as it is for a train given the timetable with the mark while it has been
+---standing at the station, e.g. the next one of its circulation (see `ReturnTimetables:issue()`): its driver has stopped without the mark,
+---and does not uncouple on their own. Either way, the driver drives as a train again once it has coupled
 ---to the other end of the train (`Shunt -3 <couplers>`, see `RunAround:getCouplers()`).
 ---@class RunAround : Class
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string, uncouple: boolean?): RunAround

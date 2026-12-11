@@ -317,7 +317,10 @@ end
 
 ---Starts running the locomotive of the train standing on the given track around its train. Problems are reported to the client.
 ---@param track Track The track the train is standing on.
-function Objects:startRunAround(track)
+---@param givenStanding boolean? Whether the train has been given the timetable with the run-around while it has been standing there, e.g. the next
+---one of its circulation: its driver has stopped before the station had the mark of the run-around, so the locomotive is uncoupled by a command,
+---as at a station which is not in the timetable (see `RunAround`).
+function Objects:startRunAround(track, givenStanding)
 	local timetableID = track:getTimetable()
 	local timetableIDs = track:getTimetables()
 	local problem = nil
@@ -351,7 +354,7 @@ function Objects:startRunAround(track)
 	end
 	assert(timetableID)
 	assert(schematic)
-	local runAround = RunAround(schematic, track.id, timetableID, offTimetable)
+	local runAround = RunAround(schematic, track.id, timetableID, offTimetable or givenStanding == true)
 	local planned, reason = runAround:plan()
 	if not planned then
 		_Com:notify(Message("runAround.notStarted", {train = timetableID, track = track.id, problem = reason}), NotificationColor.RED)

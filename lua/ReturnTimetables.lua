@@ -69,14 +69,14 @@ function ReturnTimetables.getTurnaround(timetable, runAround)
 end
 
 ---Returns the timetable the train of the given timetable gets once it has finished it: the next one of its circulation (see `Circulations:getNext()`),
----starting at its time, or once the train has turned around (see `:getStartTime()`) if that is later; or, for a timetable with the field `"return"`,
----its mirror (see `ReturnTimetables.mirror()`) under the other number of its pair. Its first station has the run-around if so given.
+---starting at its time in the file, however short the layover; or, for a timetable with the field `"return"`, its mirror (see `ReturnTimetables.mirror()`)
+---under the other number of its pair, starting once the train has turned around (see `:getStartTime()`). Its first station has the run-around
+---if so given.
 ---Returns `nil` if the train gets none: its number, if one could be found, its data, its start, and its circulation, if it is of one.
 ---@param timetable ServerTimetable The timetable.
 ---@param runAround boolean Whether the locomotive runs around the train before it leaves.
 ---@return {number: string?, data: table, start: Time, circulation: string?}?
 function ReturnTimetables.getNext(timetable, runAround)
-	local earliest = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
 	local circulations = _Obj.circulations
 	local next = circulations and circulations:getNext(timetable.id)
 	if next then
@@ -93,12 +93,14 @@ function ReturnTimetables.getNext(timetable, runAround)
 			data.stations[i] = copy
 		end
 		data.stations[1].runAround = runAround or nil
-		local start = next.start:getInt() >= earliest:getInt() and next.start or earliest
-		return {number = next.number, data = data, start = start, circulation = next.circulation}
+		-- The start of the file, whatever the layover: the author of the file has planned it, e.g. of a metro. A train not ready by then,
+		-- e.g. late, or still turning around, leaves once it is, late on its timetable, as the dispatchers wait for it.
+		return {number = next.number, data = data, start = next.start, circulation = next.circulation}
 	end
 	if not ReturnTimetables.hasReturn(timetable.data) then
 		return nil
 	end
+	local earliest = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
 	local _, given = readReturn(timetable.data)
 	local final = timetable.stations[#timetable.stations]
 	return {number = ReturnTimetables.getNumber(timetable.id, given), data = ReturnTimetables.mirror(timetable.data, timetable.id, final.track, runAround), start = earliest}
@@ -217,7 +219,8 @@ function ReturnTimetables:issue(timetable)
 		_Obj.trainTracker:forgetTrain(id)
 		_Obj.trainLights:forget(id)
 		if runAround then
-			_Obj:startRunAround(track)
+			-- The driver has stopped with the timetable before, without the mark of the run-around: the locomotive is uncoupled by a command.
+			_Obj:startRunAround(track, true)
 		end
 	end
 end

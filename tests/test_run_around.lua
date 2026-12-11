@@ -211,6 +211,13 @@ T.test("no run-around if the train does not stop at the station, as its departur
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 end)
 
+T.test("a train given the timetable with the run-around while standing has its locomotive uncoupled by a command", function()
+	setUp()
+	_Obj:startRunAround(track("T1"), true)
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(runAround.uncouple and #commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+end)
+
 T.test("a run-around at a station which is not in the timetable needs no mark there, and the locomotive is uncoupled by a command", function()
 	createStation(false)
 	-- The train goes from Start to Far, and waits at Station, e.g. as it cannot go on from there.
