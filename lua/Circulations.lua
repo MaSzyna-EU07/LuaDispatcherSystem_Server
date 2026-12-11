@@ -311,38 +311,39 @@ function Circulations:startCirculation(circulation, state, times)
 		return
 	end
 	state.done = true
-	local given, problem = track:setTimetable(number, data, start, driver)
+	-- A train standing on a parking track is taken for parked there: its driver goes shunting, and keeps to the shunting signals,
+	-- until the train is back at the platform.
+	local platform = self:getStartPlatform(id, track, data)
+	local given, problem = track:setTimetable(number, data, start, driver, platform ~= nil)
 	local message = given and Message("circulations.started", {circulation = id, train = number, time = start:str()})
 		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
 	_Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
 	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
-	if given then
-		self:parkAtStart(id, track, number, data, start)
+	if given and platform then
+		_Obj:startParked(track, number, platform, start)
 	end
 end
 
----Takes the train of the given circulation for parked, if it starts on a parking track (see `Tile.parkingTrack`): it goes to the track
----of its first station before it departs from there, see `Objects:startParked()`. The track is the one of its timetable, or else any one
----of that station, see `Parking.findPlatform()`.
+---Returns the track a train of the given circulation starting on the given track goes to before it departs, if it starts on a parking track
+---(see `Tile.parkingTrack`), see `Objects:startParked()`: the track of its first station of its timetable, or else any one of that station,
+---see `Parking.findPlatform()`. Returns `nil` for another track, and if there is none, which the client is told.
 ---@private
 ---@param id string The ID of the circulation.
 ---@param track Track The track of its start.
----@param number string The number of the timetable the train has been given.
 ---@param data table The data of the timetable.
----@param start Time When the timetable starts.
-function Circulations:parkAtStart(id, track, number, data, start)
+---@return string?
+function Circulations:getStartPlatform(id, track, data)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	local trackInfo = schematic and schematic.index:getTrack(track.id)
 	if not schematic or not trackInfo or not trackInfo.parking then
-		return
+		return nil
 	end
 	local first = data.stations[1]
 	local platform = Parking.findPlatform(schematic, first.name, first.track)
 	if not platform then
 		self:tell(Message("circulations.problem", {circulation = id, problem = Message("circulations.noPlatform", {track = track.id, station = first.name})}))
-		return
 	end
-	_Obj:startParked(track, number, platform, start)
+	return platform
 end
 
 return Circulations

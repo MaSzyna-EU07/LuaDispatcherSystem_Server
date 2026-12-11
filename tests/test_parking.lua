@@ -225,6 +225,24 @@ end)
 -- A circulation starting on the parking track TX: its train goes to its platform before it departs.
 local START_DATA = {category = "TME", stations = {{name = "Station", track = "1"}, {name = "Start", travelTime = 10}}}
 
+---Starts the circulation C1 of the timetable of the given data, departing at 10:30, on the given track, and returns the data given
+---to the train and whether it goes shunting first, see `Circulations:startCirculation()`.
+---@param trackID string The track.
+---@param data table The data of the timetable.
+---@return table?, boolean?
+local function startCirculation(trackID, data)
+	local circulations = _Obj.circulations
+	circulations.timetables.TME1 = data
+	local given, shunting = nil, nil
+	---@diagnostic disable-next-line: duplicate-set-field
+	track(trackID).setTimetable = function(_, number, timetableData, start, driver, shuntingFirst)
+		given, shunting = timetableData, shuntingFirst
+		return true
+	end
+	circulations:startCirculation({id = "C1", start = {track = trackID}, timetables = {"TME1"}}, {index = 1, spawned = true}, {{start = Time.hm(10, 30)}})
+	return given, shunting
+end
+
 ---Sets up the station with the train of a circulation standing on TX, its timetable given, departing at 10:30 from track 1.
 ---@param facingOut boolean Whether it faces west, towards the platform, from the end of the tracks, so that its front is not known.
 ---@return Parking
@@ -243,7 +261,9 @@ local function setUpStart(facingOut)
 		end
 		free("TW2")
 	end
-	_Obj.circulations:parkAtStart("C1", track("TX"), "TME1", START_DATA, Time.hm(10, 30))
+	local given, shunting = startCirculation("TX", START_DATA)
+	-- Shunting until the train is back at the platform, without the mark of the run-around, which would turn a multiple unit round there.
+	assert(given == START_DATA and shunting == true and not given.stations[1].runAround, "the timetable given, the driver shunting")
 	return assert(_Obj:getParking("TME1"), "taken for parked")
 end
 
@@ -298,11 +318,39 @@ T.test("the train of a circulation starting on a parking track goes to the track
 	assert(platformOf("Station", "2") == nil, "no shunting target")
 	assert(platformOf("Elsewhere", "1") == nil)
 	enter("TX", loco)
-	_Obj.circulations:parkAtStart("C1", track("TX"), "TME1", {stations = {{name = "Elsewhere"}, {name = "Start"}}}, Time.hm(10, 30))
-	assert(_Obj:getParking("TME1") == nil and #notifications == 1 and notifications[1]:find("Elsewhere", 1, true), table.concat(notifications, "|"))
+	local given, shunting = startCirculation("TX", {stations = {{name = "Elsewhere"}, {name = "Start"}}})
+	assert(given and _Obj:getParking("TME1") == nil and not shunting, "not taken for parked")
+	local told = 0
+	for _, text in ipairs(notifications) do
+		told = told + (text:find("Elsewhere", 1, true) and 1 or 0)
+	end
+	assert(told == 1, table.concat(notifications, "|"))
 	-- Not a parking track: the train departs from where it stands.
-	_Obj.circulations:parkAtStart("C1", track("T1"), "TME1", START_DATA, Time.hm(10, 30))
-	assert(_Obj:getParking("TME1") == nil)
+	enter("T1", {name = "loco2", timetable = "TME1"})
+	given, shunting = startCirculation("T1", START_DATA)
+	assert(given and _Obj:getParking("TME1") == nil and not shunting)
+end)
+
+T.test("a train which has come back to the platform before its route has been set is back, and is dispatched from there", function()
+	local parking = setUpStart(false)
+	wait(1)
+	_CurrentTime = assert(parking.backAt)
+	wait(1)
+	assert(parking.state == "back")
+	-- Its driver goes at once, past the shunting signal at stop.
+	commands = {}
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T1", vehicle)
+	end
+	wait(1)
+	assert(parking.state == "back", "not back while still on the parking track too")
+	free("TX")
+	free("TW2")
+	wait(1)
+	assert(_Obj:getParking("TME1") == nil and commands[1] == "loco:Wait_for_orders 0 0", table.concat(commands, ","))
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "no route set after it")
+	_CurrentTime = Time.hm(10, 0)
 end)
 
 T.finish()

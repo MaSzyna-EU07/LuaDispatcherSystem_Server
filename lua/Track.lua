@@ -314,6 +314,13 @@ function Track:getTimetables()
 	return _Utils.tableGetSortedKeys(names)
 end
 
+---The first value of the command `Timetable` (also given with a timetable as text) for a train which goes as a shunting move to the track
+---of its first station first, e.g. from a parking track (see `Circulations:getStartPlatform()`): the AI driver starts shunting and waits
+---for a signal, keeps to the shunting signals, and drives as a train from the W4 of that station on (MaSzyna `TController::OrdersInit()`).
+---With 0 the driver drives as a train at once, past the shunting signals; the mark `@` of the station would make the driver change the cab
+---of a multiple unit at that W4, or uncouple a locomotive there.
+Track.SHUNTING_START_SPEED = 0.01
+
 ---Generates and sends a new timetable to the only train with a driver on this track, see `:findDriver()`, or to the given driver.
 ---A simulator which takes a timetable as text gets it so, otherwise as a file and the command `Timetable` (see `API:canSetTimetableText()`).
 ---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
@@ -322,8 +329,9 @@ end
 ---@param data table The timetable data.
 ---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@param driver TDynamicObject*? The vehicle with the driver, e.g. of a train put on this track by the server, see `EntrySchedule`.
+---@param shunting boolean? Whether the train first goes as a shunting move to the track of its first station, see `SHUNTING_START_SPEED`.
 ---@return boolean, (string|Message)?
-function Track:setTimetable(number, data, startTime, driver)
+function Track:setTimetable(number, data, startTime, driver, shunting)
 	local problem = nil
 	if not driver then
 		driver, problem = self:findDriver()
@@ -333,14 +341,15 @@ function Track:setTimetable(number, data, startTime, driver)
 		return false, problem
 	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
+	local speed = shunting and Track.SHUNTING_START_SPEED or 0
 	if not _API:canSetTimetableText() then
 		timetable:exportSim()
 		self:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
-		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = 0, num2 = 0})
+		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = speed, num2 = 0})
 		return true
 	end
 	self:say(string.format("Giving timetable %s as text", number), Severity.INFO)
-	local given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), 0, 0)
+	local given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), speed, 0)
 	if not given then
 		self:say(string.format("Timetable %s not taken by the simulator: %s", number, tostring(reason)), Severity.ERROR)
 	end

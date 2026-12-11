@@ -281,6 +281,13 @@ end
 function Parking:update()
 	if self.state == "out" or self.state == "back" then
 		local move = assert(self.current)
+		if not move.routeSet and self.state == "back" and self:isBackWithoutRoute() then
+			-- The driver has not waited for the signal, e.g. driving as a train, so that the route cannot be set any longer: the train is back.
+			_Log.write(string.format("Train %s has come back to %s before its route has been set", self.timetableID, self.trackID), Severity.ERROR)
+			self:stopWatching(move)
+			self:arriveBack()
+			return
+		end
 		if not move.routeSet then
 			if _Ticks >= self.routeAllowedAt then
 				self:setRoute(move)
@@ -337,6 +344,16 @@ function Parking:findWayBack(head)
 		end
 	end
 	return nil, false
+end
+
+---Returns whether the train has come back to the platform from its parking track, which it has left, before the route of the move back
+---has been set.
+---@private
+---@return boolean
+function Parking:isBackWithoutRoute()
+	local head = _Obj.trainTracker:getHead(self.timetableID)
+	local parkingTrack = _Obj:getTrack(self.plan.parkingTrack)
+	return head ~= nil and head.track == self.trackID and parkingTrack ~= nil and not parkingTrack.occupied
 end
 
 ---Starts the move back to the platform, if its way is free; otherwise it is tried again later, and the client is told once.
