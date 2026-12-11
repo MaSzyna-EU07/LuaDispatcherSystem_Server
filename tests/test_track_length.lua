@@ -116,6 +116,19 @@ T.test("the length of a track given in the editor is taken, and else the one the
 	simLengths = nil
 end)
 
+T.test("the tracks of a schematic without an isolated circuit in the simulator are found, if it tells it", function()
+	setup(350, nil, nil, false)
+	assert(#_MapIndex:findTracksWithoutSimCircuit("ST") == 0, "the simulator does not tell it")
+	simLengths = {sa = 100, tw1 = 50, t1w = 20, t1 = 999, tw2 = 50, tx = 80, ts = 60}
+	setup(350, nil, nil, false)
+	local missing = _MapIndex:findTracksWithoutSimCircuit("ST")
+	assert(table.concat(missing, ",") == "T2", table.concat(missing, ","))
+	assert(_MapIndex:hasSimCircuit("T1") == true and _MapIndex:hasSimCircuit("T2") == false)
+	assert(_MapIndex:getTrackLength("T2") == nil)
+	assert(#_MapIndex:findTracksWithoutSimCircuit("XX") == 0, "no such schematic")
+	simLengths = nil
+end)
+
 T.test("a train stops on another track of its station if it does not fit on the one of its timetable, and the client is told", function()
 	local train = setup(200, 500, 300, true)
 	assert(stopTrack(train) == "2", tostring(stopTrack(train)))

@@ -263,7 +263,7 @@ local function setUpStart(facingOut)
 	end
 	local given, shunting = startCirculation("TX", START_DATA)
 	-- Shunting until the train is back at the platform, without the mark of the run-around, which would turn a multiple unit round there.
-	assert(given == START_DATA and shunting == true and not given.stations[1].runAround, "the timetable given, the driver shunting")
+	assert(given == START_DATA and shunting == true and not START_DATA.stations[1].runAround, "the timetable given, the driver shunting")
 	return assert(_Obj:getParking("TME1"), "taken for parked")
 end
 

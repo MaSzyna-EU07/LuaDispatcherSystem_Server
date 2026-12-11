@@ -42,4 +42,21 @@ T.test("the second midnight starts the next day", function()
 	assert(_Day == 2 and _CurrentTime.d == 2)
 end)
 
+T.test("the client is told about the tracks without an isolated circuit in the scenery, each one once, on its first schematic", function()
+	local notified = {}
+	local com, objects, mapIndex = _Com, _Obj, _MapIndex
+	local NotificationColor = require("lua.core.Enums.NotificationColor")
+	_Com = {notify = function(_, message, color) table.insert(notified, tostring(message) .. "|" .. (color == NotificationColor.ORANGE and "orange" or "?")) end}
+	_Obj = {getSchematicList = function() return {"A", "B", "C"} end}
+	local missing = {A = {"A_1", "L1"}, B = {"L1"}, C = {}}
+	_MapIndex = {findTracksWithoutSimCircuit = function(_, name) return missing[name] end}
+	_CheckSimCircuits()
+	assert(#notified == 1 and notified[1]:find("^A: no isolated circuit of the scenery for A_1, L1") and notified[1]:find("|orange$"), table.concat(notified, "\n"))
+	-- Only the schematic reloaded.
+	notified = {}
+	_CheckSimCircuits("B")
+	assert(#notified == 1 and notified[1]:find("^B: [^|]* for L1:"), table.concat(notified, "\n"))
+	_Com, _Obj, _MapIndex = com, objects, mapIndex
+end)
+
 T.finish()

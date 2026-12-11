@@ -15,8 +15,12 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local SessionRecorder = require("lua.SessionRecorder")
 local API = require("lua.API")
 local Random = require("lua.core.Random")
+local Message = require("lua.core.Message")
+local NotificationColor = require("lua.core.Enums.NotificationColor")
 
 _Ticks = 0
+---Whether the simulator has started, having read the whole scenery, see `_CheckSimCircuits()`.
+_SimStarted = false
 _CurrentTime = Time.hm(11, 30)
 ---The callbacks the server has set, see `_CreateCallback()`.
 ---@type table<string, function[]>
@@ -62,7 +66,34 @@ function _Init(scenario, filename)
 	_Obj.circulations:load(_Filename:sub(1, _Filename:len() - 5) .. ".json")
 
 	_CreateLoopEvent("loop", _TryLoop, 1)
-	_API:eventCreate("onstart_lua", 0.1, 0, function() _DoCallback("start") end)
+	_API:eventCreate("onstart_lua", 0.1, 0, function()
+		-- Once the simulator has read the whole scenery.
+		_SimStarted = true
+		_CheckSimCircuits()
+		_DoCallback("start")
+	end)
+end
+
+---Tells the client about the tracks of the given schematic, or of all of them, which have no isolated circuit in the scenery
+---(see `MapIndex:findTracksWithoutSimCircuit()`), e.g. drawn with a wrong ID, as nothing works on them as it should. A track on more
+---than one schematic is told on the first one only, when all of them are checked.
+---@param schematicID string? The shortcut of the schematic, if only that one is checked.
+function _CheckSimCircuits(schematicID)
+	local told = {}
+	for i, name in ipairs(schematicID and {schematicID} or _Obj:getSchematicList()) do
+		local tracks = {}
+		for j, trackID in ipairs(_MapIndex:findTracksWithoutSimCircuit(name)) do
+			if not told[trackID] then
+				told[trackID] = true
+				table.insert(tracks, trackID)
+			end
+		end
+		if #tracks > 0 then
+			local message = Message("schematic.noCircuits", {schematic = name, tracks = Message.list(tracks)})
+			_Log.write(tostring(message), Severity.ERROR)
+			_Com:notify(message, NotificationColor.ORANGE)
+		end
+	end
 end
 
 ---Sets the seed of the random decisions of the session (see `_Random`) and writes it to the logs.
@@ -102,6 +133,10 @@ function _LoadSchematics(schematicID)
 		-- Blockades and the scans for the next semaphores can go through several schematics,
 		-- so they are generated again on all of them, also when only one schematic has been reloaded.
 		_GenerateSchematicLinks()
+		-- Before the start, the simulator may not have read the whole scenery yet: checked then once it has.
+		if _SimStarted then
+			_CheckSimCircuits(schematicID)
+		end
 	else
 		_Log.write("Failed to (re)load project file: " .. projFilename, Severity.ERROR)
 	end

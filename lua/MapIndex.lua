@@ -232,6 +232,17 @@ function MapIndex:getTrackLength(trackID)
     if length then
         return length
     end
+    if not self:hasSimCircuit(trackID) then
+        return nil
+    end
+    return self.simTrackLengths[trackID] or nil
+end
+
+---Returns whether the simulator has an isolated circuit of the given track, i.e. one with a track of the scenery in it, so that it tells
+---when a train is on it. Returns `nil` if the simulator cannot tell it (see `API:canReadTrackLength()`).
+---@param trackID string The track ID.
+---@return boolean?
+function MapIndex:hasSimCircuit(trackID)
     if not _API:canReadTrackLength() then
         return nil
     end
@@ -239,7 +250,26 @@ function MapIndex:getTrackLength(trackID)
         -- The simulator keeps the names of the isolated circuits in lowercase, as it reads the scenery so.
         self.simTrackLengths[trackID] = _API:isolatedGetLength(string.lower(trackID)) or false
     end
-    return self.simTrackLengths[trackID] or nil
+    return self.simTrackLengths[trackID] ~= false
+end
+
+---Returns the IDs of the tracks of the given schematic which have no isolated circuit in the simulator (see `:hasSimCircuit()`),
+---in alphabetical order: no train is ever seen on them, so that the routes through them are never released. Returns an empty list
+---if the simulator cannot tell it.
+---@param schematicID string The shortcut of the schematic.
+---@return string[]
+function MapIndex:findTracksWithoutSimCircuit(schematicID)
+    local missing = {}
+    local schematic = _Obj:getSchematic(schematicID)
+    if not schematic then
+        return missing
+    end
+    for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
+        if self:hasSimCircuit(trackID) == false then
+            table.insert(missing, trackID)
+        end
+    end
+    return missing
 end
 
 ---Returns the IDs of the tracks the given track meets, on any schematic or through an exit, in alphabetical order.

@@ -27,6 +27,8 @@ A `config` block of the scenery does not set it. An older build works as before.
 
 A build with `dynobj_getname` also tells the server the names of the vehicles in the scenery, which the client then shows instead of their IDs.
 
+A build with `isolated_getlength` also tells the server which tracks of the schematics have no isolated circuit in the scenery, e.g. drawn with a wrong ID: no train is ever seen on them, so the routes through them are never released. The client is told once the simulator has started, and again for a schematic reloaded later.
+
 Next, you have to prepare a scenery. There's a lot of things to be done, but basically the thing that works right now is the latest LK2 version from its repo.
 
 Edit `LK2_Sandbox.scn` included with that scenery so that it has the following contents:
