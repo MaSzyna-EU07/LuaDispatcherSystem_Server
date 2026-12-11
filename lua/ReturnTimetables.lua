@@ -3,6 +3,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Timetable = require("lua.core.Timetable")
 local Message = require("lua.core.Message")
+local TimetableFile = require("lua.core.TimetableFile")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60
@@ -41,42 +42,8 @@ function ReturnTimetables:new()
 	self.trains = setmetatable({}, {__mode = "k"})
 end
 
----Returns the time to turn around and the number given by the field `"return"` of the given timetable data, if any.
----@param data table The timetable data.
----@return number?, string?
-local function readReturn(data)
-	local value = data["return"]
-	if type(value) == "number" then
-		return value, nil
-	elseif type(value) == "table" then
-		return tonumber(value.turnaround), value.number
-	end
-	return nil, nil
-end
-
----Returns a copy of the given timetable data of a train going back the way it has come, see `ReturnTimetables.mirror()`, with the first station
----on the given track, where the train stands, if it is known, and with the run-around there as given.
----@param data table The timetable data, as for the command `ttd`.
----@param track string? The station track the train stands on at its first station.
----@param runAround boolean Whether the locomotive runs around the train at the first station (see `RunAround`).
----@return table
-local function restore(data, track, runAround)
-	local copy = {}
-	for key, value in pairs(data) do
-		copy[key] = value
-	end
-	copy.stations = {}
-	for i, station in ipairs(data.stations) do
-		local stationCopy = {}
-		for key, value in pairs(station) do
-			stationCopy[key] = value
-		end
-		copy.stations[i] = stationCopy
-	end
-	copy.stations[1].track = track or copy.stations[1].track
-	copy.stations[1].runAround = runAround or nil
-	return copy
-end
+---Returns the time to turn around and the number given by the field `"return"` of the given timetable data, see `TimetableFile.readReturn()`.
+local readReturn = TimetableFile.readReturn
 
 ---Returns whether the given timetable data asks for a return timetable.
 ---@param data table? The timetable data.
@@ -86,94 +53,11 @@ function ReturnTimetables.hasReturn(data)
 	return value ~= nil and value ~= false
 end
 
----Returns the number of the return timetable of the given train: the given one, or the other number of its pair. The letters stay,
----the first two digits, which tell the regions where the train starts and ends, swap (`X0` and `XX` go into each other, X being 1-9),
----and the last digit changes its parity, as the trains of the two directions have numbers of different parity: e.g. `MPE1213` and `MPE2112`,
----`ROJ11899` and `ROJ10898`. A number of fewer than three digits only changes its parity. Returns `nil` if the number has no digits to pair
----and none is given.
----@param timetableID string The timetable ID of the train.
----@param given string? The number given by the timetable.
----@return string?
-function ReturnTimetables.getNumber(timetableID, given)
-	if given then
-		return given
-	end
-	local letters, digits, rest = timetableID:match("^(%D*)(%d+)(.*)$")
-	if not digits then
-		return nil
-	end
-	if #digits >= 3 then
-		local first, second = digits:sub(1, 1), digits:sub(2, 2)
-		if second == "0" then
-			second = first
-		elseif first == second then
-			second = "0"
-		else
-			first, second = second, first
-		end
-		digits = first .. second .. digits:sub(3)
-	end
-	-- Only the last digit changes, so nothing is carried: an even one goes up by one, an odd one down.
-	local last = tonumber(digits:sub(-1))
-	digits = digits:sub(1, -2) .. tostring(last % 2 == 0 and last + 1 or last - 1)
-	return letters .. digits .. rest
-end
+---Returns the number of the return timetable of the given train, see `TimetableFile.getReturnNumber()`.
+ReturnTimetables.getNumber = TimetableFile.getReturnNumber
 
----Returns the timetable data of the way back of the given one, from its final station to its first one: the stations in the opposite order,
----each with its stop, the travel times between them as on the way there, and their kilometers. The speed of each section stays on it:
----as it applies before the station (see `TimetableEntry.speed`), it moves to the other end of the section, and so does the number of tracks,
----which applies after it (see `TimetableEntry.tracks`). The first station has the given track, where the train stands, and the final one
----the track of the first station of the given timetable; the stations between have no track, as the trains of the other direction often stop
----on other ones. The header stays, and the field `"return"` gives the train its return back, under the number it has now, and keeps the given
----data in its field `original`: the way back of a way back is that data again, with all its tracks (see `restore()`), rather than a mirror
----of a mirror, which would have lost the tracks of the stations between.
----@param data table The timetable data, as for the command `ttd`.
----@param timetableID string The timetable ID of the train now, the number of the return of its return.
----@param track string? The station track the train stands on at its final station.
----@param runAround boolean Whether the locomotive runs around the train at the first station (see `RunAround`).
----@return table
-function ReturnTimetables.mirror(data, timetableID, track, runAround)
-	local original = type(data["return"]) == "table" and data["return"].original
-	if original then
-		return restore(original, track, runAround)
-	end
-	local stations = data.stations
-	local n = #stations
-	-- The speed of the section up to each station, and the number of tracks past it, carried on where they are not given.
-	local sectionSpeeds, sectionTracks = {}, {}
-	for j = 1, n do
-		sectionSpeeds[j] = stations[j].speed or sectionSpeeds[j - 1]
-		sectionTracks[j] = stations[j].tracks or sectionTracks[j - 1]
-	end
-	local mirrored = {}
-	local lastSpeed, lastTracks = nil, nil
-	for i = 1, n do
-		local j = n + 1 - i
-		local original = stations[j]
-		local station = {name = original.name, km = original.km}
-		if i > 1 then
-			station.travelTime = stations[j + 1].travelTime
-		end
-		if i > 1 and i < n then
-			station.stopTime = original.stopTime
-		end
-		-- The section from this station on the way back is the one up to the next one on the way there.
-		local speed = i == 1 and sectionSpeeds[n] or sectionSpeeds[j + 1]
-		if speed ~= lastSpeed then
-			station.speed, lastSpeed = speed, speed
-		end
-		local tracks = j > 1 and sectionTracks[j - 1] or nil
-		if tracks and tracks ~= lastTracks then
-			station.tracks, lastTracks = tracks, tracks
-		end
-		table.insert(mirrored, station)
-	end
-	mirrored[1].track = track
-	mirrored[1].runAround = runAround or nil
-	mirrored[n].track = stations[1].track
-	local turnaround = readReturn(data)
-	return {category = data.category, name = data.name, line = data.line, stations = mirrored, ["return"] = {turnaround = turnaround, number = timetableID, original = data}}
-end
+---Returns the timetable data of the way back of the given one, see `TimetableFile.mirror()`.
+ReturnTimetables.mirror = TimetableFile.mirror
 
 ---Returns the time to turn around of the given train, in minutes: the one its timetable gives, or the default one, longer if its locomotive
 ---has to run around it.
