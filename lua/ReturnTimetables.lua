@@ -195,29 +195,9 @@ function ReturnTimetables.getStartTime(timetable, turnaround)
 	return time
 end
 
----Returns the vehicle with the driver of the given train, whose driver has dropped its timetable name: the only vehicle with a driver on its tracks
----(see `TrainTracker:getTracks()`), or `nil` if there is none or more than one.
----@param timetableID string The timetable ID of the train.
----@return TDynamicObject*?
-local function findNamelessDriver(timetableID)
-	local found = nil
-	for i, trackID in ipairs(_Obj.trainTracker:getTracks(timetableID)) do
-		local track = _Obj:getTrack(trackID)
-		for j, vehicle in ipairs(track and track:getVehicles() or {}) do
-			if _API:trainGetName(vehicle) and vehicle ~= found then
-				if found then
-					return nil
-				end
-				found = vehicle
-			end
-		end
-	end
-	return found
-end
-
 ---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `Track:setTimetable()`), and starts
----the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). The client is told what has been
----done, or why it could not be.
+---the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). A train parked during its layover
+---gets it later, on its parking track (see `Parking`). The client is told what has been done, or why it could not be.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
 function ReturnTimetables:issue(timetable)
@@ -227,7 +207,8 @@ function ReturnTimetables:issue(timetable)
 	local runAround = known.canReverse == false
 	local next = ReturnTimetables.getNext(timetable, runAround)
 	local number = next and next.number
-	local driver = known.driver or findNamelessDriver(id)
+	-- The vehicle seen with the driver at the end of the timetable, unless the driver has left it since, e.g. changing the cab.
+	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
 	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
 	local problem = not number and Message("return.noNumber")
 		or not driver and Message("return.noDriver") or not track and Message("return.noTrack") or nil
@@ -237,13 +218,14 @@ function ReturnTimetables:issue(timetable)
 		_Com:notify(message, NotificationColor.RED)
 		return
 	end
-	assert(next and number and track)
+	assert(next and number and driver and track)
 	local start = next.start
 	-- A long layover of a circulation: the train is parked, see `Parking`. Planned for the train as the train tracker knows it now.
+	-- It goes there with its timetable finished, and gets the next one there; the run-around, if needed, is done back at the platform.
 	local parking = self:planParking(timetable, next, track, runAround)
 	if parking then
-		-- The mark of the station lets the driver go on shunting, see `Parking`; the run-around, if needed, is done back at the platform.
-		next.data.stations[1].runAround = true
+		_Obj:startParking(track, number, parking.plan, parking.backAt, {data = next.data, start = start, driver = driver, previousID = id, circulation = next.circulation})
+		return
 	end
 	local sent, reason = track:setTimetable(number, next.data, start, driver)
 	local message = sent and Message(next.circulation and "return.goesOn" or "return.goesBack", {train = id, number = number, time = start:str()})
@@ -253,9 +235,7 @@ function ReturnTimetables:issue(timetable)
 	if sent then
 		_Obj.trainTracker:forgetTrain(id)
 		_Obj.trainLights:forget(id)
-		if parking then
-			_Obj:startParking(track, number, parking.plan, parking.backAt)
-		elseif runAround then
+		if runAround then
 			-- The driver has stopped with the timetable before, without the mark of the run-around: the locomotive is uncoupled by a command.
 			_Obj:startRunAround(track, true)
 		end

@@ -14,6 +14,8 @@ local notifications, given, consists = {}, {}, {}
 _API = setmetatable({
 	canSetTimetableText = function() return true end,
 	vehicleSetTimetable = function(_, vehicle, text) table.insert(given, text) return true end,
+	-- A vehicle with a driver who has dropped the timetable name at the end of its route.
+	trainGetName = function(_, vehicle) return vehicle.driver and "none" or nil end,
 }, {__index = function() return function() end end})
 _Com = setmetatable({
 	notify = function(_, text) table.insert(notifications, tostring(text)) end,
@@ -112,7 +114,7 @@ local function finish(value, canReverse)
 	local final = timetable.stations[#timetable.stations]
 	final.arrivalAct = _CurrentTime
 	timetable.stationTrackID = "T1"
-	local driver = {}
+	local driver = {driver = true}
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.findDriverVehicle = function() return driver end
 	---@diagnostic disable-next-line: duplicate-set-field
@@ -183,6 +185,23 @@ T.test("the driver is found by the vehicle known when the train has finished, as
 	canReverse = nil
 	wait(ReturnTimetables.ISSUE_DELAY)
 	assert(driver and _Obj:getTimetable("R0") and _Obj:getTimetable("R0"):hasRunAroundAt(1), tostring(notifications[#notifications]))
+end)
+
+T.test("a driver who has left the vehicle known since the end of the timetable is looked for on the tracks of the train", function()
+	finish(true, true)
+	local known = assert(_Obj.trainTracker:findDriverVehicle("R1"))
+	_Obj:updateReturnTimetables()
+	-- Gone to the other end of the train, e.g. to change the cab.
+	known.driver = nil
+	local other = {driver = true}
+	local givenTo = {}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.findNamelessDriver = function() return other end
+	local setTimetable = _API.vehicleSetTimetable
+	_API.vehicleSetTimetable = function(_, vehicle, text) table.insert(givenTo, vehicle) return true end
+	wait(ReturnTimetables.ISSUE_DELAY)
+	_API.vehicleSetTimetable = setTimetable
+	assert(#givenTo == 1 and givenTo[1] == other, tostring(notifications[#notifications]))
 end)
 
 T.test("a train whose driver is not found gets no return timetable, and the client is told why", function()

@@ -225,7 +225,7 @@ T.test("the train of a finished timetable is given the next one of its circulati
 	r1.stations[2].arrivalAct = _CurrentTime
 	r1.stationTrackID = "TD"
 	---@diagnostic disable-next-line: duplicate-set-field
-	_Obj.trainTracker.findDriverVehicle = function() return {} end
+	_Obj.trainTracker.findDriverVehicle = function() return {timetable = "none"} end
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return true end
 	for i = 1, ReturnTimetables.ISSUE_DELAY do

@@ -701,6 +701,26 @@ function TrainTracker:findDriverVehicle(timetableID)
     end
 end
 
+---Returns the vehicle with the driver of the given train, whose driver has dropped its timetable name, e.g. after the end of its timetable:
+---the only vehicle with a driver on its tracks (see `:getTracks()`), or `nil` if there is none or more than one.
+---@param timetableID string The timetable ID of the train.
+---@return TDynamicObject*?
+function TrainTracker:findNamelessDriver(timetableID)
+    local found = nil
+    for i, trackID in ipairs(self:getTracks(timetableID)) do
+        local track = _Obj:getTrack(trackID)
+        for j, vehicle in ipairs(track and track:getVehicles() or {}) do
+            if _API:trainGetName(vehicle) and vehicle ~= found then
+                if found then
+                    return nil
+                end
+                found = vehicle
+            end
+        end
+    end
+    return found
+end
+
 ---Returns the vehicles coupled one after another from the given end of the given vehicle, outwards, while the couplings have the coupler,
 ---each with the end it is coupled by to the vehicle before it. A vehicle met already ends the line.
 ---@private

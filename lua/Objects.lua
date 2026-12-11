@@ -534,15 +534,16 @@ end
 
 ---Starts parking the train standing on the given track with the given plan, see `Parking.plan()`.
 ---@param track Track The track the train stands on.
----@param timetableID string The timetable ID of the train.
+---@param timetableID string The timetable ID of the train: of its next timetable, given to it on the parking track.
 ---@param plan ParkingPlan The plan.
 ---@param backAt Time When the train goes back.
-function Objects:startParking(track, timetableID, plan, backAt)
+---@param timetable ParkingTimetable The next timetable of the train.
+function Objects:startParking(track, timetableID, plan, backAt, timetable)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	if not schematic then
 		return
 	end
-	local parking = Parking(schematic, track.id, timetableID, plan, backAt)
+	local parking = Parking(schematic, track.id, timetableID, plan, backAt, timetable)
 	self.parkings[timetableID] = parking
 	parking:start()
 end
@@ -566,7 +567,8 @@ function Objects:startParked(parkingTrack, timetableID, platformTrack, departure
 end
 
 ---Advances the parkings in progress and forgets the finished ones: a train back at the platform which cannot be driven from its front end
----gets its locomotive run around it. Called every second.
+---gets its locomotive run around it. Its timetable, given on the parking track with the mark of the run-around (see `ReturnTimetables:issue()`),
+---has made its driver uncouple the locomotive at the W4 of the station. Called every second.
 function Objects:updateParkings()
 	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.parkings)) do
 		local parking = self.parkings[timetableID]
@@ -576,7 +578,7 @@ function Objects:updateParkings()
 			-- The plan of the train was made before: it is made again for the train standing back at the platform.
 			parking.schematic.dispatcher:removeTrain(timetableID)
 			if parking.runAroundNeeded then
-				self:startRunAround(self:assertGetTrack(parking.trackID), true)
+				self:startRunAround(self:assertGetTrack(parking.trackID), false)
 			end
 		end
 	end
