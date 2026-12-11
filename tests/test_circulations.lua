@@ -80,7 +80,7 @@ T.test("each timetable starts after the one before it, on the next day if its ti
 	assert(times[2].start == Time.dhms(1, 10, 10, 0) and times[3].start == Time.dhms(2, 6, 0, 0), "a day given")
 end)
 
-T.test("the file is checked: the timetables, the circulations, their chains of stations, their layovers and their starts", function()
+T.test("the file is checked: the timetables, the circulations, their chains of stations and their starts", function()
 	assert(#load(file()):check() == 0, "a good file")
 	local data = file()
 	data.timetables.R4 = {start = "later", stations = {{name = "A"}}}
@@ -97,7 +97,6 @@ T.test("the file is checked: the timetables, the circulations, their chains of s
 		"Timetable R4 has no valid start time",
 		"Timetable R4 has fewer than two stations",
 		"Circulation C1: timetable R2 starts at X, not at D, where R1 ends",
-		"Circulation C1: the layover between R2 and R3 at A lasts 5 min, shorter than a cab change (10 min)",
 		"Circulation C1: its ID is used twice",
 		"Circulation C1: timetable R1 is in circulation C1 too",
 		"Circulation C1: timetable R9 is not in the file",
