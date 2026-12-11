@@ -547,6 +547,24 @@ function Objects:startParking(track, timetableID, plan, backAt)
 	parking:start()
 end
 
+---Takes the given train, which stands on the given parking track, for parked there: it goes to the given track of the platform before
+---its departure from there, see `Parking:startParked()`. Returns whether it has been taken.
+---@param parkingTrack Track The parking track the train stands on.
+---@param timetableID string The timetable ID of the train.
+---@param platformTrack string The track the train departs from.
+---@param departure Time When the train departs.
+---@return boolean
+function Objects:startParked(parkingTrack, timetableID, platformTrack, departure)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(parkingTrack.id)
+	if not schematic then
+		return false
+	end
+	local parking = Parking(schematic, platformTrack, timetableID, {parkingTrack = parkingTrack.id, start = "", changeDirection = false})
+	self.parkings[timetableID] = parking
+	parking:startParked(departure)
+	return true
+end
+
 ---Advances the parkings in progress and forgets the finished ones: a train back at the platform which cannot be driven from its front end
 ---gets its locomotive run around it. Called every second.
 function Objects:updateParkings()

@@ -52,6 +52,7 @@ _Obj = {
 		changesCabWithinVehicle = function() return withinVehicle end,
 		cabChanges = {},
 		startCabChange = TrainTracker.startCabChange,
+		getCabChangeTime = TrainTracker.getCabChangeTime,
 		getCabChangeLeft = TrainTracker.getCabChangeLeft,
 		reverseHead = function()
 			reversed = reversed + 1

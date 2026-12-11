@@ -115,10 +115,10 @@ function TrainTracker:new()
     ---see `:inferDirection()`.
     ---@type table<string, true>
     self.directionUnknownTold = {}
-    ---The circuit each train standing at the end of the tracks has been logged to go towards, keyed by the timetable ID, so that it is logged
-    ---once, see `:inferDirectionByIsolated()`.
+    ---The circuit each train standing at the end of the tracks goes towards, keyed by the timetable ID: it has no track it has come from,
+    ---so its front is not set (see `:inferDirectionByIsolated()`, `:getTowards()`). Logged once.
     ---@type table<string, string>
-    self.directionTowardsLogged = {}
+    self.towards = {}
     ---The cab change the driver of each train is making for the train to go the other way, keyed by the timetable ID: when it has started,
     ---as `Time:getInt()`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
     ---@type table<string, {since: integer, delay: number, track: string?, from: string?}>
@@ -902,13 +902,20 @@ function TrainTracker:changesCabWithinVehicle(timetableID)
     return consist ~= nil and consist[#consist].vehicle == self:findDriverVehicle(timetableID)
 end
 
+---Returns how many seconds the driver of the given train takes to change the cab, for the train to go the other way: `CAB_CHANGE_TIME`
+---within the vehicle, or `CAB_CHANGE_TIME_OTHER_VEHICLE` to another one (see `:changesCabWithinVehicle()`).
+---@param timetableID string The timetable ID of the train.
+---@return integer
+function TrainTracker:getCabChangeTime(timetableID)
+    return self:changesCabWithinVehicle(timetableID) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
+end
+
 ---Notes that the driver of the given train has been told to change the cab (`Change_direction`), for the train to go the other way.
----Returns how many seconds it takes: `CAB_CHANGE_TIME` within the vehicle, or `CAB_CHANGE_TIME_OTHER_VEHICLE` to another one
----(see `:changesCabWithinVehicle()`). Until then, the train is not told to change the cab again (see `:getCabChangeLeft()`).
+---Returns how many seconds it takes, see `:getCabChangeTime()`. Until then, the train is not told to change the cab again (see `:getCabChangeLeft()`).
 ---@param timetableID string The timetable ID of the train.
 ---@return integer
 function TrainTracker:startCabChange(timetableID)
-    local delay = self:changesCabWithinVehicle(timetableID) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
+    local delay = self:getCabChangeTime(timetableID)
     local head = self:getHead(timetableID)
     self.cabChanges[timetableID] = {since = _CurrentTime:getInt(), delay = delay, track = head and head.track, from = head and head.from}
     return delay
@@ -1013,8 +1020,8 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
         _Log.write(string.format("[TRAIN TRACKER] %s: the direction found by the cab of the driver and the isolated circuits", timetableID), Severity.INFO)
         self:setHead(timetableID, track, from)
     elseif ahead and ahead ~= track then
-        if self.directionTowardsLogged[timetableID] ~= ahead.id then
-            self.directionTowardsLogged[timetableID] = ahead.id
+        if self.towards[timetableID] ~= ahead.id then
+            self.towards[timetableID] = ahead.id
             _Log.write(string.format("[TRAIN TRACKER] %s: goes towards %s, from the end of the tracks", timetableID, ahead.id), Severity.INFO)
         end
     elseif not self.directionUnknownTold[timetableID] then
@@ -1203,6 +1210,19 @@ function TrainTracker:forgetTrain(timetableID)
     self.consistCache[timetableID] = nil
     self.consistTurned[timetableID] = nil
     self.directionLookedFor[timetableID] = nil
+    self.towards[timetableID] = nil
+end
+
+---Returns the track the given train, standing at the end of the tracks (e.g. at a buffer stop), goes towards, while its front is not known
+---as it has no track it has come from (see `:inferDirectionByIsolated()`), or `nil`.
+---@param timetableID string The timetable ID of the train.
+---@return string?
+function TrainTracker:getTowards(timetableID)
+    local head = self:getHead(timetableID)
+    if head and head.from then
+        return nil
+    end
+    return self.towards[timetableID]
 end
 
 return TrainTracker

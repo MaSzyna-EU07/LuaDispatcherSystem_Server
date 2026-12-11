@@ -5,6 +5,7 @@ local Timetable = require("lua.core.Timetable")
 local Message = require("lua.core.Message")
 local TrainWays = require("lua.TrainWays")
 local TimetableFile = require("lua.core.TimetableFile")
+local Parking = require("lua.Parking")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -315,6 +316,33 @@ function Circulations:startCirculation(circulation, state, times)
 		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
 	_Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
 	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
+	if given then
+		self:parkAtStart(id, track, number, data, start)
+	end
+end
+
+---Takes the train of the given circulation for parked, if it starts on a parking track (see `Tile.parkingTrack`): it goes to the track
+---of its first station before it departs from there, see `Objects:startParked()`. The track is the one of its timetable, or else any one
+---of that station, see `Parking.findPlatform()`.
+---@private
+---@param id string The ID of the circulation.
+---@param track Track The track of its start.
+---@param number string The number of the timetable the train has been given.
+---@param data table The data of the timetable.
+---@param start Time When the timetable starts.
+function Circulations:parkAtStart(id, track, number, data, start)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	local trackInfo = schematic and schematic.index:getTrack(track.id)
+	if not schematic or not trackInfo or not trackInfo.parking then
+		return
+	end
+	local first = data.stations[1]
+	local platform = Parking.findPlatform(schematic, first.name, first.track)
+	if not platform then
+		self:tell(Message("circulations.problem", {circulation = id, problem = Message("circulations.noPlatform", {track = track.id, station = first.name})}))
+		return
+	end
+	_Obj:startParked(track, number, platform, start)
 end
 
 return Circulations

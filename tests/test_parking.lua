@@ -1,6 +1,7 @@
 -- Parking a train of a circulation during its long layover: planning the parking track, the move there and back, and the decision
 -- when its next timetable is issued. The station of the run-around (`test_run_around.lua`), with TX behind the east switch as its parking track.
 local T = dofile("tests/helper.lua")
+---@diagnostic disable: invisible
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
@@ -202,11 +203,12 @@ T.test("the train of a circulation is parked when its layover is long enough, th
 	assert(returns:planParking(timetable, next(Time.hm(10, 20)), track("T1"), false) == nil, "20 minutes: shorter than 30")
 	local planned = assert(returns:planParking(timetable, next(Time.hm(10, 45)), track("T1"), false))
 	local back = planned.backAt:getInt()
-	assert(back >= Time.hm(10, 35):getInt() and back <= Time.hm(10, 40):getInt(), "5 to 10 minutes before: " .. planned.backAt:str())
+	-- The cab change to the other end of the train comes on top: the consist is not known here (`TrainTracker:getCabChangeTime()`).
+	assert(back >= Time.hm(10, 32):getInt() and back <= Time.hm(10, 37):getInt(), "5 to 10 minutes and the cab change before: " .. planned.backAt:str())
 	assert(returns:planParking(timetable, next(Time.hm(10, 25), 20), track("T1"), true) == nil, "with a run-around back 20-30 minutes before: too short a stay")
 	planned = assert(returns:planParking(timetable, next(Time.hm(11, 30)), track("T1"), true))
 	back = planned.backAt:getInt()
-	assert(back >= Time.hm(11, 0):getInt() and back <= Time.hm(11, 10):getInt(), planned.backAt:str())
+	assert(back >= Time.hm(10, 57):getInt() and back <= Time.hm(11, 7):getInt(), planned.backAt:str())
 	assert(returns:planParking(timetable, next(Time.hm(11, 30), 0), track("T1"), false) == nil, "not parked in its circulation")
 	assert(returns:planParking(timetable, next(Time.hm(10, 45), 60), track("T1"), false) == nil, "shorter than the parking of its circulation")
 	local noCirculation = next(Time.hm(11, 30))
@@ -218,6 +220,89 @@ T.test("the train of a circulation is parked when its layover is long enough, th
 	local ofKM = next(Time.hm(11, 30))
 	ofKM.carrier = "KM"
 	assert(returns:planParking(timetable, ofKM, track("T1"), false), "of its carrier")
+end)
+
+-- A circulation starting on the parking track TX: its train goes to its platform before it departs.
+local START_DATA = {category = "TME", stations = {{name = "Station", track = "1"}, {name = "Start", travelTime = 10}}}
+
+---Sets up the station with the train of a circulation standing on TX, its timetable given, departing at 10:30 from track 1.
+---@param facingOut boolean Whether it faces west, towards the platform, from the end of the tracks, so that its front is not known.
+---@return Parking
+local function setUpStart(facingOut)
+	createStation(false)
+	_CurrentTime = Time.hm(10, 0)
+	if facingOut then
+		for _, vehicle in ipairs({car2, car1, loco}) do
+			enter("TX", vehicle)
+		end
+		_Obj.trainTracker.towards.TME1 = "TW2"
+	else
+		for _, vehicle in ipairs({loco, car1, car2}) do
+			enter("TW2", vehicle)
+			enter("TX", vehicle)
+		end
+		free("TW2")
+	end
+	_Obj.circulations:parkAtStart("C1", track("TX"), "TME1", START_DATA, Time.hm(10, 30))
+	return assert(_Obj:getParking("TME1"), "taken for parked")
+end
+
+---Lets the train of `setUpStart()` go back: when it goes, after the given cab change, gets the shunting signal to the platform, and is back there.
+---@param parking Parking The parking.
+---@param cabChange boolean Whether the driver changes the cab first.
+local function goBackFromStart(parking, cabChange)
+	wait(1)
+	local backAt = assert(parking.backAt, "the time to go back known")
+	-- The cab change to the other end of the train comes on top: the consist is not known here (`TrainTracker:getCabChangeTime()`).
+	local earliest, latest = cabChange and Time.hm(10, 17) or Time.hm(10, 20), cabChange and Time.hm(10, 22) or Time.hm(10, 25)
+	assert(backAt:getInt() >= earliest:getInt() and backAt:getInt() <= latest:getInt(), "5 to 10 minutes and the cab change before: " .. backAt:str())
+	wait(60)
+	assert(parking.state == "parked" and #commands == 0, "not before its time: " .. table.concat(commands, ","))
+	_CurrentTime = backAt
+	wait(1)
+	assert(parking.state == "back", parking.state)
+	assert((commands[1] == "loco:Change_direction 0 0") == cabChange, table.concat(commands, ","))
+	wait(cabChange and 180 + 19 or 19)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "too early")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2, "the shunting signal to the platform")
+	commands = {}
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T1", vehicle)
+	end
+	free("TX")
+	free("TW2")
+	wait(1)
+	assert(_Obj:getParking("TME1") == nil and commands[1] == "loco:Wait_for_orders 0 0", table.concat(commands, ","))
+	-- Told as a train taken from the parking track, not one parked from the platform.
+	assert(notifications[#notifications] == "Taking TME1 from parking track TX to T1: there, waits for its departure", tostring(notifications[#notifications]))
+	_CurrentTime = Time.hm(10, 0)
+end
+
+T.test("a train of a circulation starting on a parking track facing away from the platform goes there before its departure, its driver changing the cab", function()
+	goBackFromStart(setUpStart(false), true)
+end)
+
+T.test("a train of a circulation starting on a parking track facing the platform from the end of the tracks goes there without a cab change", function()
+	goBackFromStart(setUpStart(true), false)
+end)
+
+T.test("the train of a circulation starting on a parking track goes to the track of its first station, or any one, and the client is told if there is none", function()
+	createStation(false)
+	local function platformOf(station, stationTrack)
+		return Parking.findPlatform(_Obj:assertGetSchematic("ST"), station, stationTrack)
+	end
+	assert(platformOf("Station", "1") == "T1")
+	assert(platformOf("Station", nil) == "T1", "the first track a shunting move can go to")
+	assert(platformOf("Station", "2") == nil, "no shunting target")
+	assert(platformOf("Elsewhere", "1") == nil)
+	enter("TX", loco)
+	_Obj.circulations:parkAtStart("C1", track("TX"), "TME1", {stations = {{name = "Elsewhere"}, {name = "Start"}}}, Time.hm(10, 30))
+	assert(_Obj:getParking("TME1") == nil and #notifications == 1 and notifications[1]:find("Elsewhere", 1, true), table.concat(notifications, "|"))
+	-- Not a parking track: the train departs from where it stands.
+	_Obj.circulations:parkAtStart("C1", track("T1"), "TME1", START_DATA, Time.hm(10, 30))
+	assert(_Obj:getParking("TME1") == nil)
 end)
 
 T.finish()

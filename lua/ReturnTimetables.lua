@@ -74,7 +74,8 @@ function ReturnTimetables:planParking(timetable, next, track, runAround)
 		return nil
 	end
 	local layover = next.start:getInt() - _CurrentTime:getInt()
-	local backAt = next.start - Parking.getBackLead(runAround) * 60
+	-- The train goes back the other way than it has gone there.
+	local backAt = Parking.getBackAt(next.start, runAround, _Obj.trainTracker:getCabChangeTime(timetable.id))
 	if layover < minutes * 60 or backAt:getInt() - _CurrentTime:getInt() < Parking.MIN_STAY then
 		return nil
 	end
