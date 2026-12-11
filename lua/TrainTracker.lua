@@ -49,6 +49,8 @@ local RECENT_TRACK_COUNT = 32
 ---The other bits: 2 the brake pipe, 4 the control, 8 the high voltage, 16 the gangway, 32 the main reservoir pipe, 64 the heating,
 ---128 permanent, 256 24 V, 512 110 V, 1024 3x400 V.
 local COUPLER = 1
+---The bit of the control in what a coupling joins: a vehicle coupled so is driven from the cab of another one, e.g. a control car.
+local CONTROL = 4
 ---How many seconds the driver of a train takes to change the cab within the vehicle, e.g. a locomotive, for the train to go the other way.
 local CAB_CHANGE_TIME = 60
 ---How many seconds the driver takes to go to a cab of another vehicle, e.g. at the other end of a multiple unit or to a control car.
@@ -834,7 +836,9 @@ function TrainTracker:orderByDirection(timetableID, consist, driver)
 end
 
 ---Returns whether the given train can go the other way than it goes: the vehicle at its rear end has a driver's cab at that end, so that
----the driver can drive from it, e.g. a multiple unit, a train with a control car, or a locomotive at the rear end of its train.
+---the driver can drive from it, e.g. a multiple unit, a train with a control car, or a locomotive at the rear end of its train. The vehicle
+---must also have a drive, or be coupled with the control to the rest of the train, as the simulator tells the cabs of a passenger car too:
+---its `.mmd` defines them for the views of the passengers (see `API:vehicleGetCabs()`).
 ---Returns `nil` if it is not known: the simulator does not tell the cabs (see `API:canReadCabs()`), or the consist or the direction of the train
 ---is not known.
 ---@param timetableID string The timetable ID of the train.
@@ -848,7 +852,17 @@ function TrainTracker:canReverse(timetableID)
     if not (consist and head and head.from) then
         return nil
     end
-    return hasCabTowards(consist[#consist], false)
+    local rear = consist[#consist]
+    if not hasCabTowards(rear, false) then
+        return false
+    end
+    local _, engineType = _API:vehicleGetData(rear.vehicle)
+    if engineType and engineType ~= "None" then
+        return true
+    end
+    -- The end of the vehicle facing the rest of the train: its front end, unless it is turned the other way.
+    local _, _, couplings = _API:vehicleGetCoupler(rear.vehicle, rear.reversed and 1 or 0)
+    return couplings ~= nil and math.floor(couplings / CONTROL) % 2 == 1
 end
 
 ---Returns whether the driver of the given train changes the cab within its vehicle when the train goes the other way: the vehicle at the rear

@@ -91,6 +91,22 @@ T.test("a train with a car without a cab at its rear end cannot go the other way
 	assert(tracker:canReverse("TMS1") == false)
 end)
 
+T.test("a passenger car with the cabs of its views at its rear end cannot lead the train the other way, but a control car can", function()
+	-- The car c has cabs as its .mmd defines them for the views of the passengers, but no drive, and no control in its coupling.
+	live.setCabs("c", true, true, nil)
+	live.couple("l", 1, "c", 0, 115)
+	live.tick()
+	assert(names("TMS1") == "l,c", names("TMS1"))
+	assert(tracker:canReverse("TMS1") == false, "a passenger car: the locomotive runs around")
+	-- Coupled with the control: a control car.
+	live.couple("l", 1, "c", 0, 115 + 4)
+	live.tick()
+	assert(tracker:canReverse("TMS1") == true, "a control car")
+	live.setCabs("c", false, false, nil)
+	live.couple("l", 1, "c", 0, 3)
+	live.tick()
+end)
+
 T.test("a locomotive at the rear end of its train leads it the other way, its driver changing the cab within it", function()
 	live.setCabs("l", true, true, 1)
 	live.tick()
