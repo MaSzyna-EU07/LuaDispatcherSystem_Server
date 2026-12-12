@@ -331,10 +331,10 @@ end
 ---@return boolean
 function Schematic:doesPathExist(tiles, mode, head, allowReverse, electrified)
 	self:say(string.format("Checking whether path exists between the following tiles: %s", _StrTileList(tiles)), Severity.DEBUG)
-	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head and not electrified then
-		-- Try a more general example by using the index, which does not know the electrification.
+	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head then
+		-- Try a more general example by using the index, which knows also whether an electric train can go that way.
 		local routingInfo = self.index:getRoutingInfo(tiles[1].warpID, tiles[2].warpID)
-		local result = routingInfo and routingInfo.traversable or false
+		local result = routingInfo and routingInfo.traversable and (not electrified or routingInfo.electrified) or false
 		self:say(string.format("The answer is: %s!", result and "yes" or "no"), Severity.DEBUG)
 		return result
 	end

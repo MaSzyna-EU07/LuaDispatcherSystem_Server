@@ -305,7 +305,8 @@ end)
 
 ---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has one section limited to 40 km/h,
 ---and the exit E leading to T through the schematics M2 and M3, whose ways have one section each without a limit.
-local function speedSetup(lengths)
+---The schematics named in `unelectrified` cannot be passed by an electric train, see `RoutingInfo.electrified`.
+local function speedSetup(lengths, unelectrified)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
 		return fakeExit{warpSuburban = false, warpID = id, trackID = id, getWarpDestination = function() return destination end}
@@ -316,7 +317,7 @@ local function speedSetup(lengths)
 		schematic.index = {
 			getExits = function() return exits end,
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
-			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
+			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds, electrified = not (unelectrified and unelectrified[name])} end,
 		}
 		return fakeExit{warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
 	end
@@ -345,6 +346,21 @@ T.test("MapPathfinder: the fastest way is taken, by the speed limits of the sect
 	local mp = MapPathfinder(start, target)
 	mp:setSpeed(160)
 	assert(assert(mp:findPath())[1].exitOut == "W", "the length of M2 is taken instead of its section")
+end)
+
+T.test("MapPathfinder: an electric train goes only through the schematics it can pass under the overhead line, the other trains also through the rest", function()
+	local function exitFor(electric, unelectrified)
+		local start, target = speedSetup(nil, unelectrified)
+		local mp = MapPathfinder(start, target)
+		mp:setSpeed(160)
+		mp:setElectrified(electric)
+		local path = mp:findPath()
+		return path and path[1].exitOut
+	end
+	assert(exitFor(true, {}) == "E", "the fastest way, all electrified")
+	assert(exitFor(true, {M3 = true}) == "W", "the slower way, as M3 has no overhead line")
+	assert(exitFor(false, {M3 = true}) == "E", "the fastest way for a train which is not electric")
+	assert(exitFor(true, {M1 = true, M3 = true}) == nil and exitFor(false, {M1 = true, M3 = true}) == "E", "no way for the electric train")
 end)
 
 ---The start schematic S has the exit W leading to the target T through the schematic M1, whose way has 2 sections, on the suburban tracks
@@ -379,7 +395,8 @@ T.test("MapPathfinder: a regional train takes the suburban tracks, and the other
 	local function exitFor(markOn, regional)
 		local start, target = suburbanSetup(markOn)
 		local mp = MapPathfinder(start, target)
-		mp:setTrain({getMaxSpeed = function() return 160 end, isRegional = function() return regional end})
+		_Obj = {trainTracker = {isElectric = function() return false end}}
+		mp:setTrain({id = "R1", getMaxSpeed = function() return 160 end, isRegional = function() return regional end})
 		return assert(mp:findPath())[1].exitOut
 	end
 	-- At 160 km/h: about 58 s through M1 and 29 s through M2, which count 3 times longer on the tracks of the other kind.
@@ -408,7 +425,7 @@ end)
 
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	_Obj = {trainTracker = {getHead = function() return nil end}}
+	_Obj = {trainTracker = {getHead = function() return nil end, isElectric = function() return nil end}}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
@@ -419,7 +436,7 @@ end)
 
 T.test("DispatcherTrain: the way leads to another track of the final station, or to its schematic, if its track cannot be reached", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	_Obj = {trainTracker = {getHead = function() return nil end}}
+	_Obj = {trainTracker = {getHead = function() return nil end, isElectric = function() return nil end}}
 	-- The final station has tracks 1 and 2. `reachable` tells which tracks can be reached from which exit of the target schematic.
 	local function setup(reachable)
 		local start, target, exits = mapSetup({W = true, E = true})

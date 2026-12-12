@@ -77,6 +77,33 @@ T.test("each section of a way between two exits has the lowest speed on its tile
 	assert(#schematic.index:getRoutingInfo("E", "W").speeds == 1, "only N")
 end)
 
+T.test("an electric train can go between two exits only if the tracks up to the entrance semaphore and of a way from it on are electrified", function()
+	---@param unelectrified string[] The tiles without the overhead line.
+	local function electrified(unelectrified)
+		_Obj = Objects()
+		local schematic = _Obj:addSchematic("CNT")
+		local copy = _Utils.copyTable(station)
+		copy.tiles = {}
+		for key, tile in pairs(station.tiles) do
+			copy.tiles[key] = _Utils.copyTable(tile)
+		end
+		for i, key in ipairs(unelectrified) do
+			copy.tiles[key].electrified = false
+		end
+		schematic:reload(copy)
+		local index = schematic.index
+		return index:getRoutingInfo("W", "E").electrified, index:getRoutingInfo("E", "W").electrified
+	end
+	local east, west = electrified({})
+	assert(east == true and west == true, "all electrified")
+	east, west = electrified({"3,1"})
+	assert(east == false and west == false, "between W and S_A, and on the way from N")
+	east, west = electrified({"9,1"})
+	assert(east == false and west == false, "the exit E")
+	east, west = electrified({"2,1"})
+	assert(east == false and west == false, "B1, before the entrance semaphore S_A")
+end)
+
 T.test("a way is as long as the schematic if its length is given, and its sections share it, otherwise 1.3 km for each semaphore", function()
 	_Obj = Objects()
 	local schematic = _Obj:addSchematic("CNT")

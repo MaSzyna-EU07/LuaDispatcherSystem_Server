@@ -60,6 +60,9 @@ function SchematicIndex:new(schematic)
 	---The number of counted semaphores between each exit and its entrance semaphore, see `RoutingInfo.semaphores`.
 	---@type table<string, integer>
 	self.semaphoresBeforeEntrance = {}
+	---Whether all tracks between each exit and its entrance semaphore are electrified, see `RoutingInfo.electrified`.
+	---@type table<string, boolean>
+	self.electrifiedBeforeEntrance = {}
 	---`semaphores` is the number of semaphores met on the way between the two exits, if it is traversable.
 	---Only the semaphores facing the direction of travel count, without mirrors and shunting signals.
 	---It measures the length of the way: on average, a semaphore stands every `KM_PER_SEMAPHORE` kilometers.
@@ -70,7 +73,10 @@ function SchematicIndex:new(schematic)
 	---`km` is the length of the way in kilometers: the length of the schematic if it is given (`TileGrid.length`),
 	---otherwise `KM_PER_SEMAPHORE` for each of those semaphores, and for one if there is none, as `getSectionLength()` counts the way.
 	---`tracks` lists the IDs of the tracks of that way, which is the best direct one between the two exits.
-	---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, km: number?, tracks: table<string, true>?}
+	---`electrified` tells whether an electric train can go between the two exits: all tracks from the exit to its entrance semaphore are
+	---electrified, and so are the ones of that way, or of another way found over the electrified tracks only. The other values are
+	---of the best way also then, as the electrified one is rarely much longer.
+	---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, km: number?, tracks: table<string, true>?, electrified: boolean?}
 	---@type table<string, table<string, RoutingInfo>>
 	self.routingInfo = {}
 	---The places where one track meets another, used to tell the direction of trains moving between them.
@@ -281,8 +287,9 @@ function SchematicIndex:scanEntranceSemaphores()
 			follower:setSwitchPolicy(TrackFollowerSwitchPolicy.STOP)
 			follower:setSwitchForceStop(true)
 			-- The semaphores passed on the way to the entrance semaphore count to the length of the ways from this exit.
-			local before = 0
+			local before, electrified = 0, tileIn.electrified
 			follower:stepUntil(function(tile)
+				electrified = electrified and tile.electrified
 				-- Mirrors of semaphores are not entrance semaphores, as no route can be set from them.
 				local entrance = tile:isSemaphore() and tile:getSemaphoreDirection() == follower.direction and tile:isSemaphoreControllable() and not tile.semaphoreFake
 				if not entrance and SchematicIndex.isCountedSemaphore(tile, follower.direction) then
@@ -295,6 +302,7 @@ function SchematicIndex:scanEntranceSemaphores()
 				_Log.write(string.format("Found entrance semaphore %s at %s", follower.tile.semaphoreID, follower.tile:getLocation()), Severity.DEBUG)
 				self.exitsToEntranceSemaphores[exitIn] = follower.tile.semaphoreID
 				self.semaphoresBeforeEntrance[exitIn] = before
+				self.electrifiedBeforeEntrance[exitIn] = electrified
 			end
 		end
 	end
@@ -338,10 +346,37 @@ function SchematicIndex:generateRoutingInfo()
 					routingInfoData.km = SchematicIndex.getSectionLength(self.schematic.length, sections) * math.max(sections, 1)
 				end
 				routingInfoData.tracks = path and self:getPathTracks(path)
+				routingInfoData.electrified = path ~= nil and self:canPassElectrified(exitIn, start, tileOut, path)
 			end
 			self.routingInfo[exitIn][exitOut] = routingInfoData
 		end
 	end
+end
+
+---Returns whether an electric train can go from the given exit to the given tile, see `RoutingInfo.electrified`: the tracks up to the entrance
+---semaphore of that exit are electrified, and so are the ones of the given way, which starts at that semaphore, or of another way found
+---over the electrified tracks only.
+---@private
+---@param exitIn string The exit the train enters through.
+---@param start Tile The tile the way starts at: the entrance semaphore of that exit, or the exit itself if it has none.
+---@param tileOut Tile The tile of the exit the train leaves through.
+---@param path Path The best way, found by a Pathfinder.
+---@return boolean
+function SchematicIndex:canPassElectrified(exitIn, start, tileOut, path)
+	if not start.electrified or (self.exitsToEntranceSemaphores[exitIn] and not self.electrifiedBeforeEntrance[exitIn]) then
+		return false
+	end
+	local electrified = true
+	for i, node in ipairs(path) do
+		electrified = electrified and node.tile.electrified
+	end
+	if electrified then
+		return true
+	end
+	local pathfinder = Pathfinder(start, tileOut)
+	pathfinder:setIgnoreOccupied(true)
+	pathfinder:setElectrified(true)
+	return pathfinder:findPath() ~= nil
 end
 
 ---Returns whether the given tile has a semaphore which counts when measuring a way: one facing the direction of travel,

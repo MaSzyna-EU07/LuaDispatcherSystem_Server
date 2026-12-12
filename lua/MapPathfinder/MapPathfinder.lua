@@ -75,6 +75,8 @@ function MapPathfinder:new(start, target)
 	self.suburban = false
 	self.mode = PathMode.TRAIN
 	self.bidirectional = true
+	---Whether the train takes its power from the overhead line, so that the way goes only over electrified tracks, see `:setElectrified()`.
+	self.electrified = false
 	---The timetable ID of the train, if it is known, for the closed tracks it is admitted onto, see `:setTrain()`.
 	---@type string?
 	self.timetableID = nil
@@ -163,11 +165,20 @@ function MapPathfinder:setSuburban(suburban)
 	self.suburban = suburban
 end
 
----Sets the speed and the kind of tracks of the given train, see `:setSpeed()` and `:setSuburban()`.
+---Sets whether the train takes its power from the overhead line: the way then goes only through the schematics an electric train can pass
+---(see `RoutingInfo.electrified`), and only over electrified tracks on the start and the target schematic.
+---@param electrified boolean Whether the train is electric.
+function MapPathfinder:setElectrified(electrified)
+	self.electrified = electrified
+end
+
+---Sets the speed, the kind of tracks and the drive of the given train, see `:setSpeed()`, `:setSuburban()` and `:setElectrified()`.
+---A train whose consist is not known, e.g. one not yet put on the tracks, is taken for one which is not electric, as by `DispatcherTrain:isElectric()`.
 ---@param timetable Timetable The timetable of the train.
 function MapPathfinder:setTrain(timetable)
 	self:setSpeed(timetable:getMaxSpeed())
 	self:setSuburban(timetable:isRegional())
+	self:setElectrified(_Obj.trainTracker:isElectric(timetable.id) == true)
 	self.timetableID = timetable.id
 end
 
@@ -212,7 +223,7 @@ function MapPathfinder:findPathStep()
 			self.targetExitOut = exitOut
 			return true
 		end
-	elseif schematic == self.target and exitIn and (not self.targetTile or schematic:doesPathExist({schematic.index:getExit(exitIn), self.targetTile}, self.mode)) then
+	elseif schematic == self.target and exitIn and (not self.targetTile or schematic:doesPathExist({schematic.index:getExit(exitIn), self.targetTile}, self.mode, nil, nil, self.electrified)) then
 		-- We've taken a winner!
 		self.targetInboundExit = exitIn
 		return true
@@ -394,11 +405,11 @@ function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
 			if not tileOut then
 				return false, false
 			end
-			if schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, false) then
+			if schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, false, self.electrified) then
 				return true, false
 			end
 			-- If the direction of the train is known, the semaphores behind it are tried only now, and using them is a direction change.
-			if self.startAllowReverse and schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, true) then
+			if self.startAllowReverse and schematic:doesPathExist({self.startTile, tileOut}, self.mode, self.startHead, true, self.electrified) then
 				return true, self.startHead ~= nil
 			end
 			return false, false
@@ -414,6 +425,10 @@ function MapPathfinder:canPassSchematic(schematic, exitIn, exitOut)
 	local info = schematic.index:assertGetRoutingInfo(exitIn, exitOut)
 	if not info.traversable then
 		-- There is no physical track between the two exits.
+		return false, false
+	end
+	if self.electrified and not info.electrified then
+		-- An electric train cannot go there without the overhead line.
 		return false, false
 	end
 	return true, false
