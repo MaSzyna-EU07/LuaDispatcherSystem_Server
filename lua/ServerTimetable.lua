@@ -284,13 +284,48 @@ function ServerTimetable:confirmDeparture(time)
     self.currentStation = self.currentStation + 1
 end
 
----Returns whether the train stops at the given station of this timetable for some time, i.e. the dispatcher waits for its departure time there.
----A stop without any stopping time is passed through, unless the train starts there (see `DispatcherTrain:isStepReady()`).
+---Returns whether the train stops at the given station of this timetable for some time, i.e. the dispatcher waits for its departure time there,
+---see `ServerTimetable.waitsForDeparture()`.
 ---@param index integer The station index.
 ---@return boolean
 function ServerTimetable:hasStopAt(index)
-    local entry = self.stations[index]
-    return entry.arrival ~= nil and entry.departure ~= nil and (index == 1 or entry.arrival ~= entry.departure)
+    return ServerTimetable.waitsForDeparture(self, self.stations[index])
+end
+
+-- What a stop is, for the dispatchers. The functions below take a timetable or its entries as tables, so that they work for any timetable.
+-- There are two meanings, on purpose:
+-- - the train stands at a station (`isStop()`): for some time, or as its final station, so that it takes a track there,
+-- - the dispatcher waits there for its departure time (`waitsForDeparture()`): not at its final station, as it does not depart from there,
+--   but at its first one, also without a stopping time, as it starts there.
+-- A station with an arrival and no stopping time is passed through, as is one without an arrival.
+
+---Returns whether the train stands at the station of the given entry: for some time, or as its final station.
+---@param entry TimetableEntry The entry.
+---@return boolean
+function ServerTimetable.isStop(entry)
+    return entry.arrival ~= nil and (entry.departure == nil or entry.departure ~= entry.arrival)
+end
+
+---Returns whether the dispatcher waits for the departure of the train at the station of the given entry of the given timetable:
+---it stops there for some time, or starts there, and departs from there.
+---@param timetable Timetable The timetable.
+---@param entry TimetableEntry The entry.
+---@return boolean
+function ServerTimetable.waitsForDeparture(timetable, entry)
+    return entry.arrival ~= nil and entry.departure ~= nil and (entry == timetable.stations[1] or entry.arrival ~= entry.departure)
+end
+
+---Returns the first entry of the given station in the given timetable which the train has not left yet, or `nil` if there is none.
+---@param timetable Timetable The timetable.
+---@param name string The station name.
+---@return TimetableEntry?
+function ServerTimetable.getPendingEntry(timetable, name)
+    for i, entry in ipairs(timetable.stations) do
+        if entry.name == name and not entry.departureAct then
+            return entry
+        end
+    end
+    return nil
 end
 
 ---Returns whether the locomotive runs around its train at the given station of this timetable.

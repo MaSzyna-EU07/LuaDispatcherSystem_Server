@@ -50,6 +50,15 @@ function SetRoutes:getStep(semaphoreID, timetableID, schematic)
     return route.step
 end
 
+---Returns the train the route set now from the given semaphore is for, as its dispatcher has it, or `nil` if that route is for no train known,
+---or its train is no longer dispatched there.
+---@param semaphoreID string The ID of the semaphore.
+---@return DispatcherTrain?
+function SetRoutes:getTrain(semaphoreID)
+    local route = self.routes[semaphoreID]
+    return route and route.schematic.dispatcher.trains[route.timetableID] or nil
+end
+
 ---Returns the semaphores of the routes set for the given train by the dispatcher of the given schematic, in alphabetical order.
 ---@param timetableID string The timetable ID of the train.
 ---@param schematic Schematic The schematic of the dispatcher.

@@ -377,23 +377,25 @@ function Objects:stopRunAround(track)
 	end
 end
 
----Tells the dispatchers that the route from the given semaphore has been cut, as another train has entered a track of it,
----see `DispatcherTrain:onRouteCut()`.
+---Tells the train the route from the given semaphore has been set for (see `SetRoutes:getTrain()`) that the route has been cut, as another train
+---has entered a track of it, see `DispatcherTrain:onRouteCut()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackID string The track entered.
 function Objects:onRouteCut(semaphoreID, trackID)
-	for i, name in ipairs(self:getSchematicList()) do
-		self:assertGetSchematic(name).dispatcher:onRouteCut(semaphoreID, trackID)
+	local train = self.setRoutes:getTrain(semaphoreID)
+	if train then
+		train:onRouteCut(semaphoreID, trackID)
 	end
 end
 
----Tells the dispatchers that a train has passed the given semaphore along the route from it, entering its first track,
----see `DispatcherTrain:onSemaphorePassed()`.
+---Tells the train the route from the given semaphore has been set for (see `SetRoutes:getTrain()`) that a train has passed that semaphore
+---along the route, entering its first track, see `DispatcherTrain:onSemaphorePassed()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackID string The first track of the route.
 function Objects:onSemaphorePassed(semaphoreID, trackID)
-	for i, name in ipairs(self:getSchematicList()) do
-		self:assertGetSchematic(name).dispatcher:onSemaphorePassed(semaphoreID, trackID)
+	local train = self.setRoutes:getTrain(semaphoreID)
+	if train then
+		train:onSemaphorePassed(semaphoreID, trackID)
 	end
 	self.trainLights:onSemaphorePassed(semaphoreID, trackID, self:isEntranceSemaphore(semaphoreID))
 end
@@ -414,12 +416,14 @@ function Objects:isEntranceSemaphore(semaphoreID)
 	return false
 end
 
----Tells the dispatchers that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
+---Tells the train the route from the given semaphore has been set for (see `SetRoutes:getTrain()`) that the substitute signal (Sz)
+---of that semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
 ---@param semaphoreID string The ID of the semaphore.
 ---@param trackIDs string[] The tracks of the route which it has led to, now unreserved.
 function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
-	for i, name in ipairs(self:getSchematicList()) do
-		self:assertGetSchematic(name).dispatcher:onSubstituteSignalGone(semaphoreID, trackIDs)
+	local train = self.setRoutes:getTrain(semaphoreID)
+	if train then
+		train:onSubstituteSignalGone(semaphoreID, trackIDs)
 	end
 end
 

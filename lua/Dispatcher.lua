@@ -193,33 +193,6 @@ function Dispatcher:isComingThrough(timetable, exitID)
     return TrainWays.getMapPath(timetable, self.schematic, exitID) ~= nil
 end
 
----Tells the trains that the route from the given semaphore has been cut, see `DispatcherTrain:onRouteCut()`.
----@param semaphoreID string The ID of the semaphore.
----@param trackID string The track entered.
-function Dispatcher:onRouteCut(semaphoreID, trackID)
-    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
-        self.trains[timetableID]:onRouteCut(semaphoreID, trackID)
-    end
-end
-
----Tells the trains that a train has passed the given semaphore along the route from it, see `DispatcherTrain:onSemaphorePassed()`.
----@param semaphoreID string The ID of the semaphore.
----@param trackID string The first track of the route.
-function Dispatcher:onSemaphorePassed(semaphoreID, trackID)
-    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
-        self.trains[timetableID]:onSemaphorePassed(semaphoreID, trackID)
-    end
-end
-
----Tells the trains that the substitute signal (Sz) of the given semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
----@param semaphoreID string The ID of the semaphore.
----@param trackIDs string[] The tracks of the route which it has led to, now unreserved.
-function Dispatcher:onSubstituteSignalGone(semaphoreID, trackIDs)
-    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
-        self.trains[timetableID]:onSubstituteSignalGone(semaphoreID, trackIDs)
-    end
-end
-
 ---Forgets the plans of all trains, as they point at the tiles of the schematic from before it has been loaded again.
 ---The trains are registered again on the next tick from where they are, coming through an exit or standing on a station track,
 ---and get new plans, e.g. a train which could not go on can go on once the project is fixed. The routes set for them stay.

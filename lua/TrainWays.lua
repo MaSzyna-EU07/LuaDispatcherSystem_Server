@@ -18,6 +18,7 @@ local TrainWays = {}
 ---@field schematics Schematic[] The schematics the train goes through on that way, including that schematic.
 ---@field after MapPath The rest of its way after that schematic, through the schematics as a whole.
 ---@field exitIn string? The exit the train enters that schematic through, or `nil` if it is on that schematic already.
+---@field exitOut string? The exit the train leaves that schematic through, if it is known from its way through the schematics.
 ---@field tracks table<string, true>? The tracks of its way through that schematic, known for a train on that schematic only (see `DispatcherTrain:getWayOut()`).
 
 ---Returns where the front of the given train may be and which way it may be going.
@@ -118,39 +119,59 @@ function TrainWays.getFinalTileCandidates(timetable, targetSchematic)
     return candidates, preferred
 end
 
----Returns the way of the given train from the given exit to its final station, through the schematics as a whole.
+---Where a train standing on a schematic starts its way from, see `MapPathfinder:setStartTile()`: the tile, where its front is,
+---and whether it may change its direction there.
+---@alias MapPathStart {tile: Tile, head: TrainHead?, canReverse: boolean}
+
+---Returns the way of the given train from the given exit, or from the given tile, to its final station, through the schematics as a whole.
 ---Like the plan of a dispatcher (see `DispatcherTrain:getExitTile()`), the way leads to the track of the final station from the timetable,
 ---or to another track of that station if that one cannot be reached, or only to the schematic of that station if none can,
 ---as the way to a track may differ from the shortest way to its schematic. Returns `nil` if there is no way at all.
+---Returns as the second value the track of the final station the way leads to, if it leads to one, and as the third one the track
+---from the timetable, if it is on that station, so that the caller can tell that another one is taken.
 ---@param timetable Timetable The timetable of the train.
 ---@param schematic Schematic The schematic the train enters.
 ---@param exitIn string? The exit it enters that schematic through, or `nil` if it starts there, e.g. a train which turns around there.
----@return MapPath?
-function TrainWays.getMapPath(timetable, schematic, exitIn)
+---@param start MapPathStart? Where the train standing on that schematic starts from, if it is known.
+---@param log boolean? Whether to write the work of the pathfinder to the log, see `MapPathfinder:examine()`.
+---@return MapPath?, Tile?, Tile?
+function TrainWays.getMapPath(timetable, schematic, exitIn, start, log)
     local trainTarget = TrainWays.getTarget(timetable)
     if not trainTarget then
         return nil
     end
     local target = trainTarget.schematic
-    if trainTarget.exits then
+    ---@param targetTile Tile?
+    ---@return MapPath?
+    local function find(targetTile)
         local pathfinder = MapPathfinder(schematic, target)
         pathfinder:setTrain(timetable)
         pathfinder:setInboundExit(exitIn)
-        pathfinder:setTargetExits(trainTarget.exits)
-        return pathfinder:findPath()
-    end
-    local candidates = TrainWays.getFinalTileCandidates(timetable, target)
-    for i = 1, #candidates + 1 do
-        local pathfinder = MapPathfinder(schematic, target)
-        pathfinder:setTrain(timetable)
-        pathfinder:setInboundExit(exitIn)
-        pathfinder:setTargetTile(candidates[i])
+        if start then
+            pathfinder:setStartTile(start.tile, start.head, start.canReverse)
+        end
+        if trainTarget.exits then
+            pathfinder:setTargetExits(trainTarget.exits)
+        end
+        pathfinder:setTargetTile(targetTile)
         local path = pathfinder:findPath()
+        if log then
+            _Log.write(string.format("Target tile for the Map Pathfinder is: %s", targetTile and targetTile:getLocation() or "none"))
+            pathfinder:examine()
+        end
+        return path
+    end
+    if trainTarget.exits then
+        return find(nil)
+    end
+    local candidates, preferred = TrainWays.getFinalTileCandidates(timetable, target)
+    for i, candidate in ipairs(candidates) do
+        local path = find(candidate)
         if path then
-            return path
+            return path, candidate, preferred
         end
     end
-    return nil
+    return find(nil), nil, preferred
 end
 
 ---Returns whether the way of the given train to its final station leads on from the given position the way it goes: out of the schematic
@@ -239,13 +260,28 @@ end
 ---@param exitOut string The exit the train must leave the schematic through.
 ---@return TrainWay?
 function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
+    for i, way in ipairs(TrainWays.getWaysThrough(timetable, schematic)) do
+        if way.exitOut == exitOut and (not exitIn or way.exitIn == exitIn) then
+            return way
+        end
+    end
+    return nil
+end
+
+---Returns the ways of the given train through the given schematic, whichever exits they go through: one for each position the train may be in
+---(see `TrainWays.getPositions()`) from which its way leads through that schematic, in their order, see `TrainWays.getWayThrough()`.
+---@param timetable Timetable The timetable of the train.
+---@param schematic Schematic The schematic.
+---@return TrainWay[]
+function TrainWays.getWaysThrough(timetable, schematic)
+    local ways = {}
     if timetable:isFinished() then
-        return nil
+        return ways
     end
     for i, position in ipairs(TrainWays.getPositions(timetable)) do
         local _, km, path, index, schematics = followTo(timetable, position, schematic)
         local node = path and path[index]
-        local nodeKm = km and node and node.exitOut == exitOut and (not exitIn or node.exitIn == exitIn) and TrainWays.getNodeLength(node)
+        local nodeKm = km and node and node.exitOut and TrainWays.getNodeLength(node)
         if nodeKm then
             assert(path)
             assert(schematics)
@@ -255,10 +291,10 @@ function TrainWays.getWayThrough(timetable, schematic, exitIn, exitOut)
             for j = index + 1, #path do
                 table.insert(after, path[j])
             end
-            return {km = km + nodeKm, schematics = schematics, after = after, exitIn = node.exitIn}
+            table.insert(ways, {km = km + nodeKm, schematics = schematics, after = after, exitIn = node.exitIn, exitOut = node.exitOut})
         end
     end
-    return nil
+    return ways
 end
 
 ---Returns the number of semaphores the given train has to pass before it gets to the given exit of the given schematic,

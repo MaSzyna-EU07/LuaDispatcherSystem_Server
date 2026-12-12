@@ -74,12 +74,14 @@ T.test("a train which can go on from the next station does not look for a place 
 	assert(t:findWaitingRoomAhead(exitX) == nil and noted == nil)
 end)
 
-T.test("a freight train waits here if the next station has only a platform to wait on, and is noted as waiting, but not ready", function()
+T.test("a freight train waits here if the next station has only a platform to wait on, and is noted as waiting for the blockade behind it, but not ready", function()
 	local t = train(1, false)
 	assert(t:findWaitingRoomAhead(exitX) == nil and noted == nil, "track 2 without a platform: not noted")
 	occupants = {["2"] = {"A2"}}
-	local problem = t:findWaitingRoomAhead(exitX)
+	local problem, station, blockade = t:findWaitingRoomAhead(exitX)
 	assert(problem == "station Y has no track to wait on for blockade L (0 free, 0 trains on their way there)", tostring(problem))
+	assert(station == "Y" and blockade and blockade.id == "L" and noted == nil, "only found, not noted")
+	assert(t:waitForLine(exitX) == problem)
 	assert(noted and noted[1] == "L" and noted[2] == "T1" and noted[3] == false and noted[4] == LineWaitReason.NO_ROOM_AHEAD and noted[5] == "Y")
 	-- The way out of this station is not set.
 	local letIn, reason, lineID = t:letOntoLine(exitX)
