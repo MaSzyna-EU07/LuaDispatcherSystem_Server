@@ -244,7 +244,8 @@ T.test("the train of a finished timetable is given the next one of its circulati
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return true end
 	for i = 1, ReturnTimetables.ISSUE_DELAY do
-		_Obj:updateReturnTimetables()
+		_Obj.circulations:update()
+		_Obj.returnTimetables:update()
 	end
 	local r2 = assert(_Obj:getTimetable("R2"), "issued")
 	assert(r2.stations[1].departure == Time.hm(10, 10))

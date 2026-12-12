@@ -9,7 +9,7 @@ local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 local LineTraffic = require("lua.LineTraffic")
 _Log = {write = function() end}
-local FORWARD, BACKWARD = BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD
+local FORWARD, BACKWARD, OFF = BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD, BlockadeDirection.OFF
 
 -- The queues told to the client, in their order, as the blockade ID and the trains.
 local sent = {}
@@ -19,7 +19,7 @@ _Obj = {getBlockade = function() return nil end}
 ---Returns the blockade B, set forward, free, leading both ways, with no route set onto it from either end.
 local function blockade()
 	local reserved = {[FORWARD] = false, [BACKWARD] = false}
-	local b = {id = "B", closed = false, direction = FORWARD, bidirectional = true, free = true, reserved = reserved}
+	local b = {id = "B", direction = FORWARD, bidirectional = true, free = true, reserved = reserved}
 	function b:isFree() return self.free end
 	function b:getEntryTrack(direction) return {reserved = reserved[direction]} end
 	function b:setDirection(direction) self.direction = direction end
@@ -50,12 +50,12 @@ T.test("each refusal of a train tells the client why", function()
 	traffic:letIn(b, BACKWARD, "R1", 2)
 	traffic:update()
 	assert(last() == "R1:4:nil", last())
-	b.bidirectional, b.closed = true, true
+	b.bidirectional, traffic.closed.B = true, true
 	traffic:letIn(b, BACKWARD, "R1", 2)
 	traffic:update()
 	assert(last() == "R1:1:nil", last())
 	-- A more important train waits at the other end: R1 waits its turn.
-	b.closed = false
+	traffic.closed.B = nil
 	traffic:noteRequest(b, "IC1", FORWARD, 3, true)
 	traffic:letIn(b, BACKWARD, "R1", 2)
 	traffic:update()
@@ -99,16 +99,26 @@ T.test("a queue is told only when it changes, and once more when nobody waits an
 end)
 
 T.test("why a train could not go onto a blockade is told without noting anything, as for a train whose way up to it is taken", function()
-	local b = blockade()
-	assert(LineTraffic.getEntryProblem(b, FORWARD) == nil and LineTraffic.getEntryProblem(b, BACKWARD) == nil, "set its way, or free")
+	local traffic, b = LineTraffic(), blockade()
+	assert(traffic:getEntryProblem(b, FORWARD) == nil and traffic:getEntryProblem(b, BACKWARD) == nil, "set its way, or free")
 	b.free = false
-	assert(LineTraffic.getEntryProblem(b, BACKWARD) == LineWaitReason.OTHER_WAY and LineTraffic.getEntryProblem(b, FORWARD) == nil)
+	assert(traffic:getEntryProblem(b, BACKWARD) == LineWaitReason.OTHER_WAY and traffic:getEntryProblem(b, FORWARD) == nil)
 	b.free, b.reserved[FORWARD] = true, true
-	assert(LineTraffic.getEntryProblem(b, BACKWARD) == LineWaitReason.ROUTE_FROM_OTHER_END)
+	assert(traffic:getEntryProblem(b, BACKWARD) == LineWaitReason.ROUTE_FROM_OTHER_END)
 	b.bidirectional = false
-	assert(LineTraffic.getEntryProblem(b, BACKWARD) == LineWaitReason.ONE_WAY)
-	b.closed = true
-	assert(LineTraffic.getEntryProblem(b, FORWARD) == LineWaitReason.CLOSED)
+	assert(traffic:getEntryProblem(b, BACKWARD) == LineWaitReason.ONE_WAY)
+	traffic.closed.B = true
+	assert(traffic:getEntryProblem(b, FORWARD) == LineWaitReason.CLOSED)
+end)
+
+T.test("a one-way blockade left off, e.g. opened with a train on it, is set its only direction again for the next train going that way", function()
+	local traffic, b = LineTraffic(), blockade()
+	b.bidirectional, b.direction = false, OFF
+	assert(traffic:getEntryProblem(b, BACKWARD) == LineWaitReason.ONE_WAY)
+	b.free = false
+	assert(traffic:getEntryProblem(b, FORWARD) == LineWaitReason.OTHER_WAY, "the train still on it")
+	b.free = true
+	assert(traffic:letIn(b, FORWARD, "R1", 2) == true and b.direction == FORWARD, tostring(b.direction))
 end)
 
 T.finish()

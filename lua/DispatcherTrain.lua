@@ -12,6 +12,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
 local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
+local TrainCommands = require("lua.TrainCommands")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.
@@ -20,7 +21,7 @@ local Message = require("lua.core.Message")
 ---@alias TrainStatus {reason: TrainWaitReason, by: string|Message|nil, time: Time?, since: integer}
 
 ---@class DispatcherTrain : Class
----@overload fun(schematic: Schematic, timetable: Timetable): DispatcherTrain
+---@overload fun(schematic: Schematic, timetable: ServerTimetable): DispatcherTrain
 local DispatcherTrain = Class:derive("DispatcherTrain")
 
 ---A place the train is dispatched through, see `DispatcherTrain.steps`.
@@ -39,7 +40,7 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@class TrainHold
 ---@field exitOut string The exit the waiting train leaves the station through. The trains let through must leave the station through it too.
 ---@field by string? The timetable ID of the train being let through now, or `nil` if the next one is yet to be decided.
----@field expected number? When the train being let through is expected to leave the station, as `Time:getInt()`. It is waited for until `Overtaking.WAIT_LIMIT` seconds after that.
+---@field expected integer? When the train being let through is expected to leave the station, as `Time:getInt()`. It is waited for until `Overtaking.WAIT_LIMIT` seconds after that.
 ---@field done table<string, true> The trains already let through or waited for long enough, keyed by their timetable IDs. They are not waited for again.
 ---@field finished boolean? Set when no more trains are to be let through: the train may go on.
 ---@field fastTracks table<string, true>? The tracks of the way through the station of the faster train decided first, if it does not come behind
@@ -70,7 +71,7 @@ local PASSENGER_PRIORITY = 2
 ---How many seconds a train waits for the best way to be cleared by trains passing through it, before it takes a worse way.
 ---A train which does not fit on the track it stops on never clears the tracks behind it.
 local PASSING_WAIT = 60
----How many metres longer than a train a track must be for the train to fit on it, as the AI does not stop exactly at the semaphore.
+---How many meters longer than a train a track must be for the train to fit on it, as the AI does not stop exactly at the semaphore.
 local FIT_MARGIN = 10
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
@@ -78,9 +79,10 @@ local MAIN_TRACK_FREE_TIME = 15 * 60
 
 ---Creates a train to be dispatched through a schematic. Call `:plan()` to make its plan.
 ---@param schematic Schematic The schematic the train is dispatched through.
----@param timetable Timetable The timetable of the train. The plan is made for this timetable.
+---@param timetable ServerTimetable The timetable of the train. The plan is made for this timetable.
 function DispatcherTrain:new(schematic, timetable)
     self.schematic = schematic
+    ---@type ServerTimetable
     self.timetable = timetable
     ---The places the train is dispatched through, the first one being where the plan has started.
     ---@type TrainStep[]
@@ -92,8 +94,8 @@ function DispatcherTrain:new(schematic, timetable)
     ---The exit the train has been seen approaching when it was registered, if any.
     ---@type string?
     self.approachExit = nil
-    ---When the train has been last seen approaching that exit.
-    ---@type Time?
+    ---When the train has been last seen approaching that exit, as `Time:getInt()`.
+    ---@type integer?
     self.lastSeenApproaching = nil
     ---Whether the scan of that exit has seen this train at the last tick, i.e. it is the first train coming through it.
     self.seenApproaching = false
@@ -127,7 +129,7 @@ function DispatcherTrain:plan(tile)
     local timetable = self.timetable
     _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
     self.approachExit = tile.warpID
-    self.lastSeenApproaching = tile.warpID and _CurrentTime
+    self.lastSeenApproaching = tile.warpID and _CurrentTime:getInt() or nil
     self.seenApproaching = tile.warpID ~= nil
     -- The first step is always at the train.
     self.steps = {{tile = tile}}
@@ -724,13 +726,13 @@ function DispatcherTrain:getExitTile(tile)
         end
     end
     if not path then
-        _Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut))
+        _Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
         return nil
     end
     local exitOut = assert(path[1].exitOut)
     local exitTile = self.schematic.index:getExit(exitOut)
     if not exitTile then
-        _Log.write(string.format("Target tile pertaining to exit %s not found, aborting", exitOut))
+        _Log.write(string.format("Target tile pertaining to exit %s not found, aborting", exitOut), Severity.ERROR)
         return nil
     end
     return exitTile
@@ -940,7 +942,7 @@ end
 ---@private
 function DispatcherTrain:showLastStepStatus()
     _Log.write(string.format("Train %s has reached its last step", self.timetable.id), Severity.INFO)
-    local timetable = self.timetable --[[@as ServerTimetable]]
+    local timetable = self.timetable
     if self.cannotGoOn then
         self:setStatus(TrainWaitReason.CANNOT_GO_ON, self.cannotGoOn)
     elseif ReturnTimetables.hasNext(timetable) and timetable:isFinished() and not _Obj.returnTimetables:isDone(timetable) then
@@ -1112,7 +1114,7 @@ function DispatcherTrain:mayGoOntoLine(route, exitTile)
     return false
 end
 
----Returns whether this train fits on the track of the given tile: it is at least `FIT_MARGIN` metres longer than the train
+---Returns whether this train fits on the track of the given tile: it is at least `FIT_MARGIN` meters longer than the train
 ---(see `TrainTracker:getLength()`, `MapIndex:getTrackLength()`). A train or a track whose length is not known is taken to fit.
 ---@param tile Tile The tile.
 ---@return boolean
@@ -1389,7 +1391,7 @@ end
 ---@private
 ---@return Route?, Time?
 function DispatcherTrain:getWayLeaving()
-    local timetable = self.timetable --[[@as ServerTimetable]]
+    local timetable = self.timetable
     if self.step == #self.steps then
         -- A train turning around here counts once it comes in: its route onto its final track has been set.
         if not self.routesSet and not self.entered then
@@ -1432,7 +1434,7 @@ end
 ---@return string?
 function DispatcherTrain:getReturnExit()
     if self.returnExit == nil then
-        local path = TrainWays.getMapPath(ReturnTimetables.preview(self.timetable --[[@as ServerTimetable]]), self.schematic, nil)
+        local path = TrainWays.getMapPath(ReturnTimetables.preview(self.timetable), self.schematic, nil)
         self.returnExit = path and path[1].exitOut or false
     end
     return self.returnExit or nil
@@ -1726,7 +1728,7 @@ end
 ---Has the driver of this train change the cab when its way out of the current step starts behind it (see `:startsBehind()`), so that the train
 ---goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab
 ---(see `TrainTracker:startCabChange()`). A cab change started before, e.g. for a train standing the wrong way
----(see `Objects:turnTrainsStandingTheWrongWay()`), is waited for too, so that the driver is not told to change the cab again.
+---(see `WrongWayTrains:update()`), is waited for too, so that the driver is not told to change the cab again.
 ---The way out is looked for as soon as the train stands
 ---on the track of the step, so that the cab is changed before the departure. Nothing is done if the cabs are not known
 ---(see `TrainTracker:canReverse()`). Returns whether the train may be dispatched on, and why not if it may not.
@@ -1749,7 +1751,7 @@ function DispatcherTrain:changeCabIfNeeded()
         return true
     end
     local head = assert(self:getHead())
-    local sent, problem = _Obj:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, id)
+    local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, id)
     if not sent then
         return false, string.format("the cab cannot be changed: %s", tostring(problem))
     end
@@ -1777,7 +1779,7 @@ function DispatcherTrain:updatePresence(approachingID)
     self.entered = self.entered or self:isOnSchematic()
     self.seenApproaching = self.approachExit ~= nil and approachingID == self.timetable.id
     if self.seenApproaching then
-        self.lastSeenApproaching = _CurrentTime
+        self.lastSeenApproaching = _CurrentTime:getInt()
     end
 end
 
@@ -1800,7 +1802,7 @@ end
 ---through the same exit (see `:getExitTile()`). The stops whose route has not been set yet go to the tracks of the new timetable,
 ---if they lead on. A train which cannot go on from this schematic (see `:planParking()`) is planned again, as it may go on now.
 ---Returns whether the timetable has been taken in. If it has not, the train is planned again, see `:getRemovalReason()`.
----@param timetable Timetable The timetable issued again.
+---@param timetable ServerTimetable The timetable issued again.
 ---@return boolean
 function DispatcherTrain:adoptTimetable(timetable)
     local old = self.timetable
@@ -1892,8 +1894,8 @@ function DispatcherTrain:getRemovalReason()
             -- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
             return Message("removal.leftSchematic"), self.step < #self.steps and self.routesSet
         end
-    elseif self.approachExit and _CurrentTime:getInt() - self.lastSeenApproaching:getInt() >= APPROACH_TIMEOUT then
-        -- A train for which a route is still set may still come. It stays until it does or the route is cancelled.
+    elseif self.approachExit and _CurrentTime:getInt() - assert(self.lastSeenApproaching) >= APPROACH_TIMEOUT then
+        -- A train for which a route is still set may still come. It stays until it does or the route is canceled.
         if #self:getSemaphoresStillSet() == 0 and not self:isStillComing() then
             -- It is removed early only if some of its routes have been set: otherwise nothing has been dispatched for it, e.g. for a train
             -- which has turned out to go away from the schematic, or which has gone back for a while before coming again.
@@ -1938,7 +1940,7 @@ end
 ---Prints the steps of this train to the log, marking the current one.
 function DispatcherTrain:examineSteps()
     for i, step in ipairs(self.steps) do
-        _Log.write(string.format("    %s %s%s", self.step == i and ">" or " ", step.tile:getLocation(), step.entry and (" (" .. step.entry.name .. ")") or ""))
+        _Log.write(string.format("    %s %s%s", self.step == i and ">" or " ", step.tile:getLocation(), step.entry and (" (" .. step.entry.name .. ")") or ""), Severity.DEBUG)
     end
 end
 

@@ -51,7 +51,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
         return track and track:getTimetable() or nil
     end
     if not tile:getWarpDestination() then
-        _Log.write(string.format("WARNING: Exit `%s` not checked - no destination set", tile.warpID or "nil"))
+        _Log.write(string.format("Exit `%s` not checked: no destination set", tile.warpID or "nil"), Severity.WARNING)
         return
     end
     local dir = tile:getWarpExitDirection()
@@ -207,7 +207,7 @@ end
 
 ---Registers the given train and makes its plan, unless it is registered already or its timetable is finished.
 ---@param tile Tile The tile the train is coming from (an exit) or standing on.
----@param timetable Timetable The timetable of the train.
+---@param timetable ServerTimetable The timetable of the train.
 ---@param standing boolean? Whether the train is standing on the given tile. Its plan then starts from the front of the train, if known.
 function Dispatcher:registerTrain(tile, timetable, standing)
     if self.trains[timetable.id] or timetable:isFinished() then
@@ -250,7 +250,7 @@ end
 
 ---Removes the trains which are gone or no longer need dispatching here: see `DispatcherTrain:getRemovalReason()`.
 ---A train whose timetable has been issued again keeps its plan if it fits the new timetable, see `DispatcherTrain:adoptTimetable()`.
----The routes already set for a train removed early are not cancelled, as the train may still be using them.
+---The routes already set for a train removed early are not canceled, as the train may still be using them.
 ---Instead, the semaphores which still display a signal for them are reported.
 ---@param approaching table<string, string> The timetable IDs of the trains approaching each exit, keyed by the exit ID.
 function Dispatcher:removeGoneTrains(approaching)
@@ -286,7 +286,7 @@ end
 
 ---Ticks the dispatcher logic.
 function Dispatcher:tick()
-    _Log.write("   Ticked schematic: " .. self.schematic.name)
+    _Log.write("   Ticked schematic: " .. self.schematic.shortcut, Severity.DEBUG)
     if not self.schematic.index.hasControllableSemaphores then
         -- Nothing can be dispatched here (e.g. on a line), so the trains are not followed either.
         -- The list is empty anyway, as a reload forgets the trains (see `:forgetTrains()`), and is kept so.
@@ -347,39 +347,6 @@ function Dispatcher:sendStatuses()
             self.sentStatuses[timetableID] = text
         end
     end
-end
-
----Prints the Dispatcher's internal data to the log.
-function Dispatcher:examine()
-    _Log.write("======================================================================")
-    _Log.write("   Data for schematic: " .. self.schematic.name)
-    _Log.write("======================================================================")
-    _Log.write("Stations:")
-    for i, station in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations)) do
-        _Log.write("- " .. station)
-    end
-    _Log.write("Exits:")
-    for i, exitID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.exits)) do
-        local tile = self.schematic.index:assertGetExit(exitID)
-        local timetableID = self:getApproachingTrainTimetableForExit(tile)
-        if timetableID then
-            local timetable = _Obj:getTimetable(timetableID)
-            if timetable then
-                _Log.write(string.format("- %s: %s -> %s", exitID, timetableID, timetable:getFinalStationName()))
-            else
-                _Log.write(string.format("- %s: %s (Could not get timetable data!)", exitID, timetableID))
-            end
-        else
-            _Log.write(string.format("- %s: ---", exitID))
-        end
-    end
-    _Log.write("Trains:")
-    for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
-        _Log.write(string.format("- %s:", timetableID))
-        _Log.write(string.format("  - Steps:"))
-        self.trains[timetableID]:examineSteps()
-    end
-    _Log.write("======================================================================")
 end
 
 return Dispatcher

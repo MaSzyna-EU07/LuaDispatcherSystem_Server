@@ -35,6 +35,46 @@ local PASSENGER_COUPLERS = 99
 ---Changing the direction of a moving locomotive stops it.
 local STOP_DELAY = 10
 
+---Where the run-around of a train starts: the timetable ID of the train, the schematic the run-around is planned on, and whether the station
+---is not in the timetable of the train, so that the locomotive is uncoupled by a command (see `RunAround:new()`).
+---@alias RunAroundStart {timetableID: string, schematic: Schematic, offTimetable: boolean}
+
+---Returns where the run-around of the train standing on the given track starts, or `nil` and why it cannot be started: no train or more than
+---one stands there, its run-around is in progress already, its locomotive cannot be shunted on any schematic of the track, or its timetable
+---has no run-around or no stop at its station.
+---@param track Track The track the train is standing on.
+---@param inProgress table<string, RunAround> The run-arounds in progress, keyed by the timetable IDs of their trains.
+---@return RunAroundStart?, Message?
+function RunAround.check(track, inProgress)
+    local timetableID = track:getTimetable()
+    local timetableIDs = track:getTimetables()
+    if not timetableID or _IsNoTimetableName(timetableID) then
+        return nil, Message("runAround.noTrain")
+    elseif #timetableIDs > 1 then
+        -- The run-around would be done for the first of them, which may not be the one meant.
+        return nil, Message("runAround.manyTrains", {count = #timetableIDs, trains = table.concat(timetableIDs, ", ")})
+    elseif inProgress[timetableID] then
+        return nil, Message("runAround.inProgress")
+    end
+    -- The track may be on more than one schematic: the run-around is planned where the locomotive can be shunted to and from it.
+    local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+    if not schematic then
+        return nil, Message("runAround.noShuntTarget")
+    end
+    -- See `RunAround` for why the timetable must say so. At a station which is not in its timetable, e.g. where the train waits
+    -- as it cannot go on, the driver has no W4 of its own station there: the locomotive is uncoupled by a command instead.
+    local timetable = _Obj:getTimetable(timetableID)
+    local station = _MapIndex:getStationForTrack(track.id)
+    local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
+    if not offTimetable and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
+        return nil, Message("runAround.notInTimetable")
+    elseif not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
+        -- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
+        return nil, Message("runAround.noStop")
+    end
+    return {timetableID = timetableID, schematic = schematic, offTimetable = offTimetable}
+end
+
 ---Creates a run-around for the train standing on the given track. Call `:plan()` and then `:start()`.
 ---@param schematic Schematic The schematic the train is on.
 ---@param trackID string The track the train is standing on.

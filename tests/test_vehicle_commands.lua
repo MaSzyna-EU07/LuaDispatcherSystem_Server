@@ -14,6 +14,7 @@ _Com = T.noop()
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
+local TrainCommands = require("lua.TrainCommands")
 
 ---Loads a station with the track T1, and puts the given vehicles on it.
 local function setup(...)
@@ -40,38 +41,38 @@ local other = vehicle({name = "other", timetable = "ROJ2"})
 
 T.test("a command goes only to the driver of the only train with one on the track, not to the cars", function()
 	local track = setup(loco, car)
-	assert(track:sendCommand("Shunt", 0, 0) == true)
+	assert(TrainCommands.send(track, "Shunt", 0, 0) == true)
 	assert(#commands == 1 and commands[1] == "loco:Shunt", table.concat(commands, ","))
 end)
 
 T.test("a command is not sent if more than one train with a driver is on the track, unless the train is given", function()
 	local track = setup(loco, car, other)
-	local sent, problem = track:sendCommand("Shunt", 0, 0)
+	local sent, problem = TrainCommands.send(track, "Shunt", 0, 0)
 	assert(not sent and #commands == 0)
 	assert(problem and tostring(problem):find("there are 2 trains with a driver on track T1 (a train without a timetable, ROJ2)", 1, true), tostring(problem))
-	assert(track:sendCommand("Shunt", 0, 0, "ROJ2") == true and #commands == 1 and commands[1] == "other:Shunt", table.concat(commands, ","))
+	assert(TrainCommands.send(track, "Shunt", 0, 0, "ROJ2") == true and #commands == 1 and commands[1] == "other:Shunt", table.concat(commands, ","))
 end)
 
 T.test("a command is not sent if there is no train with a driver, or the given train has none on the track", function()
 	local track = setup(car)
-	local sent, problem = track:sendCommand("Shunt", 0, 0)
+	local sent, problem = TrainCommands.send(track, "Shunt", 0, 0)
 	assert(not sent and tostring(problem) == "there is no train with a driver on track T1", tostring(problem))
-	sent, problem = track:sendCommand("Shunt", 0, 0, "ROJ2")
+	sent, problem = TrainCommands.send(track, "Shunt", 0, 0, "ROJ2")
 	assert(not sent and tostring(problem) == "train ROJ2 has no driver on track T1" and #commands == 0, tostring(problem))
 end)
 
 T.test("a timetable is given only to the only train with a driver on the track, and not created otherwise", function()
 	local data = {stations = {{name = "A", speed = 100}, {name = "B", travelTime = 10}}}
 	local track = setup(loco, car, other)
-	local sent, problem = track:setTimetable("TMS1", data, "10:00")
+	local sent, problem = TrainCommands.giveTimetable(track, "TMS1", data, "10:00")
 	assert(not sent and problem and #commands == 0 and #written == 0)
 	assert(_Obj:getTimetable("TMS1") == nil, "a timetable no train has got")
 	track = setup(loco, car)
-	assert(track:setTimetable("TMS1", data, "10:00") == true and _Obj:getTimetable("TMS1") ~= nil and #written == 1)
+	assert(TrainCommands.giveTimetable(track, "TMS1", data, "10:00") == true and _Obj:getTimetable("TMS1") ~= nil and #written == 1)
 	assert(#commands == 1 and commands[1] == "loco:Timetable:luascript/rj_tmp", table.concat(commands, ","))
 	-- A vehicle given which has no driver any longer, e.g. as the driver of a multiple unit has gone to its other end.
 	track = setup(loco, car)
-	sent, problem = track:setTimetable("TMS2", data, "10:00", car)
+	sent, problem = TrainCommands.giveTimetable(track, "TMS2", data, "10:00", car)
 	assert(not sent and tostring(problem) == "the vehicle given on track T1 has no driver any longer", tostring(problem))
 	assert(_Obj:getTimetable("TMS2") == nil and #commands == 0, "not created, nothing sent")
 end)
@@ -85,9 +86,9 @@ T.test("a simulator which takes a timetable as text gets it so, without a file o
 	end
 	local data = {stations = {{name = "A", speed = 100}, {name = "B", travelTime = 10}}}
 	local track = setup(loco, car)
-	assert(track:setTimetable("TMS2", data, "10:00") == true)
+	assert(TrainCommands.giveTimetable(track, "TMS2", data, "10:00") == true)
 	-- A train going to its first station as a shunting move first, e.g. from a parking track.
-	assert(track:setTimetable("TMS3", data, "10:00", nil, true) == true)
+	assert(TrainCommands.giveTimetable(track, "TMS3", data, "10:00", nil, true) == true)
 	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
 	assert(#given == 2 and given[1] == "loco:TMS2:0:0" and given[2] == "loco:TMS3:0.01:0", table.concat(given, ","))
 	-- No file and no command, but the one telling the driver going shunting to wait for a signal, as they would pull up to whatever is ahead.

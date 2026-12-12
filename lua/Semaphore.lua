@@ -126,7 +126,7 @@ end
 
 ---Sends an information about this semaphore to the log.
 ---@param text string The message.
----@param severity LogSeverity? Severity.
+---@param severity LogSeverity Severity.
 function Semaphore:say(text, severity)
 	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end
@@ -164,7 +164,7 @@ end
 ---@param nextSpeed integer? Speed on the next semaphore.
 ---@return string?
 function Semaphore:getSupportedImage(speed, nextSpeed)
-	local images = _SignalImage(speed, nextSpeed, self.shape)
+	local images = SpeedUtils.getSignalImage(speed, nextSpeed, self.shape)
 	if type(images) == "string" then
 		return self:canSetImage(images) and images or nil
 	elseif type(images) == "table" then
@@ -235,13 +235,13 @@ function Semaphore:findImage(speed, nextSpeed)
 		return self:getSupportedImage(stopSpeed) or "uszk", stopSpeed
 	end
 	-- A lower speed is always allowed instead.
-	local lower = _StepDownSpeed(speed)
+	local lower = SpeedUtils.stepDown(speed)
 	while lower > 0 do
 		image = self:getSupportedImage(lower, nextSpeed)
 		if image then
 			return image, lower
 		end
-		lower = _StepDownSpeed(lower)
+		lower = SpeedUtils.stepDown(lower)
 	end
 	if speed ~= Speed.SZ then
 		image = self:getSupportedImage(Speed.SZ)
@@ -339,17 +339,11 @@ function Semaphore:isStop()
 	return self.displayedSpeed == Speed.STOP or self.displayedSpeed == Speed.S1A or self.displayedSpeed == Speed.MS1
 end
 
----Returns whether this semaphore is currently not displaying anything.
----@return boolean
-function Semaphore:isDim()
-	return self.displayedSpeed == Speed.DIM
-end
-
 ---Returns the speed to be displayed on this semaphore: the target speed, lowered by the short speed if needed.
 ---@private
 ---@return integer
 function Semaphore:getRequestedSpeed()
-	return math.min(self.speed, self.shortSpeed and _GetFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
+	return math.min(self.speed, self.shortSpeed and SpeedUtils.getFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
 end
 
 ---Returns the speed actually displayed on this semaphore, e.g. `Speed.SZ` if the semaphore cannot display the target speed.
@@ -436,7 +430,7 @@ function Semaphore:refreshSim()
 	-- refresh repeaters too
 	if self.repeaters then
 		for i, repeaterN in ipairs(self.repeaters) do
-			_API:eventDispatch(string.lower(repeaterN) .. "_" .. _SignalImageRepeater(speed))
+			_API:eventDispatch(string.lower(repeaterN) .. "_" .. SpeedUtils.getRepeaterImage(speed))
 		end
 	end
 	self:sendToClient()

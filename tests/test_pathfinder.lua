@@ -286,17 +286,17 @@ T.test("MapPathfinder: a way does not lead onto a blockade which leads only the 
 		pathfinder.timetableID = timetableID
 		return assert(pathfinder:findPath())[1].exitOut
 	end
+	local obj, closed = _Obj, false
+	_Obj = {lineTraffic = {isClosed = function() return closed end, isAdmitted = function(_, _, id) return id == "WRK1" end}}
 	local getBlockadeEntry = _MapIndex.getBlockadeEntry
 	-- The train enters the blockade from the track of the exit W going backward (1).
 	_MapIndex.getBlockadeEntry = function(_, trackID) if trackID == "s_w" then return blockade, 1 end end
 	assert(exitFor(false, 0) == "E", "the blockade leads only forward")
 	assert(exitFor(false, 1) == "W", "the blockade leads only backward, the way of the train")
 	assert(exitFor(true, 0) == "W", "the blockade can be turned for the train")
-	blockade.closed = true
+	-- The track of the blockade is closed, and the work train WRK1 is admitted onto it.
+	closed = true
 	assert(exitFor(true, 1) == "E", "the track of the blockade is closed")
-	-- The work train WRK1 is admitted onto the closed track.
-	local obj = _Obj
-	_Obj = {lineTraffic = {isAdmitted = function(_, _, id) return id == "WRK1" end}}
 	assert(exitFor(true, 1, "WRK1") == "W", "admitted")
 	assert(exitFor(true, 1, "IC1") == "E", "not admitted")
 	_Obj = obj

@@ -1,0 +1,123 @@
+local Message = require("lua.core.Message")
+local Severity = require("lua.core.Utils.LogSeverity")
+
+---What the dispatcher tells the drivers of the trains (the AI of MaSzyna): the commands and the timetables. The tracks only tell which
+---vehicles stand on them (see `Track:getVehicles()`), and the driver of a train is found among them.
+local TrainCommands = {}
+
+---Sends a command to the given vehicle with a driver, and writes it to the log.
+---@param driver TDynamicObject* The vehicle with the driver.
+---@param trackID string The track the vehicle is on, for the log.
+---@param str string The command string.
+---@param num1 number The first parameter.
+---@param num2 number The second parameter.
+---@param trainID string? The train the driver drives, for the log, if the vehicle does not tell it, e.g. after its timetable has finished.
+function TrainCommands.sendTo(driver, trackID, str, num1, num2, trainID)
+	local to = trainID and string.format(" to the driver of %s", trainID) or ""
+	_Log.write(string.format("%s: Sending command%s: %s %s %s", trackID, to, str, num1, num2), Severity.INFO)
+	_API:dynobjCommand(driver, {str = str, num1 = num1, num2 = num2})
+end
+
+---Returns the vehicle with the driver of a train on the given track: of the train with the given timetable ID, or, without one,
+---of the only train with a driver on this track. Only the vehicle with the driver has the name of its train (`trainGetName()`),
+---the cars have none, and each train has one driver. Returns `nil` and the reason if there is no such vehicle, or if there is
+---more than one train with a driver on this track and no timetable ID tells which one: a command given to all of them would
+---e.g. uncouple the locomotive of another train, or give two trains the same timetable.
+---@param track Track The track.
+---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
+---@return TDynamicObject*?, Message?
+function TrainCommands.findDriver(track, timetableID)
+	local drivers, names = {}, {}
+	for i, vehicle in ipairs(track:getVehicles()) do
+		local name = _API:trainGetName(vehicle)
+		if name and (not timetableID or name == timetableID) then
+			table.insert(drivers, vehicle)
+			table.insert(names, _IsNoTimetableName(name) and Message("track.trainWithoutTimetable") or name)
+		end
+	end
+	if #drivers == 0 then
+		if timetableID then
+			return nil, Message("track.noDriverOf", {train = timetableID, track = track.id})
+		end
+		return nil, Message("track.noDriver", {track = track.id})
+	end
+	if #drivers > 1 and not timetableID then
+		return nil, Message("track.manyDrivers", {count = #drivers, track = track.id, trains = Message.list(names)})
+	end
+	return drivers[1]
+end
+
+---Sends a command to the driver of a train on the given track, see `.findDriver()`: of the train with the given timetable ID,
+---or of the only train with a driver on this track. Returns whether it has been sent, and the reason if not.
+---@param track Track The track.
+---@param str string The command string.
+---@param num1 number The first parameter.
+---@param num2 number The second parameter.
+---@param timetableID string? The timetable ID of the train, or `nil` for the only train with a driver on this track.
+---@return boolean, (string|Message)?
+function TrainCommands.send(track, str, num1, num2, timetableID)
+	local driver, problem = TrainCommands.findDriver(track, timetableID)
+	if not driver then
+		track:say(string.format("Command %s %s %s not sent: %s", str, num1, num2, problem), Severity.ERROR)
+		return false, problem
+	end
+	TrainCommands.sendTo(driver, track.id, str, num1, num2)
+	return true
+end
+
+---The first value of the command `Timetable` (also given with a timetable as text) for a train which goes as a shunting move to the track
+---of its first station first, e.g. from a parking track (see `Circulations:getStartPlatform()`): the AI driver starts shunting and waits
+---for a signal, keeps to the shunting signals, and drives as a train from the W4 of that station on (MaSzyna `TController::OrdersInit()`).
+---With 0 the driver drives as a train at once, past the shunting signals; the mark `@` of the station would make the driver change the cab
+---of a multiple unit at that W4, or uncouple a locomotive there. As with this speed the driver also pulls up to whatever is ahead, also to the end
+---of the tracks, the driver is then told to wait for a signal (`Shunt -2 0`, see `SHUNTING_WAIT`).
+TrainCommands.SHUNTING_START_SPEED = 0.01
+---The command which makes the driver go on shunting and wait for a signal before moving, uncoupling nothing (MaSzyna `TController`,
+---the command `Shunt`: `-2` waits, `0` couples nothing).
+TrainCommands.SHUNTING_WAIT = {str = "Shunt", num1 = -2, num2 = 0}
+
+---Generates and sends a new timetable to the only train with a driver on the given track, see `.findDriver()`, or to the given driver.
+---A simulator which takes a timetable as text gets it so, otherwise as a file and the command `Timetable` (see `API:canSetTimetableText()`).
+---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
+---with a timetable it has not got: also when the vehicle given has no driver any longer, e.g. as the driver of a multiple unit has gone
+---to its other end to change the cab.
+---@param track Track The track.
+---@param number string The full train number, e.g. `"ROJ55101"`.
+---@param data table The timetable data.
+---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, see `ServerTimetable:new()`.
+---@param driver TDynamicObject*? The vehicle with the driver, e.g. of a train put on this track by the server, see `EntrySchedule`.
+---@param shunting boolean? Whether the train first goes as a shunting move to the track of its first station, see `SHUNTING_START_SPEED`.
+---@return boolean, (string|Message)?
+function TrainCommands.giveTimetable(track, number, data, startTime, driver, shunting)
+	local problem = nil
+	if not driver then
+		driver, problem = TrainCommands.findDriver(track)
+	elseif not _API:trainGetName(driver) then
+		driver, problem = nil, Message("track.driverGone", {track = track.id})
+	end
+	if not driver then
+		track:say(string.format("Timetable %s not given: %s", number, problem), Severity.ERROR)
+		return false, problem
+	end
+	local timetable = _Obj:addTimetable(number, data, startTime)
+	local speed = shunting and TrainCommands.SHUNTING_START_SPEED or 0
+	local given, reason = true, nil
+	if not _API:canSetTimetableText() then
+		timetable:exportSim()
+		track:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
+		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = speed, num2 = 0})
+	else
+		track:say(string.format("Giving timetable %s as text", number), Severity.INFO)
+		given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), speed, 0)
+		if not given then
+			track:say(string.format("Timetable %s not taken by the simulator: %s", number, tostring(reason)), Severity.ERROR)
+		end
+	end
+	if given and shunting then
+		local wait = TrainCommands.SHUNTING_WAIT
+		TrainCommands.sendTo(driver, track.id, wait.str, wait.num1, wait.num2)
+	end
+	return given, reason
+end
+
+return TrainCommands

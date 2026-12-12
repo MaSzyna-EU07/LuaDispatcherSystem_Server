@@ -92,33 +92,33 @@ T.test("the scan of the exit takes a train whose driver changes the cab for an a
 end)
 
 T.test("a train standing the wrong way without a cab to lead it the other way is reported", function()
-	_Obj.wrongWayChecked["TMS1"] = nil
+	_Obj.wrongWayTrains.checked["TMS1"] = nil
 	_Obj.trainTracker.cabChanges["TMS1"] = nil
 	-- The dispatcher of ST leads TMS1 by now, as it was coming through the exit while its driver was changing the cab.
 	_Obj:assertGetSchematic("ST").dispatcher:removeTrain("TMS1")
 	local canReverse = _Obj.trainTracker.canReverse
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return false end
-	_Obj:turnTrainsStandingTheWrongWay()
+	_Obj.wrongWayTrains:update()
 	_Obj.trainTracker.canReverse = canReverse
 	assert(#commands == 1, table.concat(commands, ","))
 	assert(notifications[#notifications]:find("no driver's cab leads it the other way", 1, true), notifications[#notifications])
 end)
 
 T.test("a train is not checked while its driver changes the cab", function()
-	_Obj.wrongWayChecked["TMS1"] = nil
+	_Obj.wrongWayTrains.checked["TMS1"] = nil
 	_Obj.trainTracker:startCabChange("TMS1")
-	_Obj:turnTrainsStandingTheWrongWay()
+	_Obj.wrongWayTrains:update()
 	assert(#commands == 1, table.concat(commands, ","))
-	assert(_Obj.wrongWayChecked["TMS1"] == nil)
+	assert(_Obj.wrongWayTrains.checked["TMS1"] == nil)
 end)
 
 T.test("a train given its timetable again is checked again, and a cab change under way is forgotten", function()
-	_Obj.wrongWayChecked["TMS1"] = "checked"
+	_Obj.wrongWayTrains.checked["TMS1"] = "checked"
 	_Obj.trainTracker:startCabChange("TMS1")
 	_Obj.trainTracker.directionUnknownTold["TMS1"] = true
 	_Obj:addTimetable("TMS1", {stations = {{name = "A"}, {name = "B", travelTime = 10}}}, "10:00")
-	assert(_Obj.wrongWayChecked["TMS1"] == nil, "checked again")
+	assert(_Obj.wrongWayTrains.checked["TMS1"] == nil, "checked again")
 	assert(_Obj.trainTracker:getCabChangeLeft("TMS1") == nil and not _Obj.trainTracker.directionUnknownTold["TMS1"])
 end)
 

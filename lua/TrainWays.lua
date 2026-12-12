@@ -1,4 +1,5 @@
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local Severity = require("lua.core.Utils.LogSeverity")
 
 ---Finds where trains are and measures their ways through the schematics, in kilometers (see `RoutingInfo.km`):
 ---by the lengths of the schematics where they are given, otherwise by the semaphores on the way, one every `SchematicIndex.KM_PER_SEMAPHORE` kilometers.
@@ -156,7 +157,7 @@ function TrainWays.getMapPath(timetable, schematic, exitIn, start, log)
         pathfinder:setTargetTile(targetTile)
         local path = pathfinder:findPath()
         if log then
-            _Log.write(string.format("Target tile for the Map Pathfinder is: %s", targetTile and targetTile:getLocation() or "none"))
+            _Log.write(string.format("Target tile for the Map Pathfinder is: %s", targetTile and targetTile:getLocation() or "none"), Severity.DEBUG)
             pathfinder:examine()
         end
         return path

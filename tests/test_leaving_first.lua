@@ -102,7 +102,7 @@ end)
 T.test("a train leaves onto a blockade only if it is set its way, or can be turned so", function()
 	local traffic = LineTraffic()
 	local free, reserved = true, false
-	local blockade = {closed = false, direction = BlockadeDirection.FORWARD, bidirectional = true,
+	local blockade = {id = "B", direction = BlockadeDirection.FORWARD, bidirectional = true,
 		isFree = function() return free end, getEntryTrack = function() return {reserved = reserved} end}
 	assert(traffic:canEnter(blockade, BlockadeDirection.FORWARD), "set its way")
 	assert(traffic:canEnter(blockade, BlockadeDirection.BACKWARD), "free: turned")
@@ -113,7 +113,7 @@ T.test("a train leaves onto a blockade only if it is set its way, or can be turn
 	assert(not traffic:canEnter(blockade, BlockadeDirection.BACKWARD), "a route from the other end")
 	blockade.bidirectional, reserved = false, false
 	assert(not traffic:canEnter(blockade, BlockadeDirection.BACKWARD), "only the other way")
-	blockade.closed = true
+	traffic.closed[blockade.id] = true
 	assert(not traffic:canEnter(blockade, BlockadeDirection.FORWARD), "closed")
 end)
 

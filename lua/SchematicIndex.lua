@@ -271,12 +271,12 @@ end
 
 ---Scans for an entrance semaphore for all exits in this index.
 function SchematicIndex:scanEntranceSemaphores()
-    _Log.write("Scanning entrance semaphores...")
+    _Log.write("Scanning entrance semaphores...", Severity.DEBUG)
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
         local tileIn = assert(self.exits[exitIn], "Could not find tile for exit " .. tostring(exitIn))
         local exitDir = tileIn:getWarpExitDirection()
         if exitDir then
-            _Log.write(string.format("Starting from tile %s", tileIn:getLocation()))
+            _Log.write(string.format("Starting from tile %s", tileIn:getLocation()), Severity.DEBUG)
             local follower = TrackFollower(tileIn, exitDir)
             follower:setSwitchPolicy(TrackFollowerSwitchPolicy.STOP)
             follower:setSwitchForceStop(true)
@@ -292,7 +292,7 @@ function SchematicIndex:scanEntranceSemaphores()
             end)
             if follower.tile.schematic == self.schematic then
                 -- Entrance semaphores on other schematics are not interesting us.
-                _Log.write(string.format("Found entrance semaphore %s at %s", follower.tile.semaphoreID, follower.tile:getLocation()))
+                _Log.write(string.format("Found entrance semaphore %s at %s", follower.tile.semaphoreID, follower.tile:getLocation()), Severity.DEBUG)
                 self.exitsToEntranceSemaphores[exitIn] = follower.tile.semaphoreID
                 self.semaphoresBeforeEntrance[exitIn] = before
             end
@@ -302,15 +302,15 @@ end
 
 ---Checks paths from all exits to all exits (including themselves) and saves details about each pass for use by dispatchers.
 function SchematicIndex:generateRoutingInfo()
-    _Log.write("Generating routing information...")
+    _Log.write("Generating routing information...", Severity.DEBUG)
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
         self.routingInfo[exitIn] = {}
         for j, exitOut in ipairs(_Utils.tableGetSortedKeys(self.exits)) do
             local routingInfoData = {traversable = false}
-            _Log.write(string.format("Getting route info from %s to %s", exitIn, exitOut))
+            _Log.write(string.format("Getting route info from %s to %s", exitIn, exitOut), Severity.DEBUG)
             local tileIn = self.exits[exitIn]
             local tileOut = self.exits[exitOut]
-            _Log.write(string.format("Tiles: %s -> %s, %s -> %s", exitIn, tileIn:getLocation(), exitOut, tileOut:getLocation()))
+            _Log.write(string.format("Tiles: %s -> %s, %s -> %s", exitIn, tileIn:getLocation(), exitOut, tileOut:getLocation()), Severity.DEBUG)
             -- The path starts at the entrance semaphore, after the semaphores before it.
             -- If there is no entrance semaphore, check if there is a direct path between two exits.
             local start, before = nil, 0
@@ -470,7 +470,7 @@ end
 ---Typically, this only affects blockade semaphores.
 ---The reason why we're not doing this in the blockade itself is that the station entrance semaphores are not considered part of the blockade.
 function SchematicIndex:generateSemaphoreNextDefaults()
-    _Log.write("Generating next semaphore defaults...")
+    _Log.write("Generating next semaphore defaults...", Severity.DEBUG)
     -- In the order of the IDs, so that the log is the same each time.
     for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.semaphores)) do
         local tile = self.semaphores[semaphoreID]
@@ -500,7 +500,7 @@ end
 
 ---Generates blockades which start on this schematic.
 function SchematicIndex:generateBlockades()
-    _Log.write("Generating blockades...")
+    _Log.write("Generating blockades...", Severity.DEBUG)
     self.schematic:forEachTile(function(tile)
         if tile.blockadeID and tile:isBlockadeGenerator() then
             _Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
@@ -752,13 +752,13 @@ function SchematicIndex:print()
     for i, id in ipairs(_Utils.tableGetSortedKeys(self.stations)) do
         local data = self.stations[id]
         _Log.write(string.format("  - %s:", id), Severity.INFO)
-        _Log.write(string.format("    - tracks:"))
+        _Log.write(string.format("    - tracks:"), Severity.DEBUG)
         for j, track in ipairs(_Utils.tableGetSortedKeys(data.tracks)) do
-            _Log.write(string.format("      - %s: %s", track, self:getTileLocation(data.tracks[track])))
+            _Log.write(string.format("      - %s: %s", track, self:getTileLocation(data.tracks[track])), Severity.DEBUG)
         end
-        _Log.write(string.format("    - platforms:"))
+        _Log.write(string.format("    - platforms:"), Severity.DEBUG)
         for j, track in ipairs(_Utils.tableGetSortedKeys(data.platforms)) do
-            _Log.write(string.format("      - %s: %s", track, data.platforms[track]))
+            _Log.write(string.format("      - %s: %s", track, data.platforms[track]), Severity.DEBUG)
         end
     end
     _Log.write("- Neighbor schematics:", Severity.INFO)
@@ -767,7 +767,7 @@ function SchematicIndex:print()
     end
     _Log.write("- Entrance semaphores:", Severity.INFO)
     for i, exit in ipairs(_Utils.tableGetSortedKeys(self.exitsToEntranceSemaphores)) do
-        _Log.write(string.format("  - %s: %s", exit, self.exitsToEntranceSemaphores[exit]))
+        _Log.write(string.format("  - %s: %s", exit, self.exitsToEntranceSemaphores[exit]), Severity.DEBUG)
     end
     _Log.write("- Routing information:", Severity.INFO)
     for i, exitIn in ipairs(_Utils.tableGetSortedKeys(self.routingInfo)) do

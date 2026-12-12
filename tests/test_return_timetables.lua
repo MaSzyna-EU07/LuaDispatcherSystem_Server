@@ -131,7 +131,8 @@ end
 ---Runs the loop of the server for the given number of seconds.
 local function wait(seconds)
 	for i = 1, seconds do
-		_Obj:updateReturnTimetables()
+		_Obj.circulations:update()
+		_Obj.returnTimetables:update()
 	end
 end
 
@@ -179,7 +180,8 @@ T.test("the driver is found by the vehicle known when the train has finished, as
 	local canReverse = false
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.canReverse = function() return canReverse end
-	_Obj:updateReturnTimetables()
+	_Obj.circulations:update()
+	_Obj.returnTimetables:update()
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.findDriverVehicle = function() return nil end
 	canReverse = nil
@@ -190,7 +192,8 @@ end)
 T.test("a driver who has left the vehicle known since the end of the timetable is looked for on the tracks of the train", function()
 	finish(true, true)
 	local known = assert(_Obj.trainTracker:findDriverVehicle("R1"))
-	_Obj:updateReturnTimetables()
+	_Obj.circulations:update()
+	_Obj.returnTimetables:update()
 	-- Gone to the other end of the train, e.g. to change the cab.
 	known.driver = nil
 	local other = {driver = true}

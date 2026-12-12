@@ -70,7 +70,7 @@ local lineEast = {name = "Line East", shortcut = "LE", w = 3, h = 1, tiles = {
 
 
 ---Loads the schematics, with the usable lengths of tracks 1 and 2 given in the editor (`nil` for none), and creates the train IC1
----going to Fin, stopping on track 1 of the station if `stops` is set, of the given length in metres (`nil` if not known).
+---going to Fin, stopping on track 1 of the station if `stops` is set, of the given length in meters (`nil` if not known).
 local function setup(length1, length2, trainLength, stops)
 	_CurrentTime = Time.hm(10, 0)
 	station.tiles["7,2"].trackLength = length1

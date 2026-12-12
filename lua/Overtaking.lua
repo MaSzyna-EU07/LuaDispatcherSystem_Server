@@ -131,7 +131,7 @@ end
 ---@class OvertakingCandidate
 ---@field timetable Timetable The timetable of the train behind.
 ---@field advantage number How many seconds sooner it would get to the place where it could pass next.
----@field expected number When it is expected to leave the station, as `Time:getInt()`.
+---@field expected integer When it is expected to leave the station, as `Time:getInt()`.
 ---@field way TrainWay Its way through the station, see `TrainWays.getWayThrough()` and `DispatcherTrain:getWayOut()`.
 
 ---Returns the trains which could pass the given train at the given station, each one with its advantage.
@@ -195,7 +195,7 @@ end
 
 ---@class OvertakingDecision
 ---@field by Timetable? The train to be let through, or `nil` if the slow train goes on.
----@field expected number? When that train is expected to leave the station, as `Time:getInt()`.
+---@field expected integer? When that train is expected to leave the station, as `Time:getInt()`.
 ---@field way TrainWay? The way of that train through the station.
 
 ---Decides whether the given train waits at the given station to let a train behind it pass, and which one.

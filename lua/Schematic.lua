@@ -330,12 +330,12 @@ end
 ---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
 ---@return boolean
 function Schematic:doesPathExist(tiles, mode, head, allowReverse, electrified)
-	self:say(string.format("Checking whether path exists between the following tiles: %s", _StrTileList(tiles)))
+	self:say(string.format("Checking whether path exists between the following tiles: %s", _StrTileList(tiles)), Severity.DEBUG)
 	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head and not electrified then
 		-- Try a more general example by using the index, which does not know the electrification.
 		local routingInfo = self.index:getRoutingInfo(tiles[1].warpID, tiles[2].warpID)
 		local result = routingInfo and routingInfo.traversable or false
-		self:say(string.format("The answer is: %s!", result and "yes" or "no"))
+		self:say(string.format("The answer is: %s!", result and "yes" or "no"), Severity.DEBUG)
 		return result
 	end
 	-- Custom list of tiles - do it on the fly.
@@ -346,17 +346,17 @@ function Schematic:doesPathExist(tiles, mode, head, allowReverse, electrified)
 		-- The direction of the train matters only where it is now.
 		local startHead = i == 1 and head or nil
 		if not self:canReach(tile1.trackID, tile2.trackID, mode, true, startHead, allowReverse, electrified) then
-			self:say(string.format("No path found between %s and %s! The answer is: no!", tile1:getLocation(), tile2:getLocation()))
+			self:say(string.format("No path found between %s and %s! The answer is: no!", tile1:getLocation(), tile2:getLocation()), Severity.DEBUG)
 			return false
 		end
 	end
-	self:say("The answer is: yes!")
+	self:say("The answer is: yes!", Severity.DEBUG)
 	return true
 end
 
 ---Sends an information about this schematic to the log.
 ---@param text string The message to be written.
----@param severity LogSeverity? The message severity.
+---@param severity LogSeverity The message severity.
 function Schematic:say(text, severity)
 	_Log.write(string.format("%s: %s", self.shortcut, text), severity)
 end

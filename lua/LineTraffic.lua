@@ -1,5 +1,6 @@
 local Class = require("lua.core.class")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 local Protocol = require("lua.core.Protocol")
@@ -23,7 +24,7 @@ local REQUEST_STALE_TIME = 90
 ---For how many seconds after a train has gone or waited to go the other way than the forward direction a blockade is taken for one used
 ---both ways, see `LineTraffic:isUsedBothWays()`.
 local BOTH_WAYS_TIME = 30 * 60
----The texts of the reasons why a train is not let onto a blockade as far as the blockade goes (see `LineTraffic.getEntryProblem()`),
+---The texts of the reasons why a train is not let onto a blockade as far as the blockade goes (see `LineTraffic:getEntryProblem()`),
 ---for its dispatcher, with the ID of the blockade.
 ---@type table<LineWaitReason, string>
 local ENTRY_PROBLEM_TEXTS = {
@@ -53,6 +54,10 @@ function LineTraffic:new()
     ---see `:canFollow()`.
     ---@type table<string, {direction: BlockadeDirection, priority: integer, speed: number}>
     self.lastLetIn = {}
+    ---The closed blockades, onto which no train is let, keyed by their IDs, see `:setClosed()`. Kept by the ID, so that a blockade stays
+    ---closed when it is generated again.
+    ---@type table<string, true>
+    self.closed = {}
     ---The trains admitted onto the closed track of each blockade, keyed by the blockade ID and the timetable ID (see `:setAdmitted()`):
     ---whether the train has been let onto it, and whether it has been seen on it since.
     ---@type table<string, table<string, {letIn: boolean, entered: boolean}>>
@@ -60,6 +65,45 @@ function LineTraffic:new()
     ---The text of the trains waiting to go onto each blockade the client has been told last, keyed by the blockade ID, see `:sendQueues()`.
     ---@type table<string, string>
     self.sentQueues = {}
+end
+
+---Returns whether the given blockade is closed, see `:setClosed()`.
+---@param blockade Blockade The blockade.
+---@return boolean
+function LineTraffic:isClosed(blockade)
+    return self.closed[blockade.id] == true
+end
+
+---Closes or opens the given blockade, and tells the client. A closed blockade is set off, with no direction. No train is let onto it unless it is
+---admitted (see `:letIn()`), and the ways of the other trains do not lead onto it (see `MapPathfinder`). An opened blockade has no trains
+---admitted onto it any longer, and a one-way one gets its only direction back, or, if a train is on it, once a train is let onto it.
+---Whether it may be closed is checked by `Blockade:getClosingProblem()`.
+---@param blockade Blockade The blockade.
+---@param closed boolean Whether the track is to be closed.
+function LineTraffic:setClosed(blockade, closed)
+    if self:isClosed(blockade) == closed then
+        return
+    end
+    self.closed[blockade.id] = closed or nil
+    blockade:say(closed and "Closed" or "Opened", Severity.INFO)
+    _Com:setBlockadeClosed(blockade.id, closed)
+    if closed then
+        blockade:setDirection(BlockadeDirection.OFF)
+    else
+        if not blockade.bidirectional then
+            blockade:setDirection(BlockadeDirection.FORWARD)
+        end
+        self:clearAdmissions(blockade)
+    end
+end
+
+---Sets the given blockade, generated again, off if it is closed, and tells the client, which knows it as a new one, that it is.
+---@param blockade Blockade The blockade.
+function LineTraffic:onBlockadeGenerated(blockade)
+    if self:isClosed(blockade) then
+        _Com:setBlockadeClosed(blockade.id, true)
+        blockade:setDirection(BlockadeDirection.OFF)
+    end
 end
 
 ---Admits the given train onto the closed track of the given blockade, as a work train, or takes the admission back, and tells the client
@@ -192,7 +236,7 @@ end
 ---@return boolean, string?
 function LineTraffic:letIn(blockade, direction, timetableID, priority, speed)
     local admitted = timetableID ~= nil and self:isAdmitted(blockade, timetableID)
-    local problem = LineTraffic.getEntryProblem(blockade, direction, admitted)
+    local problem = self:getEntryProblem(blockade, direction, admitted)
     if problem == LineWaitReason.CLOSED then
         local waiting = timetableID and self:getRequests(blockade)[timetableID]
         if waiting then
@@ -257,7 +301,7 @@ end
 ---@param direction BlockadeDirection The way the train goes.
 ---@return boolean
 function LineTraffic:canEnter(blockade, direction)
-    return LineTraffic.getEntryProblem(blockade, direction) == nil
+    return self:getEntryProblem(blockade, direction) == nil
 end
 
 ---Returns why a train could not go onto the given blockade the given way now, as far as the blockade goes (see `:canEnter()`), or `nil`
@@ -266,14 +310,15 @@ end
 ---@param direction BlockadeDirection The way the train goes.
 ---@param admitted boolean? Whether the train is admitted onto the track if it is closed, see `:setAdmitted()`.
 ---@return LineWaitReason?
-function LineTraffic.getEntryProblem(blockade, direction, admitted)
-    if blockade.closed and not admitted then
+function LineTraffic:getEntryProblem(blockade, direction, admitted)
+    if self:isClosed(blockade) and not admitted then
         return LineWaitReason.CLOSED
     end
     if blockade.direction == direction then
         return nil
     end
-    if not blockade.bidirectional then
+    -- A one-way blockade set off, e.g. opened with a train on it, is set its only direction again for a train going that way.
+    if not blockade.bidirectional and direction == BlockadeDirection.BACKWARD then
         return LineWaitReason.ONE_WAY
     elseif not blockade:isFree() then
         return LineWaitReason.OTHER_WAY

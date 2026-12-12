@@ -55,7 +55,7 @@ end
 ---(see `:findWaitingRoomAhead()`), also behind an exit without a blockade. A train which could not go does not keep the trains from the other
 ---end waiting, as one of them leaving may make the room for it. Nothing is noted for an exit without a blockade behind it.
 ---The client is told why the train waits (see `LineWaitReason`): no room at a station, or, if its way up to the line is taken as given,
----why it could not go onto the line (see `LineTraffic.getEntryProblem()`), or that its way is taken.
+---why it could not go onto the line (see `LineTraffic:getEntryProblem()`), or that its way is taken.
 ---@private
 ---@param exitTile Tile The exit tile.
 ---@param wayTaken boolean? Whether the way of the train up to the exit is taken.
@@ -79,7 +79,7 @@ function DispatcherTrain:waitForLine(exitTile, wayTaken)
     end
     if blockade and direction then
         -- A way up to the line taken by a train coming the other way along it is told as that train.
-        reason = reason or (wayTaken and (LineTraffic.getEntryProblem(blockade, direction) or LineWaitReason.WAY_TAKEN) or nil)
+        reason = reason or (wayTaken and (traffic:getEntryProblem(blockade, direction) or LineWaitReason.WAY_TAKEN) or nil)
         traffic:noteRequest(blockade, self.timetable.id, direction, self.timetable:getPriority(), problem == nil, self.timetable:getMaxSpeed(), reason, station)
     end
     return problem, lineID

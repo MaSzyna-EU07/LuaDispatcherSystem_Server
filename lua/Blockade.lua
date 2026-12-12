@@ -23,8 +23,6 @@ function Blockade:new(id, data)
     self.blockadeType = data.type -- Not `type`, as that would overwrite the class type field.
     self.bidirectional = data.bidirectional
     self.direction = BlockadeDirection.FORWARD
-    ---Whether the track of this blockade is closed, so that no train is let onto it, see `:setClosed()`.
-    self.closed = false
     ---@type table<integer, true>
     self.occupiedBlocks = {}
     ---@type BlockadeBlockData[]
@@ -77,9 +75,9 @@ end
 
 ---Sends an information about this blockade to the log.
 ---@param text string The message.
----@param severity LogSeverity? Severity.
+---@param severity LogSeverity Severity.
 function Blockade:say(text, severity)
-	_Log.write("Blockade(" .. tostring(self.id) .. "): " .. text, severity)
+	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end
 
 ---Marks the n-th block in this blockade as occupied.
@@ -137,11 +135,11 @@ function Blockade:isFree()
     return _Utils.tableIsEmpty(self.occupiedBlocks)
 end
 
----Sets the direction on this blockade.
+---Sets the direction on this blockade, if it is free. A one-way blockade is never turned backward: it is only set off, or its only direction
+---is set back.
 ---@param direction BlockadeDirection The new blockade direction.
 function Blockade:setDirection(direction)
-    -- Can only switch direction if the blockade has this possibility and is free.
-    if not self.bidirectional or not self:isFree() then
+    if not self:isFree() or (not self.bidirectional and direction == BlockadeDirection.BACKWARD) then
         return
     end
     self:switchDirection(direction)
@@ -183,26 +181,6 @@ function Blockade:getClosingProblem()
         end
     end
     return nil
-end
-
----Closes or opens the track of this blockade, and tells the client. A closed track has its blockade set off, with no direction, also a one-way one,
----which gets its only direction back once it is opened.
----No train is let onto a closed track unless it is admitted (see `LineTraffic:letIn()`), and the ways of the other trains do not lead
----onto it (see `MapPathfinder`). Whether it may be closed is checked by `:getClosingProblem()`.
----@param closed boolean Whether the track is to be closed.
-function Blockade:setClosed(closed)
-    if self.closed == closed then
-        return
-    end
-    self:say(closed and "Closed" or "Opened", Severity.INFO)
-    self.closed = closed
-    _Com:setBlockadeClosed(self.id, closed)
-    -- Closed only when it is free, see `:getClosingProblem()`.
-    if closed then
-        self:switchDirection(BlockadeDirection.OFF)
-    elseif not self.bidirectional then
-        self:switchDirection(BlockadeDirection.FORWARD)
-    end
 end
 
 ---Sends the current blockade state to the log.

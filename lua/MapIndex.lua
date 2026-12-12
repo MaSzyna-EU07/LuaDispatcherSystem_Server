@@ -36,7 +36,7 @@ function MapIndex:clear()
     ---see `:getBlockadeEntry()`.
     ---@type table<string, {blockadeID: string, direction: BlockadeDirection}>
     self.blockadeEntries = {}
-    ---The usable length of each track given in the editor, in metres, keyed by the track ID, see `:getTrackLength()`.
+    ---The usable length of each track given in the editor, in meters, keyed by the track ID, see `:getTrackLength()`.
     ---@type table<string, number>
     self.trackLengths = {}
     ---The length of each track the simulator has given, `false` for none, keyed by the track ID, see `:getTrackLength()`.
@@ -222,7 +222,7 @@ function MapIndex:getStationForTrack(trackID)
     return self.trackStations[trackID]
 end
 
----Returns the length of the given track in metres, to tell whether a train fits on it: its usable length given in the editor
+---Returns the length of the given track in meters, to tell whether a train fits on it: its usable length given in the editor
 ---(`Tile.trackLength`), or else the length of its isolated circuit, if the simulator tells it (see `API:isolatedGetLength()`),
 ---which may be longer, as it reaches up to the switches. Returns `nil` if it is not known.
 ---@param trackID string The track ID.

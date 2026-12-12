@@ -82,6 +82,7 @@ _Obj = {
 		noteRequest = function(_, blockade, id, direction, priority, ready) noted = {id, direction, priority, ready} end,
 		countTrainsOnWay = function() return onWay end,
 		isUsedBothWays = function() return bothWays end,
+		getEntryProblem = function() return nil end,
 	},
 }
 _MapIndex = {

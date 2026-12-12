@@ -5,6 +5,7 @@ local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
 local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Parking")
+local TrainCommands = require("lua.TrainCommands")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60
@@ -189,7 +190,7 @@ function ReturnTimetables:tellGiven(previousID, number, next)
 	_Obj.trainLights:forget(previousID)
 end
 
----Issues the return timetable of the given finished timetable to its train, standing at its final station (see `Track:setTimetable()`), and starts
+---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `TrainCommands.giveTimetable()`), and starts
 ---the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). A train parked during its layover
 ---gets it later, on its parking track (see `Parking`). The client is told what has been done, or why it could not be.
 ---@private
@@ -220,7 +221,7 @@ function ReturnTimetables:issue(timetable)
 		_Obj:startParking(track, number, parking.plan, parking.backAt, {data = next.data, start = start, driver = driver, previousID = id, circulation = next.circulation})
 		return
 	end
-	local sent, reason = track:setTimetable(number, next.data, start, driver)
+	local sent, reason = TrainCommands.giveTimetable(track, number, next.data, start, driver)
 	if not sent then
 		_Com:notify(Message("return.notTaken", {train = id, reason = tostring(reason)}), NotificationColor.RED)
 	else

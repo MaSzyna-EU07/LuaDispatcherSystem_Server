@@ -37,13 +37,6 @@ function API:eventCreate(name, delay, randomDelay, handler)
     api.event_create(name, delay, randomDelay, _Recorder:wrapEventHandler(name, handler))
 end
 
----Returns the name of the specified event.
----@param event TEvent* The event to retrieve the name from.
----@return string
-function API:eventGetName(event)
-    return api.event_getname(event)
-end
-
 ---Returns whether the specified event exists by name.
 ---@param event string The event to check the existence of.
 ---@return boolean
@@ -129,7 +122,7 @@ function API:canReadConsists()
     return api.dynobj_getcoupler ~= nil
 end
 
----Returns the length of the specified vehicle in metres, over the buffers, and its kind of drive as its `.fiz` names it,
+---Returns the length of the specified vehicle in meters, over the buffers, and its kind of drive as its `.fiz` names it,
 ---e.g. `"ElectricSeriesMotor"`, `"DieselEngine"`, `"None"` for a vehicle without one.
 ---Only a simulator which can (see `:canReadConsists()`) is asked.
 ---@param vehicle TDynamicObject* The vehicle.
@@ -189,7 +182,7 @@ function API:canReadTrackLength()
     return api.isolated_getlength ~= nil
 end
 
----Returns the length of the isolated circuit of the given name in metres, the sum of the lengths of the pieces of track in it,
+---Returns the length of the isolated circuit of the given name in meters, the sum of the lengths of the pieces of track in it,
 ---or `nil` if no track is in it. Only a simulator which can (see `:canReadTrackLength()`) is asked.
 ---@param name string The name of the isolated circuit in lowercase, as the simulator keeps it: the track ID in lowercase.
 ---@return number?

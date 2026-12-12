@@ -4,6 +4,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
+local TrainCommands = require("lua.TrainCommands")
 
 ---Shunting moves of a train, or of its locomotive, at a station, which the server sets the routes of itself, one move after another: the base
 ---of `RunAround` and `Parking`. Each move goes from a semaphore to a track (see `ShuntingMove`): its route is set as far as it can be, the rest
@@ -200,7 +201,7 @@ function ShuntingJob:stop()
 	self.state = "done"
 end
 
----Sends a command to the driver of the train, on the given track, and to no other vehicle (see `Track:findDriver()`).
+---Sends a command to the driver of the train, on the given track, and to no other vehicle (see `TrainCommands.findDriver()`).
 ---If it cannot be sent, e.g. as the train is not there, the moves stop, see `:tellNotSent()`. Returns whether it has been sent.
 ---@protected
 ---@param trackID string The track the driver is on.
@@ -209,7 +210,7 @@ end
 ---@param num2 number The second parameter.
 ---@return boolean
 function ShuntingJob:sendCommand(trackID, str, num1, num2)
-	local sent, problem = _Obj:assertGetTrack(trackID):sendCommand(str, num1, num2, self.timetableID)
+	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(trackID), str, num1, num2, self.timetableID)
 	if not sent then
 		self:tellNotSent(str, num1, num2, problem)
 	end
@@ -221,7 +222,7 @@ end
 ---@param str string The command string.
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
----@param problem (string|Message)? Why it has not been sent, see `Track:sendCommand()`.
+---@param problem (string|Message)? Why it has not been sent, see `TrainCommands.send()`.
 function ShuntingJob:tellNotSent(str, num1, num2, problem)
 	self:say(Message(self.CANNOT_SEND, {command = string.format("%s %s %s", str, num1, num2), problem = problem}), NotificationColor.RED)
 	self:stop()

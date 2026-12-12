@@ -225,21 +225,16 @@ T.test("reloading a blockade replaces it instead of adding a second one", functi
 	assert(new.blockadeType == "sbl" and new:get_type() == "Blockade" and new.direction == BlockadeDirection.FORWARD)
 end)
 
-T.test("a closed one-way blockade is set off, and gets its only direction back once it is opened", function()
+T.test("a one-way blockade is set off and gets its only direction back, but is never turned backward", function()
 	local b = Blockade("B5", makeBlockade("B5", Track("BT6")))
-	b:setClosed(true)
+	b:setDirection(BlockadeDirection.OFF)
 	assert(b.direction == BlockadeDirection.OFF, tostring(b.direction))
+	b:setDirection(BlockadeDirection.BACKWARD)
+	assert(b.direction == BlockadeDirection.OFF, "not turned backward, as it is one-way")
 	b:setDirection(BlockadeDirection.FORWARD)
-	assert(b.direction == BlockadeDirection.OFF, "not turned by hand while closed, as it is one-way")
-	b:setClosed(false)
 	assert(b.direction == BlockadeDirection.FORWARD, tostring(b.direction))
-	-- A bidirectional one stays off once opened, until a train is let onto it.
-	local data = makeBlockade("B6", Track("BT7"))
-	data.bidirectional = true
-	local both = Blockade("B6", data)
-	both:setClosed(true)
-	both:setClosed(false)
-	assert(both.direction == BlockadeDirection.OFF, tostring(both.direction))
+	b:setDirection(BlockadeDirection.BACKWARD)
+	assert(b.direction == BlockadeDirection.FORWARD, tostring(b.direction))
 end)
 
 T.test("a bidirectional blockade keeps its direction when it is generated again", function()

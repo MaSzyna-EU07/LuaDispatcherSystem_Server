@@ -1,4 +1,5 @@
 local Timetable = require("lua.core.Timetable")
+local Severity = require("lua.core.Utils.LogSeverity")
 local TimetableFile = require("lua.core.TimetableFile")
 
 ---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
@@ -28,7 +29,7 @@ function ServerTimetable:new(id, data, startTime)
     ---The timetable data it has been made of, as for the command `ttd`, e.g. for its return timetable (see `ReturnTimetables`).
     ---@type table
     self.data = data
-    _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, tostring(startTime)))
+    _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, tostring(startTime)), Severity.DEBUG)
     self:setHeader(data.category, data.name, data.line)
 
     local start = type(startTime) == "table" and startTime or TimetableFile.getStartTimeForDay(_Time.timeToObj(startTime --[[@as string]]), _CurrentTime)
@@ -51,11 +52,11 @@ function ServerTimetable:new(id, data, startTime)
         self:setStop(i, station)
     end
 
-    _Log.write("- Stations:")
+    _Log.write("- Stations:", Severity.DEBUG)
     self:examine()
     self:sendToClient()
 
-    _Log.write(string.format("Created timetable `%s`!", id))
+    _Log.write(string.format("Created timetable `%s`!", id), Severity.DEBUG)
 end
 
 ---Sends the whole timetable to the client.
@@ -124,7 +125,6 @@ function ServerTimetable:onFrontEntered(trackID)
     elseif self.currentStation < #self.stations then
         self:onOtherTrackEntered(trackID)
     end
-    self:say("Ping!")
     self:examine()
     self:sendProgressChanges(snapshot)
 end
@@ -166,7 +166,7 @@ function ServerTimetable:onStationTrackEntered(trackID, index)
         self.stationTrackID = trackID
         if not entry.arrivalAct then
             entry.arrivalAct = _CurrentTime
-            self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()))
+            self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()), Severity.INFO)
         end
         return
     end
@@ -175,13 +175,13 @@ function ServerTimetable:onStationTrackEntered(trackID, index)
         self:confirmDeparture(self.departureCandidate and self.departureCandidate.time or _CurrentTime)
     end
     if index > self.currentStation then
-        self:say(string.format("WARNING: %s stations have been omitted from the timetable!", index - self.currentStation))
+        self:say(string.format("%s stations have been omitted from the timetable", index - self.currentStation), Severity.WARNING)
         self.currentStation = index
     end
     self:dropDepartureCandidate()
     self.stationTrackID = trackID
     entry.arrivalAct = _CurrentTime
-    self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()))
+    self:say(string.format("Arrived to %s at %s", entry.name, _CurrentTime:str()), Severity.INFO)
 end
 
 ---Handles the train entering a track which does not belong to any further station of its timetable.
@@ -229,7 +229,7 @@ function ServerTimetable:setDepartureCandidate()
         assert(track, "The station track must exist to wait for it to be freed")
         track:monitor("free", ServerTimetable.onDepartureTrackFree, self)
     end
-    self:say(string.format("Left the track of %s at %s, the departure will be confirmed once the train has left the station", self.stations[self.currentStation].name, _CurrentTime:str()))
+    self:say(string.format("Left the track of %s at %s, the departure will be confirmed once the train has left the station", self.stations[self.currentStation].name, _CurrentTime:str()), Severity.INFO)
 end
 
 ---Forgets the departure candidate, if any, and stops listening for its station track to be freed.
@@ -278,7 +278,7 @@ end
 function ServerTimetable:confirmDeparture(time)
     local entry = self.stations[self.currentStation]
     entry.departureAct = time
-    self:say(string.format("Departed from %s at %s", entry.name, time:str()))
+    self:say(string.format("Departed from %s at %s", entry.name, time:str()), Severity.INFO)
     self:dropDepartureCandidate()
     self.stationTrackID = nil
     self.currentStation = self.currentStation + 1

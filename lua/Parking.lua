@@ -3,18 +3,18 @@ local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Message = require("lua.core.Message")
-local Track = require("lua.Track")
+local TrainCommands = require("lua.TrainCommands")
 
 ---Parks a train of a circulation with a long layover on a parking track of its station (see `Tile.parkingTrack`), so that it does not block
 ---the platform, and takes it back there before its next timetable starts. This is the simple way: the whole train goes there and back
 ---in the shunting mode, its locomotive pulling or pushing it.
 ---
 ---The train goes to the parking track with its timetable finished, as its driver then goes on shunting (MaSzyna `TController::OrdersInit()`):
----it is told to wait for a shunting signal (`Shunt -2 0`, see `Track.SHUNTING_WAIT`), and a shunting signal (Ms2) then moves the whole train.
+---it is told to wait for a shunting signal (`Shunt -2 0`, see `TrainCommands.SHUNTING_WAIT`), and a shunting signal (Ms2) then moves the whole train.
 ---Going the other way than it has come, the driver changes the cab first (`Change_direction`). As the driver has dropped the name of the finished
 ---timetable, the commands go to its vehicle (see `:findDriver()`), which is looked for again once the driver has left it, e.g. the driver
 ---of a multiple unit going to its other end to change the cab. On the parking track, the train gets its next timetable to go to its first
----station as a shunting move (see `Track.SHUNTING_START_SPEED`), and from then on it is a train standing on its parking track, as the one
+---station as a shunting move (see `TrainCommands.SHUNTING_START_SPEED`), and from then on it is a train standing on its parking track, as the one
 ---of a circulation starting there (see `:startParked()`): it goes back to the platform before its departure, and its driver drives as a train
 ---from the W4 of the station on, waiting there for the departure. The mark of the run-around at the station (`@`) is not used for it, as it makes
 ---the driver of a multiple unit change the cab at that W4. A train which cannot be driven from its front end then, e.g. a locomotive which has
@@ -61,7 +61,7 @@ Parking.BACK_LEAD_RUN_AROUND = {min = 20, max = 30}
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track.
 ---@param carrier string? The carrier of the train.
----@param length number? The length of the train, in metres.
+---@param length number? The length of the train, in meters.
 ---@return boolean
 function Parking.canTake(schematic, trackID, carrier, length)
 	local data = schematic.index:getTrack(trackID)
@@ -222,7 +222,7 @@ function Parking:findDriver(trackID)
 	end
 	local driver = _Obj.trainTracker:findNamelessDriver(next.previousID)
 	if not driver and trackID then
-		driver = _Obj:assertGetTrack(trackID):findDriver()
+		driver = TrainCommands.findDriver(_Obj:assertGetTrack(trackID))
 	end
 	if driver then
 		_Log.write(string.format("Parking of %s: the driver of %s found in another vehicle", self.timetableID, next.previousID), Severity.INFO)
@@ -248,8 +248,7 @@ function Parking:sendCommand(trackID, str, num1, num2)
 		self:tellNotSent(str, num1, num2, Message("track.noDriverOf", {train = self.next.previousID, track = trackID}))
 		return false
 	end
-	_Log.write(string.format("%s: Sending command to the driver of %s: %s %s %s", trackID, self.next.previousID, str, num1, num2), Severity.INFO)
-	_API:dynobjCommand(driver, {str = str, num1 = num1, num2 = num2})
+	TrainCommands.sendTo(driver, trackID, str, num1, num2, self.next.previousID)
 	return true
 end
 
@@ -258,7 +257,7 @@ function Parking:start()
 	self.state = "out"
 	self.current = ShuntingJob.newMove(assert(self.plan.start, "The plan has no move to the parking track"), self.plan.parkingTrack)
 	if self.next then
-		local wait = Track.SHUNTING_WAIT
+		local wait = TrainCommands.SHUNTING_WAIT
 		local sent = self:sendCommand(self.trackID, wait.str, wait.num1, wait.num2)
 		if not sent then
 			return
@@ -287,7 +286,7 @@ function Parking:startParked(departure)
 	self.fromStart = true
 end
 
----Gives the train standing on its parking track its next timetable, to go to the platform as a shunting move (see `Track:setTimetable()`),
+---Gives the train standing on its parking track its next timetable, to go to the platform as a shunting move (see `TrainCommands.giveTimetable()`),
 ---and tells the client: from then on it is known by it, and goes back as a train standing there, see `:planBack()`. Where its front is
 ---is known from the finished timetable, if the train tracker has followed it there, or else from the move there (see `:getArrivalFrom()`),
 ---as the tracker does not follow a driver without a timetable name. A timetable which has not been taken is given again
@@ -303,7 +302,7 @@ function Parking:giveTimetable(onPlatform)
 	local driver = self:findDriver(track.id)
 	local given, reason = false, nil
 	if driver then
-		given, reason = track:setTimetable(self.timetableID, next.data, next.start, driver, not onPlatform)
+		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform)
 	else
 		reason = Message("track.noDriverOf", {train = next.previousID, track = track.id})
 	end
@@ -519,7 +518,7 @@ end
 ---the locomotive at the W4 then, also when it leads the train there, e.g. back from a parking track behind it. A train which cannot be driven
 ---from its front end gets it too: without the mark, the client is told why it cannot be done (see `Objects:startRunAround()`).
 ---The driver is not told anything: having gone there as a shunting move, they drive as a train from the W4 of the station on, and wait there
----for the departure (see `Track.SHUNTING_START_SPEED`), while a command now would stop the train short of the W4, as it may still be moving.
+---for the departure (see `TrainCommands.SHUNTING_START_SPEED`), while a command now would stop the train short of the W4, as it may still be moving.
 ---@private
 function Parking:arriveBack()
 	self.state = "done"

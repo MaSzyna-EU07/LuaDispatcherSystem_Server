@@ -27,7 +27,7 @@ local function isExitUsable(tile, schematic)
 end
 
 ---Returns whether the given train may leave through the given exit onto the line behind it: not onto a closed track
----(see `Blockade:setClosed()`), unless it is admitted onto it (see `LineTraffic:isAdmitted()`), nor onto a blockade which leads only
+---(see `LineTraffic:setClosed()`), unless it is admitted onto it (see `LineTraffic:isAdmitted()`), nor onto a blockade which leads only
 ---the other way (see `MapIndex:getBlockadeEntry()`), as the train would never be let onto it (see `DispatcherTrain:letOntoLine()`).
 ---@param tile Tile The exit tile the train leaves through.
 ---@param timetableID string? The timetable ID of the train, if it is known.
@@ -37,7 +37,7 @@ local function canLeaveOntoLine(tile, timetableID)
     if not blockade then
         return true
     end
-    if blockade.closed and not (timetableID and _Obj.lineTraffic:isAdmitted(blockade, timetableID)) then
+    if _Obj.lineTraffic:isClosed(blockade) and not (timetableID and _Obj.lineTraffic:isAdmitted(blockade, timetableID)) then
         return false
     end
     return blockade.bidirectional or blockade.direction == direction
@@ -74,7 +74,6 @@ function MapPathfinder:new(start, target)
     ---Whether the train takes the suburban tracks, see `:setSuburban()`.
     self.suburban = false
     self.mode = PathMode.TRAIN
-    self.electrified = false
     self.bidirectional = true
     ---The timetable ID of the train, if it is known, for the closed tracks it is admitted onto, see `:setTrain()`.
     ---@type string?
@@ -176,13 +175,6 @@ end
 ---@param mode PathMode The mode to be set.
 function MapPathfinder:setMode(mode)
     self.mode = mode
-end
-
----Sets whether this MapPathfinder is for an electric train. If so, it will not pathfind through non-electrified tiles.
----TODO: Not used yet. The electrification of the tiles is not checked, and whether a train uses the overhead line cannot be detected yet.
----@param electrified boolean The electrification mode to be set.
-function MapPathfinder:setElectrified(electrified)
-    self.electrified = electrified
 end
 
 ---Sets whether this MapPathfinder is for a bidirectional train (loco only, EMU/DMU, push-pull...). If so, the direction change will be more permissible and less penalized.
@@ -477,8 +469,8 @@ end
 
 ---Prints internal state of this Map Pathfinder for debugging purposes.
 function MapPathfinder:examine()
-    _Log.write(string.format("State of MapPathfinder from %s to %s:", self.start.shortcut, self.target.shortcut))
-    _Log.write("- Schematics:")
+    _Log.write(string.format("State of MapPathfinder from %s to %s:", self.start.shortcut, self.target.shortcut), Severity.DEBUG)
+    _Log.write("- Schematics:", Severity.DEBUG)
     -- In the order the entries have been set, so that the log is the same each time.
     local list = {}
     for schematic, entries in pairs(self.schematics) do
@@ -490,7 +482,7 @@ function MapPathfinder:examine()
     for i, item in ipairs(list) do
         local entry = item.entry
         local prevText = entry.prev and string.format("%s(%s)", entry.prev.schematic.shortcut, entry.prev.exit) or "none"
-        _Log.write(string.format("  - %s(%s) -> cost: %s, explored: %s, prev: %s", item.schematic.shortcut, item.exitIn, entry.cost.total, entry.explored, prevText))
+        _Log.write(string.format("  - %s(%s) -> cost: %s, explored: %s, prev: %s", item.schematic.shortcut, item.exitIn, entry.cost.total, entry.explored, prevText), Severity.DEBUG)
     end
 end
 

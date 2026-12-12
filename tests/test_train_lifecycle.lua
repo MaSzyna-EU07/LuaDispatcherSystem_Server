@@ -160,7 +160,7 @@ T.test("a train which does not come stays while a route is set for it", function
 	_CurrentTime = Time.hm(10, 20)
 	dispatcher:tick()
 	assert(dispatcher.trains.R9, "a train with a route set must stay")
-	-- The route is cancelled: the train is removed, and there is nothing to report.
+	-- The route is canceled: the train is removed, and there is nothing to report.
 	semaphores.S_exitW.stop = true
 	dispatcher:tick()
 	assert(dispatcher.trains.R9 == nil and #notifications == 0)
@@ -183,7 +183,7 @@ T.test("a train which does not come is removed with an error only if some of its
 	local t = timetable("R7", true)
 	local train = DispatcherTrain(schematic, t)
 	_CurrentTime = Time.hm(10, 10)
-	train.steps, train.approachExit, train.lastSeenApproaching = {{tile = exitW}}, "W", Time.hm(10, 0)
+	train.steps, train.approachExit, train.lastSeenApproaching = {{tile = exitW}}, "W", Time.hm(10, 0):getInt()
 	local reason, early = train:getRemovalReason()
 	assert(tostring(reason) == "it is no longer approaching exit W" and early == false, "a plan of one step has nothing to dispatch")
 	train.steps = {{tile = exitW}, {tile = exitE}}

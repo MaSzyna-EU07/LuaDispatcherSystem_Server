@@ -7,6 +7,7 @@ local TrainWays = require("lua.TrainWays")
 local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Parking")
 local EntrySchedule = require("lua.EntrySchedule")
+local TrainCommands = require("lua.TrainCommands")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -235,7 +236,7 @@ end
 
 ---Starts the circulations once the session runs: from the timetable going on or coming next (see `:pickStart()`). A train coming in through
 ---an end of the scenery is planned to (see `EntrySchedule:plan()`). The trainset of a train on a track is put on the tracks, and the train
----standing there gets its timetable, once its driver is found there (see `Track:setTimetable()`). The client is told once if no train comes there
+---standing there gets its timetable, once its driver is found there (see `TrainCommands.giveTimetable()`). The client is told once if no train comes there
 ---within `START_WAIT_LIMIT` seconds. The trainsets of no circulation are put on the tracks at first. Called every second.
 function Circulations:update()
 	if not _CurrentTime then
@@ -296,7 +297,7 @@ function Circulations:startCirculation(circulation, state, times)
 		return
 	end
 	local track = _Obj:getTrack(circulation.start.track)
-	local driver = track and track:findDriver()
+	local driver = track and TrainCommands.findDriver(track)
 	if not track or not driver then
 		state.waitingSince = state.waitingSince or _CurrentTime:getInt()
 		if not state.told and _CurrentTime:getInt() - state.waitingSince >= START_WAIT_LIMIT then
@@ -309,7 +310,7 @@ function Circulations:startCirculation(circulation, state, times)
 	-- A train standing on a parking track is taken for parked there: its driver goes shunting, and keeps to the shunting signals,
 	-- until the train is back at the platform.
 	local platform = self:getStartPlatform(id, track, data)
-	local given, problem = track:setTimetable(number, data, start, driver, platform ~= nil)
+	local given, problem = TrainCommands.giveTimetable(track, number, data, start, driver, platform ~= nil)
 	local message = given and Message("circulations.started", {circulation = id, train = number, time = start:str()})
 		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
 	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)

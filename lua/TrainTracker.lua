@@ -120,9 +120,21 @@ function TrainTracker:new()
     ---@type table<string, string>
     self.towards = {}
     ---The cab change the driver of each train is making for the train to go the other way, keyed by the timetable ID: when it has started,
-    ---as `Time:getInt()`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
+    ---as `_Ticks`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
     ---@type table<string, {since: integer, delay: number, track: string?, from: string?}>
     self.cabChanges = {}
+end
+
+---Executed when the front of the given train has entered the given track, once the track has counted its vehicle (see `:onVehicleEnter()`).
+---The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already, e.g. by the cars
+---it couples to, or by the rear of the train in front.
+---@param timetableID string The timetable ID of the train.
+---@param trackID string The track.
+function TrainTracker:onFrontEntered(timetableID, trackID)
+    local timetable = _Obj:getTimetable(timetableID)
+    if timetable then
+        timetable:onFrontEntered(trackID)
+    end
 end
 
 ---Updates the train data when an axle of a vehicle enters a track.
@@ -937,7 +949,7 @@ end
 function TrainTracker:startCabChange(timetableID)
     local delay = self:getCabChangeTime(timetableID)
     local head = self:getHead(timetableID)
-    self.cabChanges[timetableID] = {since = _CurrentTime:getInt(), delay = delay, track = head and head.track, from = head and head.from}
+    self.cabChanges[timetableID] = {since = _Ticks, delay = delay, track = head and head.track, from = head and head.from}
     return delay
 end
 
@@ -952,7 +964,7 @@ function TrainTracker:getCabChangeLeft(timetableID)
     if not change then
         return nil
     end
-    local left = change.since + change.delay - _CurrentTime:getInt()
+    local left = change.since + change.delay - _Ticks
     if left > 0 then
         return left
     end
@@ -1161,7 +1173,7 @@ function TrainTracker:getTrainOfVehicle(vehicle)
     end
 end
 
----Returns the length of the given train in metres: the sum of the lengths of the vehicles of its consist (see `:getConsist()`),
+---Returns the length of the given train in meters: the sum of the lengths of the vehicles of its consist (see `:getConsist()`),
 ---or `nil` if the consist or the length of any of its vehicles is not known.
 ---@param timetableID string The timetable ID of the train.
 ---@return number?

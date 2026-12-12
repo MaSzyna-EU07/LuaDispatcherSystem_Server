@@ -19,6 +19,12 @@ local function mock(kind, id)
 		end
 	end})
 end
+-- What the drivers are told goes through `TrainCommands`, recorded as the calls on the track.
+local TrainCommands = require("lua.TrainCommands")
+---@diagnostic disable-next-line: duplicate-set-field
+TrainCommands.send = function(track, ...) record("TrainCommands.send", track.id, ...) end
+---@diagnostic disable-next-line: duplicate-set-field
+TrainCommands.giveTimetable = function(track, ...) record("TrainCommands.giveTimetable", track.id, ...) end
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
 local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
 _Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end, setBlockadeAdmitted = function(_, blockade, id, admitted) record("setBlockadeAdmitted", blockade, id, admitted) end,
@@ -73,8 +79,8 @@ test("t T1 res", {{"track:reserve", "T1"}})
 test("t T1 nope", E)
 test("tr T1", {{"track:reserve", "T1", nil}})
 test("tr T1 A", {{"track:reserve", "T1", objects.semaphore.A}})
-test("tc T1 Shunt", {{"track:sendCommand", "T1", "Shunt", 0, 0}})
-test("tc T1 Shunt 5 2.5", {{"track:sendCommand", "T1", "Shunt", 5, 2.5}})
+test("tc T1 Shunt", {{"TrainCommands.send", "T1", "Shunt", 0, 0}})
+test("tc T1 Shunt 5 2.5", {{"TrainCommands.send", "T1", "Shunt", 5, 2.5}})
 test("tc T1 Shunt x", E)
 test("nt NewTrack", E) -- tracks are registered by indexing the schematics
 test("ob T1", {{"startRunAround", "T1"}})
@@ -110,7 +116,7 @@ test("seed", {})
 test("seed 42", {{"setRandomSeed", 42}})
 test("seed abc", E)
 test("tt T1", {{"getTrainsOnTrack", objects.track.T1}})
-test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"track:setTimetable", "T1", "ROJ1", "table", "10:30"}})
+test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"TrainCommands.giveTimetable", "T1", "ROJ1", "table", "10:30"}})
 test("ttd T1 ROJ1 10:30 {broken", E)
 -- general
 test("", {})

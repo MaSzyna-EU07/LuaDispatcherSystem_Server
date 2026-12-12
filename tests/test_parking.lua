@@ -53,6 +53,15 @@ local tiles = {
 -- Only the locomotive has a driver, and so the name of the train: the cars have none, as in the simulator.
 local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1"}, {name = "car2"}
 local function track(id) return _Obj:assertGetTrack(id) end
+local TrainCommands = require("lua.TrainCommands")
+---How the timetables given on each track are taken, keyed by the track IDs, see `TrainCommands.giveTimetable()`. A track without one
+---is given its timetable as the simulator would.
+local timetableTakers = {}
+local giveTimetable = TrainCommands.giveTimetable
+---@diagnostic disable-next-line: duplicate-set-field
+TrainCommands.giveTimetable = function(givenOn, ...)
+	return (timetableTakers[givenOn.id] or giveTimetable)(givenOn, ...)
+end
 ---A vehicle enters a track, as the simulator reports it.
 local function enter(trackID, vehicle)
 	_Ticks = _Ticks + 1
@@ -67,6 +76,7 @@ local function free(trackID) track(trackID):free() end
 ---@param runAround boolean Whether the timetable has a run-around at the station.
 ---@param stopTime number|false? The stopping time at the station in minutes, 20 by default, `false` for no stop.
 local function createStation(runAround, stopTime)
+	timetableTakers = {}
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
 	_MapIndex:generate()
@@ -100,8 +110,7 @@ end
 ---@param runAround boolean? Whether the timetable has the mark of the run-around at its first station.
 ---@return ParkingTimetable
 local function nextTimetable(start, runAround)
-	---@diagnostic disable-next-line: duplicate-set-field
-	track("TX").setTimetable = function(_, number, data, startTime, driver, shunting)
+	timetableTakers.TX = function(_, number, data, startTime, driver, shunting)
 		assert(driver.timetable and shunting == true, "to the driver, shunting")
 		table.insert(commands, string.format("%s:timetable %s", driver.name, number))
 		_Obj:addTimetable(number, data, startTime)
@@ -302,8 +311,7 @@ T.test("a train which cannot leave the platform by the time it would have come b
 	local timetable = nextTimetable()
 	-- Given at the platform, at once driving as a train.
 	local givenOn = {}
-	---@diagnostic disable-next-line: duplicate-set-field
-	track("T1").setTimetable = function(self, number, data, start, driver, shunting)
+	timetableTakers.T1 = function(self, number, data, start, driver, shunting)
 		table.insert(givenOn, string.format("%s:%s:%s", self.id, number, tostring(shunting)))
 		loco.timetable = number
 		return true
@@ -364,8 +372,7 @@ local function startCirculation(trackID, data)
 	local circulations = _Obj.circulations
 	circulations.timetables.TME1 = data
 	local given, shunting = nil, nil
-	---@diagnostic disable-next-line: duplicate-set-field
-	track(trackID).setTimetable = function(_, number, timetableData, start, driver, shuntingFirst)
+	timetableTakers[trackID] = function(_, number, timetableData, start, driver, shuntingFirst)
 		given, shunting = timetableData, shuntingFirst
 		return true
 	end

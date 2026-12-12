@@ -32,7 +32,7 @@ end
 
 ---Sends an information about this switch to the log.
 ---@param text string The message.
----@param severity LogSeverity? Severity.
+---@param severity LogSeverity Severity.
 function Switch:say(text, severity)
 	_Log.write(tostring(self.id) .. ": " .. text, severity)
 end

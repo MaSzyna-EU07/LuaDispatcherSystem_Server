@@ -75,7 +75,7 @@ end
 ---Runs the loop of the server for the given number of seconds.
 local function wait(seconds)
 	for i = 1, seconds do
-		_Obj:updateTrainLights()
+		_Obj.trainLights:update()
 	end
 end
 

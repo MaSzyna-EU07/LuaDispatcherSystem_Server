@@ -10,6 +10,7 @@ local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
+local TrainCommands = require("lua.TrainCommands")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
 ---and the inputs and the outputs of the simulator, and the commands of the client, read from the command file.
@@ -151,7 +152,7 @@ local COM_COMMANDS = {
 		---@param num1 number The first number.
 		---@param num2 number The second number.
 		execute = function(com, track, str, num1, num2)
-			local sent, problem = track:sendCommand(str, num1, num2)
+			local sent, problem = TrainCommands.send(track, str, num1, num2)
 			if not sent then
 				com:notify(Message("command.notSent", {command = str, problem = problem}), NotificationColor.RED)
 			end
@@ -365,7 +366,7 @@ local COM_COMMANDS = {
 		---@param time string The starting timetable time, e.g. `"10:30"`.
 		---@param data table The timetable data.
 		execute = function(com, track, number, time, data)
-			local sent, problem = track:setTimetable(number, data, time)
+			local sent, problem = TrainCommands.giveTimetable(track, number, data, time)
 			if not sent then
 				com:notify(Message("command.timetableNotGiven", {train = number, problem = problem}), NotificationColor.RED)
 			end
@@ -785,7 +786,7 @@ function Communication:setBlockadeQueue(id, text)
 	self:sendMessage(Protocol.Op.SET_BLOCKADE_QUEUE, {self:getID("blockades", id), text})
 end
 
----Sends whether the track of a blockade is closed, see `Blockade:setClosed()`.
+---Sends whether the track of a blockade is closed, see `LineTraffic:setClosed()`.
 ---@param id string The blockade ID.
 ---@param closed boolean Whether the track is closed.
 function Communication:setBlockadeClosed(id, closed)
@@ -1038,7 +1039,7 @@ end
 
 ---Writes the length of an isolated circuit the simulator has given, see `SessionRecorder:onIsolatedLength()`.
 ---@param name string The name of the isolated circuit.
----@param length number? The length in metres, `nil` for none.
+---@param length number? The length in meters, `nil` for none.
 function Communication:recordSimIsolatedLength(name, length)
 	self:record(Protocol.Op.SIM_ISOLATED_LENGTH, {name, Protocol.encodeOptionalNumber(length)})
 end
@@ -1046,7 +1047,7 @@ end
 ---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
 ---@param timetableID string The timetable ID of the train.
 ---@param vehicles {vehicle: TDynamicObject*, reversed: boolean}[] The vehicles, from one end of the train to the other.
----@param length number? The length of the train in metres, if known.
+---@param length number? The length of the train in meters, if known.
 function Communication:setTrainConsist(timetableID, vehicles, length)
 	local entries = {}
 	for i, entry in ipairs(vehicles) do

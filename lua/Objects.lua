@@ -9,7 +9,6 @@ local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local Parking = require("lua.Parking")
-local TrainWays = require("lua.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
@@ -19,6 +18,7 @@ local TrainLights = require("lua.TrainLights")
 local ReturnTimetables = require("lua.ReturnTimetables")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
+local WrongWayTrains = require("lua.WrongWayTrains")
 
 ---@class Objects : ObjectsBase
 ---@overload fun(): Objects
@@ -41,10 +41,8 @@ function Objects:new()
     ---The trains of the circulations parked during their long layovers, or going there or back, keyed by their timetable IDs, see `Parking`.
     ---@type table<string, Parking>
     self.parkings = {}
-    ---The front each train has been checked to stand the wrong way at last, as `track|from`, keyed by the timetable ID,
-    ---see `:turnTrainsStandingTheWrongWay()`.
-    ---@type table<string, string>
-    self.wrongWayChecked = {}
+    ---The trains which stand the wrong way, turned around, see `WrongWayTrains`.
+    self.wrongWayTrains = WrongWayTrains()
     ---The routes the dispatchers have set for their trains, see `SetRoutes`.
     self.setRoutes = SetRoutes()
     ---The trains which come into the scenery through its ends, see `EntrySchedule`.
@@ -68,7 +66,7 @@ end
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
 ---If a blockade with this name already exists (e.g. when reloading the schematic), it is destroyed first,
 ---so that it stops controlling the semaphores together with the new one.
----A bidirectional blockade keeps the direction of the old one, as the simulator still has it set, and a closed track stays closed.
+---The blockade keeps the direction of the old one, as the simulator still has it set, and a closed blockade stays closed.
 ---Returns the created object.
 ---@param id string The blockade ID (shortcut).
 ---@param data table The blockade data.
@@ -82,18 +80,18 @@ function Objects:addBlockade(id, data)
     if oldBlockade then
         -- Also tells the client, which knows the blockade as a new one, with the default direction.
         blockade:setDirection(oldBlockade.direction)
-        blockade:setClosed(oldBlockade.closed)
+        self.lineTraffic:onBlockadeGenerated(blockade)
     end
     return self.blockades:set(id, blockade)
 end
 
----Closes or opens the track of the given blockade (see `Blockade:setClosed()`), if it may be (see `Blockade:getClosingProblem()`),
+---Closes or opens the track of the given blockade (see `LineTraffic:setClosed()`), if it may be (see `Blockade:getClosingProblem()`),
 ---and tells the client either way. The dispatchers make the plans of all trains again, so that their ways do not lead onto the closed track,
 ---or lead onto the opened one again: the trains go on their own tracks then, and the blockades are turned back for them.
 ---@param blockade Blockade The blockade.
 ---@param closed boolean Whether the track is to be closed.
 function Objects:setBlockadeClosed(blockade, closed)
-    if blockade.closed == closed then
+    if self.lineTraffic:isClosed(blockade) == closed then
         return
     end
     local problem = closed and blockade:getClosingProblem()
@@ -102,10 +100,7 @@ function Objects:setBlockadeClosed(blockade, closed)
         _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         return
     end
-    blockade:setClosed(closed)
-    if not closed then
-        self.lineTraffic:clearAdmissions(blockade)
-    end
+    self.lineTraffic:setClosed(blockade, closed)
     for i, name in ipairs(self:getSchematicList()) do
         self:assertGetSchematic(name).dispatcher:forgetTrains()
     end
@@ -120,7 +115,7 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@param admitted boolean Whether the train is admitted.
 function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
-    if admitted and not blockade.closed then
+    if admitted and not self.lineTraffic:isClosed(blockade) then
         local message = Message("blockade.notClosedToAdmit", {train = timetableID, blockade = blockade.id})
         _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         return
@@ -151,10 +146,22 @@ end
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
     local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
-    -- The train may go the other way with its new timetable, so it is checked again, see `:turnTrainsStandingTheWrongWay()`.
+    -- The train may go the other way with its new timetable, so it is checked again, see `WrongWayTrains:update()`.
     self.trainTracker:forgetTrain(id)
-    self.wrongWayChecked[id] = nil
+    self.wrongWayTrains:forget(id)
     return timetable
+end
+
+---Returns whether a dispatcher leads the given train, see `Dispatcher.trains`.
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function Objects:isDispatched(timetableID)
+    for i, name in ipairs(self:getSchematicList()) do
+        if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
+            return true
+        end
+    end
+    return false
 end
 
 ---Adds a track to the track list. The index is the track ID, converted to lowercase, e.g. "Eb_It2" -> "eb_it2".
@@ -243,40 +250,13 @@ end
 ---one of its circulation: its driver has stopped before the station had the mark of the run-around, so the locomotive is uncoupled by a command,
 ---as at a station which is not in the timetable (see `RunAround`).
 function Objects:startRunAround(track, givenStanding)
-	local timetableID = track:getTimetable()
-	local timetableIDs = track:getTimetables()
-	local problem = nil
-	if not timetableID or _IsNoTimetableName(timetableID) then
-		problem = Message("runAround.noTrain")
-	elseif #timetableIDs > 1 then
-		-- The run-around would be done for the first of them, which may not be the one meant.
-		problem = Message("runAround.manyTrains", {count = #timetableIDs, trains = table.concat(timetableIDs, ", ")})
-	elseif self.runArounds[timetableID] then
-		problem = Message("runAround.inProgress")
-	end
-	-- The track may be on more than one schematic: the run-around is planned where the locomotive can be shunted to and from it.
-	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
-	if not problem and not schematic then
-		problem = Message("runAround.noShuntTarget")
-	end
-	-- See `RunAround` for why the timetable must say so. At a station which is not in its timetable, e.g. where the train waits
-	-- as it cannot go on, the driver has no W4 of its own station there: the locomotive is uncoupled by a command instead.
-	local timetable = self:getTimetable(timetableID)
-	local station = _MapIndex:getStationForTrack(track.id)
-	local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
-	if not problem and not offTimetable and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
-		problem = Message("runAround.notInTimetable")
-	elseif not problem and not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
-		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
-		problem = Message("runAround.noStop")
-	end
-	if problem then
+	local start, problem = RunAround.check(track, self.runArounds)
+	if not start then
 		_Com:notify(Message("runAround.notStartedOn", {track = track.id, problem = problem}), NotificationColor.RED)
 		return
 	end
-	assert(timetableID)
-	assert(schematic)
-	local runAround = RunAround(schematic, track.id, timetableID, offTimetable or givenStanding == true)
+	local timetableID = start.timetableID
+	local runAround = RunAround(start.schematic, track.id, timetableID, start.offTimetable or givenStanding == true)
 	local planned, reason = runAround:plan()
 	if not planned then
 		_Com:notify(Message("runAround.notStarted", {train = timetableID, track = track.id, problem = reason}), NotificationColor.RED)
@@ -348,89 +328,19 @@ function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
 	end
 end
 
----Has the driver of each train which stands the wrong way change the cab, so that it goes the way of its timetable: a train which has not moved
----since its timetable has been issued (see `TrainTracker:hasMoved()`), whose direction is known, which no dispatcher leads (e.g. one standing
----on a line, going away from the station it should go to), and whose way leads on only the other way (see `TrainWays.leadsOnFrom()`).
----A dispatcher leads a train standing on its schematic itself, see `DispatcherTrain:changeCabIfNeeded()`. The driver gets `Change_direction`
----if a driver's cab leads the train the other way (see `TrainTracker:canReverse()`), and the train tracker turns the front of the train around
----when it sees the driver in the other cab, or once the driver has had the time (see `TrainTracker:getCabChangeLeft()`, also for the cab
----changes of the dispatchers, which end here too). Otherwise the client is told. Each train is checked once for each place of its front, and
----not while its driver changes the cab. Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
-function Objects:turnTrainsStandingTheWrongWay()
-    if not _API:canReadCabs() then
-        return
-    end
-    for i, id in ipairs(self:getTimetableList()) do
-        local timetable = self:assertGetTimetable(id)
-        -- Read each second, so that the cab change of a train no dispatcher looks at turns its front around soon, see `TrainTracker:hasTurnedAround()`.
-        self.trainTracker:getConsist(id)
-        local changing = self.trainTracker:getCabChangeLeft(id) ~= nil
-        local head = self.trainTracker:getHead(id)
-        local key = head and head.tile and head.dir and string.format("%s|%s", head.track, tostring(head.from))
-        if key and not changing and self.wrongWayChecked[id] ~= key and not timetable:isFinished() and not self.runArounds[id]
-            and not self.trainTracker:hasMoved(id) and not self:isDispatched(id) then
-            self.wrongWayChecked[id] = key
-            self:turnIfStandingTheWrongWay(timetable, assert(head))
-        end
-    end
-end
-
----Returns whether a dispatcher leads the given train, see `Dispatcher.trains`.
----@private
----@param timetableID string The timetable ID of the train.
----@return boolean
-function Objects:isDispatched(timetableID)
-    for i, name in ipairs(self:getSchematicList()) do
-        if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
-            return true
-        end
-    end
-    return false
-end
-
----Has the driver of the given train change the cab if its way leads on only the other way than it goes, see `:turnTrainsStandingTheWrongWay()`.
----@private
----@param timetable Timetable The timetable of the train.
----@param head TrainHead The front of the train, with its direction.
-function Objects:turnIfStandingTheWrongWay(timetable, head)
-    local tile, dir = assert(head.tile), assert(head.dir)
-    if TrainWays.leadsOnFrom(timetable, {tile = tile, dir = dir}) or not TrainWays.leadsOnFrom(timetable, {tile = tile, dir = _Dir.invertDir(dir)}) then
-        return
-    end
-    if self.trainTracker:canReverse(timetable.id) ~= true then
-        local message = Message("train.wrongWayNoCab", {train = timetable.id})
-        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-        return
-    end
-    local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
-    if sent then
-        self.trainTracker:startCabChange(timetable.id)
-    end
-    local message = sent and Message("train.wrongWayCabChange", {train = timetable.id})
-        or Message("train.wrongWayCannotTell", {train = timetable.id, problem = problem})
-    _Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.ORANGE, sent and Severity.INFO or Severity.ERROR)
-end
-
----Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`, and starts the circulations,
----see `Circulations:update()`. Called every second.
-function Objects:updateReturnTimetables()
+---Advances what goes on by itself, in this order: the run-arounds and the parkings, the trains standing the wrong way (see `WrongWayTrains`),
+---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
+---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
+---(see `ReturnTimetables:update()`). Called every second.
+function Objects:update()
+    self:updateRunArounds()
+    self:updateParkings()
+    self.wrongWayTrains:update()
+    self.lineTraffic:update()
+    self.entrySchedule:update()
+    self.trainLights:update()
     self.circulations:update()
     self.returnTimetables:update()
-end
-
----Makes the changes of the head lights of the trains whose delay has passed, see `TrainLights:update()`. Called every second.
-function Objects:updateTrainLights()
-    self.trainLights:update()
-end
-
----Puts the trains coming into the scenery on the tracks and gives them their timetables, see `EntrySchedule:update()`. Called every second.
-function Objects:updateEntries()
-    self.entrySchedule:update()
-end
-
----Ends the admissions of the trains which have left the closed tracks, see `LineTraffic:update()`. Called every second.
-function Objects:updateLineTraffic()
-    self.lineTraffic:update()
 end
 
 ---Returns the parking of the train with the given timetable, if it is parked, or going there or back, see `Parking`.

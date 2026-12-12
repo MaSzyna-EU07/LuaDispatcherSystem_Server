@@ -4,6 +4,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local TrainWays = require("lua.TrainWays")
 local Message = require("lua.core.Message")
+local TrainCommands = require("lua.TrainCommands")
 
 ---How much earlier than its running time from the end of the scenery to its first station on the map a train is put on the tracks,
 ---in seconds, as the way from the portal to that end and the start of the train are not counted.
@@ -22,7 +23,6 @@ local SPAWN_TIMEOUT = 2 * 60
 ---@overload fun(): EntrySchedule
 local EntrySchedule = Class:derive("EntrySchedule")
 
-EntrySchedule.ENTRY_HEADWAY = ENTRY_HEADWAY
 EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 
 ---The entry of a train into the scenery through an end of it.
@@ -314,9 +314,9 @@ end
 ---@return boolean
 function EntrySchedule:giveTimetable(entry, tile)
     local track = tile:getTrack()
-    local driver = track and track:findDriver()
+    local driver = track and TrainCommands.findDriver(track)
     if track and driver and assert(entry.vehicleNames)[_API:vehicleGetSceneryName(driver) or ""] then
-        local given, problem = track:setTimetable(entry.timetableID, entry.data, entry.startTime, driver)
+        local given, problem = TrainCommands.giveTimetable(track, entry.timetableID, entry.data, entry.startTime, driver)
         local values = {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, problem = problem}
         local message = Message(given and "entry.cameIn" or "entry.timetableNotTaken", values)
         _Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
