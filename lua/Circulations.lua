@@ -98,12 +98,12 @@ end
 ---Takes the timetables and the circulations of the given data of the file.
 ---@param data table The data of the file.
 function Circulations:setData(data)
-	self.timetables = type(data.timetables) == "table" and data.timetables or {}
-	self.circulations = type(data.circulations) == "table" and data.circulations or {}
-	self.trainsets = type(data.trainsets) == "table" and data.trainsets or {}
+	self.timetables = _Utils.asTable(data.timetables)
+	self.circulations = _Utils.asTable(data.circulations)
+	self.trainsets = _Utils.asTable(data.trainsets)
 	self.byTimetable = {}
 	for i, circulation in ipairs(self.circulations) do
-		for j, number in ipairs(type(circulation.timetables) == "table" and circulation.timetables or {}) do
+		for j, number in ipairs(_Utils.asTable(circulation.timetables)) do
 			self.byTimetable[number] = self.byTimetable[number] or {circulation = circulation, index = j}
 		end
 	end
@@ -182,7 +182,7 @@ end
 ---@param now Time? The current time.
 ---@return CirculationTimes?
 function Circulations:findTimes(circulation, now)
-	return TimetableFile.findTimes(self.timetables, type(circulation.timetables) == "table" and circulation.timetables or {}, now)
+	return TimetableFile.findTimes(self.timetables, _Utils.asTable(circulation.timetables), now)
 end
 
 ---Returns the times of the timetables of the given circulation (see `:findTimes()`), found once, from the current time.

@@ -43,6 +43,7 @@ local function M(name, opts)
 			return r
 		end,
 		getSpeedForDirections = function(self) return self.speed end,
+		isTargetForW24 = Tile.isTargetForW24,
 	}
 end
 local function link(a, dir, b)

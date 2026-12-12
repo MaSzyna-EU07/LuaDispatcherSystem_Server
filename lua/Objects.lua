@@ -1,5 +1,5 @@
-local Class = require("lua.core.class")
 local Registry = require("lua.core.Registry")
+local ObjectsBase = require("lua.core.ObjectsBase")
 local Schematic = require("lua.Schematic")
 local Blockade = require("lua.Blockade")
 local ServerTimetable = require("lua.ServerTimetable")
@@ -20,24 +20,17 @@ local ReturnTimetables = require("lua.ReturnTimetables")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 
----@class Objects : Class
+---@class Objects : ObjectsBase
 ---@overload fun(): Objects
-local Objects = Class:derive("Objects")
+local Objects = ObjectsBase:derive("Objects")
 
 function Objects:new()
-    -- The objects of each kind, see the typed functions below. The IDs of the tracks, the switches and the semaphores are case-insensitive.
+    -- The devices, see `ObjectsBase`, and the objects of the other kinds, see the typed functions below.
+    ObjectsBase.new(self)
     ---@type Registry<Schematic>
     self.schematics = Registry("schematic")
-    ---@type Registry<Blockade>
-    self.blockades = Registry("blockade")
     ---@type Registry<ServerTimetable>
     self.timetables = Registry("timetable")
-    ---@type Registry<Track>
-    self.tracks = Registry("track", true)
-    ---@type Registry<Switch>
-    self.switches = Registry("switch", true)
-    ---@type Registry<Semaphore>
-    self.semaphores = Registry("semaphore", true)
     ---Knows where the trains are and which way they are going.
     self.trainTracker = TrainTracker()
     ---Which trains are let onto the line tracks, see `LineTraffic:letIn()`.
@@ -203,20 +196,6 @@ function Objects:assertGetSchematic(name)
 	return self.schematics:assertGet(name)
 end
 
----Returns a Blockade based on its simulation name, or `nil` if it's not found.
----@param name string? Blockade ID.
----@return Blockade?
-function Objects:getBlockade(name)
-	return self.blockades:get(name)
-end
-
----Returns a Blockade based on its simulation name, or throws an error if it's not found.
----@param name string Blockade ID.
----@return Blockade
-function Objects:assertGetBlockade(name)
-	return self.blockades:assertGet(name)
-end
-
 ---Returns a Timetable based on its name (number), or `nil` if it's not found.
 ---@param name string? Timetable shortcut.
 ---@return ServerTimetable?
@@ -231,58 +210,10 @@ function Objects:assertGetTimetable(name)
 	return self.timetables:assertGet(name)
 end
 
----Returns a Track based on its simulation name, or `nil` if it is not found.
----@param name string? For example: `"Eb_It2"`. Case-insensitive.
----@return Track?
-function Objects:getTrack(name)
-	return self.tracks:get(name)
-end
-
----Returns a Track based on its simulation name, or throws an error if it is not found.
----@param name string For example: `"Eb_It2"`. Case-insensitive.
----@return Track
-function Objects:assertGetTrack(name)
-	return self.tracks:assertGet(name)
-end
-
----Returns a Switch based on its simulation name, or `nil` if it is not found.
----@param name string? For example: `"Eb_39"`. Case-insensitive.
----@return Switch?
-function Objects:getSwitch(name)
-	return self.switches:get(name)
-end
-
----Returns a Switch based on its simulation name, or throws an error if it is not found.
----@param name string For example: `"Eb_39"`. Case-insensitive.
----@return Switch
-function Objects:assertGetSwitch(name)
-	return self.switches:assertGet(name)
-end
-
----Returns a Semaphore based on its simulation name, or `nil` if it is not found.
----@param name string? For example: `"Eb_A"`. Case-insensitive.
----@return Semaphore?
-function Objects:getSemaphore(name)
-	return self.semaphores:get(name)
-end
-
----Returns a Semaphore based on its simulation name, or throws an error if it is not found.
----@param name string For example: `"Eb_A"`. Case-insensitive.
----@return Semaphore
-function Objects:assertGetSemaphore(name)
-	return self.semaphores:assertGet(name)
-end
-
 ---Returns a list of schematic IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getSchematicList()
 	return self.schematics:getList()
-end
-
----Returns a list of blockade IDs, sorted alphabetically.
----@return string[]
-function Objects:getBlockadeList()
-	return self.blockades:getList()
 end
 
 ---Returns a list of timetable IDs, sorted alphabetically.
@@ -291,22 +222,12 @@ function Objects:getTimetableList()
 	return self.timetables:getList()
 end
 
----Returns a list of track IDs, sorted alphabetically.
----@return string[]
-function Objects:getTrackList()
-	return self.tracks:getList()
-end
-
----Returns a list of switch IDs, sorted alphabetically.
----@return string[]
-function Objects:getSwitchList()
-	return self.switches:getList()
-end
-
----Returns a list of semaphore IDs, sorted alphabetically.
----@return string[]
-function Objects:getSemaphoreList()
-	return self.semaphores:getList()
+---Returns the train on the given track which keeps a route from being set (see `ObjectsBase:getTrackTrain()`): the first one with a timetable,
+---or `nil` if no vehicle there has one.
+---@param track Track The track.
+---@return string?
+function Objects:getTrackTrain(track)
+	return track:getTimetables()[1]
 end
 
 ---Returns the run-around in progress of the train with the given timetable, if any.

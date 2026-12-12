@@ -33,6 +33,7 @@ T.test("time formatting for the simulator", function()
 	assert(_Time.timeToStr(Time.hms(9, 14, 18)) == "9.14.3")
 	assert(_Time.timeToStr(Time.hms(23, 2, 14)) == "23.02.2")
 	assert(_Time.timeToStr(Time.dhms(1, 0, 0, 5)) == "0.00")
+	assert(_Time.timeToStr(Time.hms(9, 4, 18), true) == "09:04.3" and _Time.timeToStr(Time.hm(23, 15), true) == "23:15", "the format of the RJ")
 end)
 
 T.test("names which mean no timetable", function()
