@@ -211,9 +211,10 @@ function Parking:say(text, color)
 	local message = self.fromStart
 		and Message("parking.fromStart", {train = self.timetableID, parking = self.plan.parkingTrack, track = self.trackID, text = text})
 		or Message("parking.message", {train = self.timetableID, track = self.trackID, text = text})
-	_Log.write(tostring(message), color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
 	if color then
 		_Com:notify(message, color)
+	else
+		_Log.write(tostring(message), Severity.INFO)
 	end
 end
 
@@ -349,7 +350,6 @@ function Parking:giveTimetable(onPlatform)
 		return
 	end
 	local message = Message(next.circulation and "return.goesOn" or "return.goesBack", {train = next.previousID, number = self.timetableID, time = next.start:str()})
-	_Log.write(tostring(message), Severity.INFO)
 	_Com:notify(message, NotificationColor.GREEN)
 	tracker:forgetTrain(next.previousID)
 	_Obj.trainLights:forget(next.previousID)

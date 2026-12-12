@@ -258,14 +258,12 @@ function EntrySchedule:giveTimetable(entry, tile)
         local given, problem = track:setTimetable(entry.timetableID, entry.data, entry.startTime, driver)
         local values = {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, problem = problem}
         local message = Message(given and "entry.cameIn" or "entry.timetableNotTaken", values)
-        _Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
         _Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
         return true
     end
     if _CurrentTime:getInt() - assert(entry.spawnedAt):getInt() >= SPAWN_TIMEOUT then
         local message = Message("entry.driverNotOnTrack", {train = entry.timetableID, spawn = tostring(tile.sceneryEndSpawnTrack), track = tostring(tile.trackID),
             exit = entry.exitID, schematic = entry.schematic.shortcut})
-        _Log.write(tostring(message), Severity.ERROR)
         _Com:notify(message, NotificationColor.RED)
         return true
     end

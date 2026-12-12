@@ -1047,8 +1047,7 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
     elseif not self.directionUnknownTold[timetableID] then
         self.directionUnknownTold[timetableID] = true
         local message = Message("tracker.directionUnknown", {train = timetableID})
-        _Log.write(tostring(message), Severity.ERROR)
-        _Com:notify(message, NotificationColor.ORANGE)
+        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
     end
 end
 

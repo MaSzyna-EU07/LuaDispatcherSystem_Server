@@ -106,8 +106,7 @@ function Objects:setBlockadeClosed(blockade, closed)
     local problem = closed and blockade:getClosingProblem()
     if problem then
         local message = Message("blockade.cannotClose", {blockade = blockade.id, problem = problem})
-        _Log.write(tostring(message), Severity.ERROR)
-        _Com:notify(message, NotificationColor.ORANGE)
+        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         return
     end
     blockade:setClosed(closed)
@@ -118,7 +117,6 @@ function Objects:setBlockadeClosed(blockade, closed)
         self:assertGetSchematic(name).dispatcher:forgetTrains()
     end
     local message = Message(closed and "blockade.closed" or "blockade.opened", {blockade = blockade.id})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.GREEN)
 end
 
@@ -131,8 +129,7 @@ end
 function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
     if admitted and not blockade.closed then
         local message = Message("blockade.notClosedToAdmit", {train = timetableID, blockade = blockade.id})
-        _Log.write(tostring(message), Severity.ERROR)
-        _Com:notify(message, NotificationColor.ORANGE)
+        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         return
     end
     self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
@@ -140,7 +137,6 @@ function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
         self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
     end
     local message = Message(admitted and "blockade.admitted" or "blockade.notAdmitted", {train = timetableID, blockade = blockade.id})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.GREEN)
 end
 
@@ -478,8 +474,7 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
     end
     if self.trainTracker:canReverse(timetable.id) ~= true then
         local message = Message("train.wrongWayNoCab", {train = timetable.id})
-        _Log.write(tostring(message), Severity.ERROR)
-        _Com:notify(message, NotificationColor.ORANGE)
+        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         return
     end
     local sent, problem = self:assertGetTrack(head.track):sendCommand("Change_direction", 0, 0, timetable.id)
@@ -488,8 +483,7 @@ function Objects:turnIfStandingTheWrongWay(timetable, head)
     end
     local message = sent and Message("train.wrongWayCabChange", {train = timetable.id})
         or Message("train.wrongWayCannotTell", {train = timetable.id, problem = problem})
-    _Log.write(tostring(message), sent and Severity.INFO or Severity.ERROR)
-    _Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.ORANGE)
+    _Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.ORANGE, sent and Severity.INFO or Severity.ERROR)
 end
 
 ---Issues the return timetables of the trains which have finished their timetables, see `ReturnTimetables:update()`, and starts the circulations,

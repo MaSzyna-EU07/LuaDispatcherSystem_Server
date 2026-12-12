@@ -236,7 +236,6 @@ function DispatcherTrain:planParking(problem)
     end
     local message = Message("train.cannotGoOn", {train = self.timetable.id, schematic = self.schematic.shortcut, problem = problem, where = where})
     self.cannotGoOn = problem
-    _Log.write(tostring(message), Severity.ERROR)
     _Com:notify(message, NotificationColor.RED)
 end
 
@@ -454,7 +453,6 @@ function DispatcherTrain:placeHold(hold, exitIn)
     if mayWaitOutside and (not waitTile or self:crossesWayOf(waitTile, hold.fastTracks)) then
         self.steps[1].hold = hold
         local message = Message("train.waitsInFront", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
-        _Log.write(tostring(message), Severity.INFO)
         _Com:notify(message)
         return true
     end
@@ -464,7 +462,6 @@ function DispatcherTrain:placeHold(hold, exitIn)
     end
     step.hold = hold
     local message = Message("train.waitsOnTrack", {train = self.timetable.id, track = tostring(step.tile.stationTrack or step.tile.trackID), station = self.schematic.name, other = hold.by})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message)
     return true
 end
@@ -480,7 +477,6 @@ function DispatcherTrain:replaceTakenSideTrack()
     local waits = self:placeHold(hold, self.approachExit)
     if not waits then
         local message = Message("train.noSideTrackToWait", {train = self.timetable.id, other = tostring(hold.by), station = self.schematic.name})
-        _Log.write(tostring(message), Severity.INFO)
         _Com:notify(message, NotificationColor.ORANGE)
     end
 end
@@ -641,7 +637,6 @@ function DispatcherTrain:isHeld(hold)
             local head = other and _Obj.trainTracker:getHead(hold.by)
             if other and _CurrentTime:getInt() > hold.expected + Overtaking.WAIT_LIMIT then
                 local message = Message("train.otherLate", {train = self.timetable.id, other = hold.by})
-                _Log.write(tostring(message), Severity.INFO)
                 _Com:notify(message, NotificationColor.ORANGE)
             elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
                 or _Obj.trainTracker:isOnSchematic(hold.by, self.schematic)
@@ -658,7 +653,6 @@ function DispatcherTrain:isHeld(hold)
         if decision.by then
             hold.by, hold.expected = decision.by.id, decision.expected
             local message = Message("train.waitsToo", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
-            _Log.write(tostring(message), Severity.INFO)
             _Com:notify(message)
         else
             hold.finished = true
@@ -1127,7 +1121,6 @@ function DispatcherTrain:reportTrackLength(entry, stationTile)
             trackLength = math.floor(_MapIndex:getTrackLength(planned.trackID) or 0), track = tostring(stationTile.stationTrack)})
     end
     if message then
-        _Log.write(tostring(message), Severity.INFO)
         _Com:notify(message, NotificationColor.ORANGE)
     end
 end
@@ -1401,8 +1394,7 @@ function DispatcherTrain:dispatchRoute(route, reason)
         -- The train has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
         -- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
         local message = Message("train.passedStart", {train = id, semaphore = tostring(route:getStartSemaphore())})
-        _Log.write(tostring(message), Severity.ERROR)
-        _Com:notify(message, NotificationColor.ORANGE)
+        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
         self.step = self.step + 1
         return true
     end
@@ -1560,7 +1552,6 @@ function DispatcherTrain:onSubstituteSignalGone(semaphoreID, trackIDs)
     end
     self:takeBackTo(semaphoreID, stepIndex, true)
     local message = Message("route.substituteRelit", {semaphore = semaphoreID, train = self.timetable.id})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.ORANGE)
 end
 
@@ -1590,7 +1581,6 @@ function DispatcherTrain:onRouteCut(semaphoreID, trackID)
     end
     self:takeBackTo(semaphoreID, stepIndex, false)
     local message = Message("route.cut", {train = self.timetable.id, semaphore = semaphoreID, track = trackID})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.ORANGE)
 end
 
@@ -1625,7 +1615,6 @@ function DispatcherTrain:onSemaphorePassed(semaphoreID, trackID)
     end
     self:takeBackTo(semaphoreID, stepIndex, false)
     local message = Message("route.taken", {other = other, semaphore = semaphoreID, train = id})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.ORANGE)
 end
 
@@ -2060,7 +2049,6 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
             local route = self:findRoute(resumeTile, tile)
             if route then
                 local message = Message("train.alternativeTrack", {train = self.timetable.id, planned = tostring(planned.stationTrack), station = step.entry.name, track = tostring(tile.stationTrack)})
-                _Log.write(tostring(message), Severity.INFO)
                 _Com:notify(message, NotificationColor.ORANGE)
                 step.tile = tile
                 return route
@@ -2108,7 +2096,6 @@ function DispatcherTrain:followArrivalOnOtherTrack()
         return
     end
     local message = Message("train.cameOntoOtherTrack", {train = self.timetable.id, track = tostring(tile.stationTrack), station = step.entry.name, planned = tostring(step.tile.stationTrack)})
-    _Log.write(tostring(message), Severity.INFO)
     _Com:notify(message, NotificationColor.ORANGE)
     step.tile = tile
 end

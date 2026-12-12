@@ -1,6 +1,5 @@
 local Class = require("lua.core.class")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
-local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 local Protocol = require("lua.core.Protocol")
@@ -108,7 +107,6 @@ function LineTraffic:update()
                 admission.entered = true
             elseif admission.entered and blockade:isFree() then
                 local message = Message("blockade.left", {train = timetableID, blockade = blockadeID})
-                _Log.write(tostring(message), Severity.INFO)
                 _Com:notify(message, NotificationColor.GREEN)
                 self:setAdmitted(blockade, timetableID, false)
             end

@@ -14,7 +14,9 @@ _API = setmetatable({
 	eventExists = function() return true end,
 	trainGetName = function(_, vehicle) return vehicle.timetable end,
 }, {__index = function() return function() end end})
-_Com = setmetatable({}, {__index = function() return function() end end})
+-- The notifications are logged by the real `Communication:notify()`, which writes to the stub of the log above.
+local Communication = require("lua.Communication.Communication")
+_Com = setmetatable({notify = Communication.notify, sendText = function() end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")

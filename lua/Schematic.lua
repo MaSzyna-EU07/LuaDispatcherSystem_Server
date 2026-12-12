@@ -313,8 +313,7 @@ function Schematic:reportRouteProblems(from, to, problems, upTo)
     end
     local message = upTo and Message("route.setUpTo", {from = from, to = to, upTo = upTo, reason = reason})
         or Message("route.notSet", {from = from, to = to, reason = reason})
-    _Log.write(tostring(message), Severity.INFO)
-    _Com:notify(message, NotificationColor.RED)
+    _Com:notify(message, NotificationColor.RED, Severity.INFO)
     for i, problem in ipairs(problems) do
         for j, tile in ipairs(problem.tiles) do
             _Com:highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)

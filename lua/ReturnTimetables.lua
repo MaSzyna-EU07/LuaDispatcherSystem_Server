@@ -214,7 +214,6 @@ function ReturnTimetables:issue(timetable)
 		or not driver and Message("return.noDriver") or not track and Message("return.noTrack") or nil
 	if problem then
 		local message = Message("return.none", {train = id, problem = problem})
-		_Log.write(tostring(message), Severity.ERROR)
 		_Com:notify(message, NotificationColor.RED)
 		return
 	end
@@ -230,7 +229,6 @@ function ReturnTimetables:issue(timetable)
 	local sent, reason = track:setTimetable(number, next.data, start, driver)
 	local message = sent and Message(next.circulation and "return.goesOn" or "return.goesBack", {train = id, number = number, time = start:str()})
 		or Message("return.notTaken", {train = id, reason = tostring(reason)})
-	_Log.write(tostring(message), sent and Severity.INFO or Severity.ERROR)
 	_Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.RED)
 	if sent then
 		_Obj.trainTracker:forgetTrain(id)

@@ -99,5 +99,23 @@ T.test("bytes which are not whole numbers from 0 to 255, or a missing one, are a
 	assert(#sent == 2 and sent[1] == 0 and sent[2] == 255, table.concat(sent, ","))
 end)
 
+T.test("a notification is written to the log once, as an error if it is red and as an information otherwise, unless told how", function()
+	local NotificationColor = require("lua.core.Enums.NotificationColor")
+	local Severity = require("lua.core.Utils.LogSeverity")
+	local logged = {}
+	local log, send = _Log, com.send
+	_Log = {write = function(text, severity) table.insert(logged, severity .. " " .. text) end}
+	---@diagnostic disable-next-line: duplicate-set-field
+	com.send = function() end
+	com:notify("a", NotificationColor.RED)
+	com:notify("b", NotificationColor.ORANGE)
+	com:notify("c")
+	com:notify("d", NotificationColor.ORANGE, Severity.ERROR)
+	_Log, com.send = log, send
+	local expected = {"ERROR [COMMUNICATION] Notification: a", "INFO [COMMUNICATION] Notification: b", "INFO [COMMUNICATION] Notification: c",
+		"ERROR [COMMUNICATION] Notification: d"}
+	assert(table.concat(logged, "|") == table.concat(expected, "|"), table.concat(logged, "|"))
+end)
+
 restoreBackups()
 T.finish()

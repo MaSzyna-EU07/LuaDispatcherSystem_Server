@@ -82,25 +82,16 @@ function Circulations:load(projectPath)
 	end
 	local success, data = pcall(_Utils.decodeJson, text, path)
 	if not success or type(data) ~= "table" then
-		self:tell(Message("circulations.badFile", {file = path, problem = tostring(data)}))
+		_Com:notify(Message("circulations.badFile", {file = path, problem = tostring(data)}), NotificationColor.RED)
 		return
 	end
 	self:setData(data)
 	local problems = self:check()
 	for i, problem in ipairs(problems) do
-		self:tell(problem)
+		_Com:notify(problem, NotificationColor.RED)
 	end
 	local message = Message("circulations.loaded", {timetables = _Utils.tableCountKeys(self.timetables), circulations = #self.circulations})
-	_Log.write(tostring(message), Severity.SUCCESS)
-	_Com:notify(message, NotificationColor.GREEN)
-end
-
----Tells the client the given problem, and writes it to the log.
----@private
----@param message Message The problem.
-function Circulations:tell(message)
-	_Log.write(tostring(message), Severity.ERROR)
-	_Com:notify(message, NotificationColor.RED)
+	_Com:notify(message, NotificationColor.GREEN, Severity.SUCCESS)
 end
 
 ---Takes the timetables and the circulations of the given data of the file.
@@ -291,7 +282,7 @@ function Circulations:startCirculation(circulation, state, times)
 		end
 		if not entry then
 			_Obj.entrySchedule:dropPending()
-			self:tell(Message("circulations.problem", {circulation = id, problem = Message("entry.notPlannedOf", {train = number, problem = problem})}))
+			_Com:notify(Message("circulations.problem", {circulation = id, problem = Message("entry.notPlannedOf", {train = number, problem = problem})}), NotificationColor.RED)
 		end
 		return
 	end
@@ -306,7 +297,7 @@ function Circulations:startCirculation(circulation, state, times)
 		state.waitingSince = state.waitingSince or _CurrentTime:getInt()
 		if not state.told and _CurrentTime:getInt() - state.waitingSince >= START_WAIT_LIMIT then
 			state.told = true
-			self:tell(Message("circulations.problem", {circulation = id, problem = Message("circulations.noTrainOnTrack", {track = tostring(circulation.start.track)})}))
+			_Com:notify(Message("circulations.problem", {circulation = id, problem = Message("circulations.noTrainOnTrack", {track = tostring(circulation.start.track)})}), NotificationColor.RED)
 		end
 		return
 	end
@@ -317,7 +308,6 @@ function Circulations:startCirculation(circulation, state, times)
 	local given, problem = track:setTimetable(number, data, start, driver, platform ~= nil)
 	local message = given and Message("circulations.started", {circulation = id, train = number, time = start:str()})
 		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
-	_Log.write(tostring(message), given and Severity.INFO or Severity.ERROR)
 	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)
 	if given and platform then
 		_Obj:startParked(track, number, platform, start)
@@ -341,7 +331,7 @@ function Circulations:getStartPlatform(id, track, data)
 	local first = data.stations[1]
 	local platform = Parking.findPlatform(schematic, first.name, first.track)
 	if not platform then
-		self:tell(Message("circulations.problem", {circulation = id, problem = Message("circulations.noPlatform", {track = track.id, station = first.name})}))
+		_Com:notify(Message("circulations.problem", {circulation = id, problem = Message("circulations.noPlatform", {track = track.id, station = first.name})}), NotificationColor.RED)
 	end
 	return platform
 end

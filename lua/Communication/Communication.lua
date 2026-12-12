@@ -52,8 +52,7 @@ function Communication:setRouteByHand(schematic, from, to, mode, find)
 		return
 	end
 	local message = Message(mode == PathMode.SHUNT and "route.noShuntRoute" or "route.noTrainRoute", {from = from, to = to})
-	_Log.write(tostring(message), Severity.INFO)
-	self:notify(message, NotificationColor.RED)
+	self:notify(message, NotificationColor.RED, Severity.INFO)
 end
 
 ---All commands which can be sent to the server, keyed by the command name.
@@ -297,7 +296,6 @@ local COM_COMMANDS = {
 					return
 				end
 				local message = Message("entry.planned", {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, time = entry.time:str()})
-				_Log.write(tostring(message), Severity.INFO)
 				com:notify(message, NotificationColor.GREEN)
 				return
 			end
@@ -535,7 +533,6 @@ function Communication:doCommand(command)
 	if name ~= "st" and _Obj.entrySchedule:getPending() then
 		local entry = assert(_Obj.entrySchedule:dropPending())
 		local message = Message("entry.trainsetMissing", {train = entry.timetableID})
-		_Log.write(tostring(message), Severity.ERROR)
 		self:notify(message, NotificationColor.RED)
 	end
 	manifest.execute(self, unpack(parameters, 1, #manifest.parameters))
@@ -887,15 +884,17 @@ function Communication:print(message)
 	self:sendText(message)
 end
 
----Shows the given message in the client, in the given color: in Polish if it is a `Message`, and writes it to the log in English.
+---Shows the given message in the client, in the given color: in Polish if it is a `Message`, and writes it to the log in English, once,
+---so that the callers do not write it themselves.
 ---@param message string|Message The message.
 ---@param color NotificationColor? The color, green by default.
-function Communication:notify(message, color)
+---@param severity LogSeverity? The severity it is logged with: by default an error for a red one, and an information otherwise.
+function Communication:notify(message, color, severity)
 	self:sendBytes({Protocol.Op.NOTIFY})
 	self:sendBytes({Protocol.encodeNotificationColor(color or NotificationColor.GREEN)})
 	-- The client is told in Polish, and the log is in English (see `Message`).
 	self:sendText(Message.toText(message, "pl"))
-	_Log.write("[COMMUNICATION] Notification: " .. tostring(message), Severity.INFO)
+	_Log.write("[COMMUNICATION] Notification: " .. tostring(message), severity or (color == NotificationColor.RED and Severity.ERROR or Severity.INFO))
 end
 
 function Communication:highlightTile(schematicID, x, y, type)

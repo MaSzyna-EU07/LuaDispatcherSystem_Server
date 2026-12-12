@@ -90,8 +90,7 @@ function _CheckSimCircuits(schematicID)
 		end
 		if #tracks > 0 then
 			local message = Message("schematic.noCircuits", {schematic = name, tracks = Message.list(tracks)})
-			_Log.write(tostring(message), Severity.ERROR)
-			_Com:notify(message, NotificationColor.ORANGE)
+			_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
 		end
 	end
 end

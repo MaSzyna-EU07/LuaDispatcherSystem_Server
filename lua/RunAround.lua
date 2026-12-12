@@ -80,9 +80,10 @@ end
 ---@param color NotificationColor? If given, the message is also shown in the client with this color.
 function RunAround:say(text, color)
     local message = Message("runAround.message", {train = self.timetableID, track = self.trackID, text = text})
-    _Log.write(tostring(message), color == NotificationColor.RED and Severity.ERROR or Severity.INFO)
     if color then
         _Com:notify(message, color)
+    else
+        _Log.write(tostring(message), Severity.INFO)
     end
 end
 

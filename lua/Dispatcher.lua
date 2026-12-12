@@ -304,8 +304,7 @@ function Dispatcher:removeGoneTrains(approaching)
             if early then
                 if #leftSet > 0 then
                     local message = Message("train.removedRoutesLeft", {train = timetableID, reason = reason, semaphores = table.concat(leftSet, ", ")})
-                    _Log.write(tostring(message), Severity.ERROR)
-                    _Com:notify(message, NotificationColor.ORANGE)
+                    _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
                 end
             end
         end
