@@ -86,5 +86,18 @@ T.test("no command file means nothing to do, and no work file is left behind", f
 	assert(io.open("logs/command.txt.work", "r") == nil)
 end)
 
+T.test("bytes which are not whole numbers from 0 to 255, or a missing one, are an error, and none of them is sent", function()
+	local sent = {}
+	local send = com.send
+	---@diagnostic disable-next-line: duplicate-set-field
+	com.send = function(_, text) table.insert(sent, text:byte()) end
+	for _, bytes in ipairs({{1, 256}, {1, -1}, {1, 2.5}, {1, nil, 3}, {1, math.huge}, {1, "2"}}) do
+		assert(not pcall(com.sendBytes, com, bytes) and #sent == 0, string.format("%s sent of %s", #sent, table.maxn(bytes)))
+	end
+	com:sendBytes({0, 255})
+	com.send = send
+	assert(#sent == 2 and sent[1] == 0 and sent[2] == 255, table.concat(sent, ","))
+end)
+
 restoreBackups()
 T.finish()

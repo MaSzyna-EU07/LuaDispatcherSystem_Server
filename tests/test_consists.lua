@@ -66,6 +66,11 @@ T.test("an electric train gets no route over a track without the overhead line",
 	local station = _Obj:assertGetSchematic("ST")
 	assert(station:pathfind("T1", "T3", PathMode.TRAIN, true) ~= nil, "a train which is not electric")
 	assert(station:pathfind("T1", "T3", PathMode.TRAIN, true, nil, nil, true) == nil, "an electric train")
+	-- Planned the same way, so that no plan leads where its route cannot go.
+	assert(not station:canReach("T1", "T3", PathMode.TRAIN, true, nil, nil, true), "an electric train cannot reach it")
+	assert(station:canReach("T1", "T3", PathMode.TRAIN, true), "a train which is not electric can")
+	local tiles = {station.index:getTrack("T1").tiles[1], station.index:getTrack("T3").tiles[1]}
+	assert(not station:doesPathExist(tiles, PathMode.TRAIN, nil, nil, true) and station:doesPathExist(tiles, PathMode.TRAIN))
 end)
 
 T.test("a car standing alone on a track is known to be a part of its train by the couplers", function()

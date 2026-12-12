@@ -45,7 +45,7 @@ _Obj = {
 		canEnter = function() return canEnter end,
 		noteRequest = function(_, blockade, id, direction, priority, ready, speed, reason, by) noted = {blockade.id, id, ready, reason, by} end,
 	},
-	trainTracker = {getLength = function() return nil end},
+	trainTracker = {getLength = function() return nil end, isElectric = function() return nil end},
 	getTimetable = function(_, id) return timetables[id] end,
 	getTrack = function() return nil end,
 }

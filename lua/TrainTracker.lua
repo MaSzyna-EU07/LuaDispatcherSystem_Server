@@ -1220,7 +1220,7 @@ end
 
 ---Forgets everything known about the given train. Called when a timetable is (re)issued, as the train may go the other way now, or its
 ---vehicles go on under another number, e.g. with its return timetable. The client is told that its consist is no longer known, so that
----its vehicles are not shown as two trains (see `Communication:setTrainConsist()`).
+---its vehicles are not shown as two trains (see `Communication:setTrainConsist()`). Only the couplings of its driver are kept, see `:getDriverCouplings()`.
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:forgetTrain(timetableID)
     _Com:setTrainConsist(timetableID, {}, nil)
@@ -1230,7 +1230,10 @@ function TrainTracker:forgetTrain(timetableID)
     self.consistCache[timetableID] = nil
     self.consistTurned[timetableID] = nil
     self.directionLookedFor[timetableID] = nil
+    self.directionUnknownTold[timetableID] = nil
     self.towards[timetableID] = nil
+    -- A cab change still under way would turn the front found anew around, see `:getCabChangeLeft()`.
+    self.cabChanges[timetableID] = nil
 end
 
 ---Returns the track the given train, standing at the end of the tracks (e.g. at a buffer stop), goes towards, while its front is not known

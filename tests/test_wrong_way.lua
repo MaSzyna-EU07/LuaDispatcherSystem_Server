@@ -113,4 +113,13 @@ T.test("a train is not checked while its driver changes the cab", function()
 	assert(_Obj.wrongWayChecked["TMS1"] == nil)
 end)
 
+T.test("a train given its timetable again is checked again, and a cab change under way is forgotten", function()
+	_Obj.wrongWayChecked["TMS1"] = "checked"
+	_Obj.trainTracker:startCabChange("TMS1")
+	_Obj.trainTracker.directionUnknownTold["TMS1"] = true
+	_Obj:addTimetable("TMS1", {stations = {{name = "A"}, {name = "B", travelTime = 10}}}, "10:00")
+	assert(_Obj.wrongWayChecked["TMS1"] == nil, "checked again")
+	assert(_Obj.trainTracker:getCabChangeLeft("TMS1") == nil and not _Obj.trainTracker.directionUnknownTold["TMS1"])
+end)
+
 T.finish()

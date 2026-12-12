@@ -92,6 +92,15 @@ T.test("a way is as long as the schematic if its length is given, and its sectio
 	assert(index:getExitSectionLength("E") == 2, "B1, S_A and S_B share 6 km: " .. index:getExitSectionLength("E"))
 	assert(index:getExitSectionLength("W") == 6, "only N")
 	assert(index.getSectionLength(nil, 3) == km and index.getSectionLength(6, 3) == 2 and index.getSectionLength(6, 0) == 6)
+	-- A way with no semaphore counts as one section, as when the time to pass it is found.
+	local plain = {name = "Plain", shortcut = "PL", w = 3, h = 1, tiles = {
+		["1,1"] = {id = "arrow7", trackID = "P1", warpID = "W"},
+		["2,1"] = {id = "track-", trackID = "P1"},
+		["3,1"] = {id = "arrow3", trackID = "P1", warpID = "E"},
+	}}
+	schematic:reload(plain)
+	local through = assert(schematic.index:getRoutingInfo("W", "E"))
+	assert(through.traversable and through.semaphores == 0 and math.abs(through.km - km) < 1e-9, tostring(through.km))
 end)
 
 T.test("the semaphores from a train to the exit it heads to", function()

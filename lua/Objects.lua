@@ -162,8 +162,9 @@ end
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
     local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
-    -- The train may go the other way with its new timetable.
+    -- The train may go the other way with its new timetable, so it is checked again, see `:turnTrainsStandingTheWrongWay()`.
     self.trainTracker:forgetTrain(id)
+    self.wrongWayChecked[id] = nil
     return timetable
 end
 

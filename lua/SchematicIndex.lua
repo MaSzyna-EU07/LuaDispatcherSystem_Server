@@ -68,7 +68,7 @@ function SchematicIndex:new(schematic)
     ---to the side, as the signal of the semaphore limits the speed up to the next one. The sections up to the entrance semaphore
     ---have no limit (`math.huge`), as the way is found from that semaphore on.
     ---`km` is the length of the way in kilometers: the length of the schematic if it is given (`TileGrid.length`),
-    ---otherwise `KM_PER_SEMAPHORE` for each of those semaphores.
+    ---otherwise `KM_PER_SEMAPHORE` for each of those semaphores, and for one if there is none, as `getSectionLength()` counts the way.
     ---`tracks` lists the IDs of the tracks of that way, which is the best direct one between the two exits.
     ---@alias RoutingInfo {traversable: boolean, semaphores: integer?, speeds: number[]?, km: number?, tracks: table<string, true>?}
     ---@type table<string, table<string, RoutingInfo>>
@@ -333,7 +333,9 @@ function SchematicIndex:generateRoutingInfo()
                         speeds[k] = math.huge
                     end
                     routingInfoData.speeds = _Utils.tableAdd(speeds, self:getPathSectionSpeeds(path))
-                    routingInfoData.km = self.schematic.length or routingInfoData.semaphores * SchematicIndex.KM_PER_SEMAPHORE
+                    -- As long as the sections are taken to be when the time to pass the way is found (see `MapPathfinder:getPassingTime()`).
+                    local sections = routingInfoData.semaphores
+                    routingInfoData.km = SchematicIndex.getSectionLength(self.schematic.length, sections) * math.max(sections, 1)
                 end
                 routingInfoData.tracks = path and self:getPathTracks(path)
             end

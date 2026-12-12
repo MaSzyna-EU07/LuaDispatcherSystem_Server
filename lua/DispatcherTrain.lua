@@ -158,6 +158,7 @@ function DispatcherTrain:plan(tile)
     local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
     picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
     picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
+    picker:setElectrified(self:isElectric())
     local stationTiles = picker:pick()
     if exitTile and not picker.exitReachable then
         -- A step which can never be dispatched would hold the train on its last station forever.
@@ -528,7 +529,7 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
         for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
             local tile = index.stations[station].tracks[trackName]
             if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
-                and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
+                and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
                 local distance = math.huge
                 for trackID, _ in pairs(mainTracks) do
                     distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
@@ -585,10 +586,10 @@ function DispatcherTrain:canGoOnForward(fromTile, tile, toTile)
     end
     local boundary = prevID and self.schematic.index:getBoundary(prevID, tile.trackID)
     if not boundary then
-        return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN)
+        return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, nil, nil, self:isElectric())
     end
     local head = {track = tile.trackID, from = prevID, tile = boundary.tile, dir = boundary.dir}
-    return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, head, false)
+    return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, head, false, self:isElectric())
 end
 
 ---Returns the timetable ID of another train which will need the given track of this schematic within `MAIN_TRACK_FREE_TIME` seconds,
@@ -1250,7 +1251,7 @@ function DispatcherTrain:findWaitingRoomAhead(exitTile)
             if track and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile)
                 and (stops or not self:getWaitingProblem(tile.trackID, node.schematic))
                 and (track:isClear() or self:willBeCleared(track, node.schematic, blockade, otherWay))
-                and node.schematic:doesPathExist({entrance, tile, wayOut}, PathMode.TRAIN) then
+                and node.schematic:doesPathExist({entrance, tile, wayOut}, PathMode.TRAIN, nil, nil, self:isElectric()) then
                 free = free + 1
             end
         end
@@ -1321,7 +1322,7 @@ function DispatcherTrain:findRoomBehindLine(exitTile, blockade, direction)
             local tile = station.tracks[trackName]
             local track = tile:getTrack()
             if track and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile)
-                and node.schematic:doesPathExist({entrance, tile}, PathMode.TRAIN) then
+                and node.schematic:doesPathExist({entrance, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) then
                 reachable = reachable + 1
                 if track:isClear() or self:willBeCleared(track, node.schematic, blockade, direction) then
                     free = free + 1
@@ -2055,7 +2056,7 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
     end)
     for i, tile in ipairs(candidates) do
         -- The track must lead to the next step, so that the rest of the plan still works.
-        if not self:isTrackTaken(tile) and (not following or self.schematic:doesPathExist({tile, following.tile}, PathMode.TRAIN)) then
+        if not self:isTrackTaken(tile) and (not following or self.schematic:doesPathExist({tile, following.tile}, PathMode.TRAIN, nil, nil, self:isElectric())) then
             local route = self:findRoute(resumeTile, tile)
             if route then
                 local message = Message("train.alternativeTrack", {train = self.timetable.id, planned = tostring(planned.stationTrack), station = step.entry.name, track = tostring(tile.stationTrack)})
@@ -2269,7 +2270,7 @@ function DispatcherTrain:moveStopToTrack(index, entry)
     local station = self.schematic.index.stations[entry.name]
     local tile = station and entry.track and station.tracks[entry.track]
     local tiles = {self.steps[index - 1].tile, tile, self.steps[index + 1] and self.steps[index + 1].tile}
-    if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN) then
+    if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN, nil, nil, self:isElectric()) then
         _Log.write(string.format("Train %s goes to track %s of station %s, as its timetable issued again says", self.timetable.id, entry.track, entry.name), Severity.INFO)
         step.tile = tile
     else

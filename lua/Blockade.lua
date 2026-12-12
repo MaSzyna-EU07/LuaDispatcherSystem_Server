@@ -141,7 +141,18 @@ end
 ---@param direction BlockadeDirection The new blockade direction.
 function Blockade:setDirection(direction)
     -- Can only switch direction if the blockade has this possibility and is free.
-    if not self.bidirectional or not self:isFree() or self.direction == direction then
+    if not self.bidirectional or not self:isFree() then
+        return
+    end
+    self:switchDirection(direction)
+end
+
+---Sets the given direction on this blockade, if it has another one, and tells the simulator and the client.
+---Contrary to `:setDirection()`, the change is forced, as the blockade is not checked for being free or bidirectional.
+---@private
+---@param direction BlockadeDirection The new blockade direction.
+function Blockade:switchDirection(direction)
+    if self.direction == direction then
         return
     end
     self:say("Switching direction to " .. (direction == BlockadeDirection.BACKWARD and "N" or (direction == BlockadeDirection.FORWARD and "P" or "-")), Severity.INFO)
@@ -174,7 +185,8 @@ function Blockade:getClosingProblem()
     return nil
 end
 
----Closes or opens the track of this blockade, and tells the client. A closed track has its blockade set off, with no direction.
+---Closes or opens the track of this blockade, and tells the client. A closed track has its blockade set off, with no direction, also a one-way one,
+---which gets its only direction back once it is opened.
 ---No train is let onto a closed track unless it is admitted (see `LineTraffic:letIn()`), and the ways of the other trains do not lead
 ---onto it (see `MapPathfinder`). Whether it may be closed is checked by `:getClosingProblem()`.
 ---@param closed boolean Whether the track is to be closed.
@@ -185,8 +197,11 @@ function Blockade:setClosed(closed)
     self:say(closed and "Closed" or "Opened", Severity.INFO)
     self.closed = closed
     _Com:setBlockadeClosed(self.id, closed)
+    -- Closed only when it is free, see `:getClosingProblem()`.
     if closed then
-        self:setDirection(BlockadeDirection.OFF)
+        self:switchDirection(BlockadeDirection.OFF)
+    elseif not self.bidirectional then
+        self:switchDirection(BlockadeDirection.FORWARD)
     end
 end
 

@@ -46,12 +46,21 @@ function StationTrackPicker:new(schematic, startTile, entries, exitTile, random)
     ---Whether the train fits on the track of a tile, see `:setFits()`.
     ---@type fun(tile: Tile): boolean
     self.fits = function() return true end
+    ---Whether the train goes only over electrified tracks, see `:setElectrified()`.
+    self.electrified = false
 end
 
 ---Sets how to tell whether the train fits on the track of a tile, see `DispatcherTrain:fitsOn()`. Must be called before `:pick()`.
 ---@param fits fun(tile: Tile): boolean Whether the train fits on the track of the given tile.
 function StationTrackPicker:setFits(fits)
     self.fits = fits
+end
+
+---Sets whether the train takes its power from the overhead line, so that the tracks are picked only where its routes can go
+---(see `DispatcherTrain:isElectric()`). Must be called before `:pick()`.
+---@param electrified boolean Whether the train goes only over electrified tracks.
+function StationTrackPicker:setElectrified(electrified)
+    self.electrified = electrified
 end
 
 ---Sets the direction of the train on the start tile, so that the first move respects it like the dispatching will.
@@ -123,7 +132,7 @@ function StationTrackPicker:isReachable(tile1, tile2)
     self.reachableCache[tile1] = self.reachableCache[tile1] or {}
     if self.reachableCache[tile1][tile2] == nil then
         local head = tile1 == self.startTile and self.startHead or nil
-        self.reachableCache[tile1][tile2] = self.schematic:doesPathExist({tile1, tile2}, PathMode.TRAIN, head, self.startAllowReverse)
+        self.reachableCache[tile1][tile2] = self.schematic:doesPathExist({tile1, tile2}, PathMode.TRAIN, head, self.startAllowReverse, self.electrified)
     end
     return self.reachableCache[tile1][tile2]
 end

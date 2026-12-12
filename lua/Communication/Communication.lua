@@ -437,15 +437,20 @@ function Communication:sendHeader()
 end
 
 ---Sends some bytes. A list of bytes is expected, not the raw byte value.
----Values out of the 0..255 range will be modulo-ed, `math.huge` equals 255, anything else will log a warning and will be ignored.
+---Each one must be a whole number from 0 to 255, and none may be missing: anything else is an error of the server, raised before any of them
+---is sent, as a byte left out or cut down would put the client out of step with the rest of the log file. A missing last one cannot be told
+---from a shorter list, so an optional value is checked by its caller, e.g. `:setSemaphore()`.
 ---@param bytes integer[] List of bytes to be sent.
 function Communication:sendBytes(bytes)
-	for i, n in ipairs(bytes) do
-		if type(n) == "number" then
-			self:send(string.char(n == math.huge and 255 or n % 256))
-		else
-			_Log.write("Ignored illegal byte in `Communication:sendBytes()`: " .. tostring(n), Severity.ERROR)
+	local count = table.maxn(bytes)
+	for i = 1, count do
+		local n = bytes[i]
+		if type(n) ~= "number" or n < 0 or n > 255 or n % 1 ~= 0 then
+			error(string.format("Illegal byte %s at %s of %s in `Communication:sendBytes()`", tostring(n), i, count))
 		end
+	end
+	for i = 1, count do
+		self:send(string.char(bytes[i]))
 	end
 end
 
@@ -719,7 +724,8 @@ function Communication:setSemaphore(id, speed, nextSpeed, image)
 	self:sendBytes({Protocol.Op.SET_SEMAPHORE})
 	self:sendBytes(self:getObjID(self.ids.semaphores, id))
 	self:sendBytes({Protocol.encodeSpeed(speed), Protocol.encodeSpeed(nextSpeed)})
-	self:sendBytes({Protocol.IMAGES[image]})
+	local imageByte = assert(Protocol.IMAGES[image], string.format("Semaphore %s: no image %s in the protocol", id, tostring(image)))
+	self:sendBytes({imageByte})
 end
 
 ---Sends the signs a semaphore shows besides its image to the client, see `Protocol.encodeSemaphoreSigns()`.

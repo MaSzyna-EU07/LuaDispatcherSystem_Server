@@ -97,16 +97,19 @@ end
 ---Returns the next timetable TME2 of the train, which has finished TME1, departing at the given time: given to it on the parking track,
 ---see `Parking:giveTimetable()`. The track TX takes it as the simulator does: the driver takes its name.
 ---@param start Time? The departure, 10:45 by default.
+---@param runAround boolean? Whether the timetable has the mark of the run-around at its first station.
 ---@return ParkingTimetable
-local function nextTimetable(start)
+local function nextTimetable(start, runAround)
 	---@diagnostic disable-next-line: duplicate-set-field
 	track("TX").setTimetable = function(_, number, data, startTime, driver, shunting)
 		assert(driver.timetable and shunting == true, "to the driver, shunting")
 		table.insert(commands, string.format("%s:timetable %s", driver.name, number))
+		_Obj:addTimetable(number, data, startTime)
 		driver.timetable = number
 		return true
 	end
-	return {data = {stations = {{name = "Station", track = "1"}, {name = "Start", travelTime = 10}}}, start = start or Time.hm(10, 45), driver = loco, previousID = "TME1", circulation = "C1"}
+	local data = {category = "TME", stations = {{name = "Station", track = "1", runAround = runAround}, {name = "Start", travelTime = 10}}}
+	return {data = data, start = start or Time.hm(10, 45), driver = loco, previousID = "TME1", circulation = "C1"}
 end
 
 ---Waits the given number of seconds, updating the parkings every second.
@@ -238,6 +241,38 @@ T.test("the driver who has gone to the other end of the train to change the cab 
 	assert(head.track == "TX" and head.from == "TW2", tostring(head.track) .. " " .. tostring(head.from))
 	wait(1)
 	assert(parking.backAt == Time.hm(10, 30), "the time told before: " .. tostring(parking.backAt))
+end)
+
+T.test("a train whose timetable has the run-around at the platform gets it once back there, also with its locomotive leading it", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.plan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable(nil, true))
+	local parking = assert(_Obj:getParking("TME2"))
+	local runArounds = {}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.startRunAround = function(_, platform, givenStanding) table.insert(runArounds, platform.id .. (givenStanding and " standing" or "")) end
+	wait(20)
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	wait(1)
+	_CurrentTime = Time.hm(10, 30)
+	wait(1 + 180 + 20)
+	assert(parking.state == "back", parking.state)
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T1", vehicle)
+	end
+	free("TX")
+	free("TW2")
+	wait(1)
+	_Obj.startRunAround = nil
+	_CurrentTime = Time.hm(10, 0)
+	-- Its driver has uncoupled the locomotive at the W4 on their own, as the timetable says.
+	assert(_Obj:getParking("TME2") == nil and table.concat(runArounds, ",") == "T1", table.concat(runArounds, ","))
 end)
 
 T.test("the way back taken by another train is tried again, and the client is told once", function()
@@ -401,6 +436,21 @@ end)
 
 T.test("a train of a circulation starting on a parking track facing the platform from the end of the tracks goes there without a cab change", function()
 	goBackFromStart(setUpStart(true), false)
+end)
+
+T.test("a train which cannot be driven the other way after its cab change comes back as early as for a run-around", function()
+	local parking = setUpStart(false)
+	local tracker = _Obj.trainTracker
+	-- Its locomotive leads it now, but not the other way.
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.canReverse = function() return false end
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.canLead = function() return true end
+	wait(1)
+	local backAt = assert(parking.backAt):getInt()
+	tracker.canReverse, tracker.canLead = nil, nil
+	-- 20 to 30 minutes before 10:30, and the cab change before.
+	assert(backAt >= Time.hm(9, 57):getInt() and backAt <= Time.hm(10, 7):getInt(), Time({s = backAt}):str())
 end)
 
 T.test("the train of a circulation starting on a parking track goes to the track of its first station, or any one, and the client is told if there is none", function()

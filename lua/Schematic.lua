@@ -129,8 +129,10 @@ end
 ---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
 ---@param head TrainHead? Where the front of the train is, if the train is on the first track. Restricts the semaphores like in `:pathfind()`.
 ---@param allowReverse boolean? If the direction of the train is known, whether the semaphores behind the train can be used as well.
+---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks,
+---as in `:pathfind()`.
 ---@return boolean
-function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowReverse)
+function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowReverse, electrified)
 	if not track1 or not track2 then
 		return false
 	end
@@ -140,9 +142,7 @@ function Schematic:canReach(track1, track2, mode, ignoreOccupied, head, allowRev
 		return false
 	end
 	for i, tile in ipairs(self:getPathStartTilesForTrain(track1, track1Info, mode, head, allowReverse)) do
-		local pathfinder = Pathfinder(tile, target)
-		pathfinder:setMode(mode)
-		pathfinder:setIgnoreOccupied(ignoreOccupied == true)
+		local pathfinder = self:newPathfinder(tile, target, mode, ignoreOccupied, electrified)
 		if pathfinder:findPath() then
 			return true
 		end
@@ -246,11 +246,23 @@ function Schematic:pathfindTiles(tile1, tile2, mode, ignoreOccupied, electrified
 		return nil
 	end
 	-- Summon a pathfinder and let it find the path...
+	return self:newPathfinder(tile1, tile2, mode, ignoreOccupied, electrified):findRoute()
+end
+
+---Returns a pathfinder between the two given tiles in the given mode, the same for planning (`:canReach()`) and for routing (`:pathfindTiles()`).
+---@private
+---@param tile1 Tile The tile to start from.
+---@param tile2 Tile The tile to get to.
+---@param mode PathMode The mode of the dispatching.
+---@param ignoreOccupied boolean? Whether track occupancy should be ignored.
+---@param electrified boolean? Whether the path goes only over electrified tracks.
+---@return Pathfinder
+function Schematic:newPathfinder(tile1, tile2, mode, ignoreOccupied, electrified)
 	local pathfinder = Pathfinder(tile1, tile2)
 	pathfinder:setMode(mode)
 	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
 	pathfinder:setElectrified(electrified == true)
-	return pathfinder:findRoute()
+	return pathfinder
 end
 
 ---Sets the given route: reserves all tracks, sets all switches and displays a clear signal on the semaphores, itinerary by itinerary.
@@ -316,11 +328,12 @@ end
 ---@param mode PathMode The mode of the dispatching: whether to display a train or a shunting signal.
 ---@param head TrainHead? Where the front of the train is, if the train is on the first tile's track. Restricts the start of the path like in `:pathfind()`.
 ---@param allowReverse boolean? If the direction of the train is known, whether it can start backwards.
+---@param electrified boolean? Whether the train takes its power from the overhead line, so that the path goes only over electrified tracks.
 ---@return boolean
-function Schematic:doesPathExist(tiles, mode, head, allowReverse)
+function Schematic:doesPathExist(tiles, mode, head, allowReverse, electrified)
 	self:say(string.format("Checking whether path exists between the following tiles: %s", _StrTileList(tiles)))
-	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head then
-		-- Try a more general example by using the index.
+	if #tiles == 2 and tiles[1].warpID and tiles[2].warpID and not head and not electrified then
+		-- Try a more general example by using the index, which does not know the electrification.
 		local routingInfo = self.index:getRoutingInfo(tiles[1].warpID, tiles[2].warpID)
 		local result = routingInfo and routingInfo.traversable or false
 		self:say(string.format("The answer is: %s!", result and "yes" or "no"))
@@ -333,7 +346,7 @@ function Schematic:doesPathExist(tiles, mode, head, allowReverse)
 		local tile2 = tiles[i + 1]
 		-- The direction of the train matters only where it is now.
 		local startHead = i == 1 and head or nil
-		if not self:canReach(tile1.trackID, tile2.trackID, mode, true, startHead, allowReverse) then
+		if not self:canReach(tile1.trackID, tile2.trackID, mode, true, startHead, allowReverse, electrified) then
 			self:say(string.format("No path found between %s and %s! The answer is: no!", tile1:getLocation(), tile2:getLocation()))
 			return false
 		end

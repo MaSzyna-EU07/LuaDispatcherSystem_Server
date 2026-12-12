@@ -404,7 +404,13 @@ function Parking:planBack()
 	else
 		return
 	end
-	local canLead = changeDirection and _Obj.trainTracker:canReverse(self.timetableID) or _Obj.trainTracker:canLead(self.timetableID)
+	-- Not with `and`/`or`: a train which cannot be driven the other way (`false`) would be taken for one which can lead.
+	local canLead
+	if changeDirection then
+		canLead = _Obj.trainTracker:canReverse(self.timetableID)
+	else
+		canLead = _Obj.trainTracker:canLead(self.timetableID)
+	end
 	local cabChange = changeDirection and _Obj.trainTracker:getCabChangeTime(self.timetableID) or 0
 	-- A train parked from the platform keeps the time it has been told.
 	local backAt = self.plannedBackAt or Parking.getBackAt(assert(self.departure), canLead == false, cabChange)
@@ -558,16 +564,19 @@ function Parking:goBack()
 	self:say(self.fromStart and Message("parking.startGoing") or Message("parking.back", {track = self.trackID}))
 end
 
----Ends the parking with the train back at the platform, and a train which cannot be driven from its front end gets its locomotive run around it.
+---Ends the parking with the train back at the platform, and gets the locomotive run around the train (see `Objects:updateParkings()`) if its timetable
+---has the mark of the run-around at the station, as decided when the timetable has been issued (see `ReturnTimetables:issue()`): its driver uncouples
+---the locomotive at the W4 then, also when it leads the train there, e.g. back from a parking track behind it. A train which cannot be driven
+---from its front end gets it too: without the mark, the client is told why it cannot be done (see `Objects:startRunAround()`).
 ---The driver is not told anything: having gone there as a shunting move, they drive as a train from the W4 of the station on, and wait there
 ---for the departure (see `Track.SHUNTING_START_SPEED`), while a command now would stop the train short of the W4, as it may still be moving.
 ---@private
 function Parking:arriveBack()
 	self.state = "done"
 	self:say(Message(self.fromStart and "parking.startDone" or "parking.done"), NotificationColor.GREEN)
-	if _Obj.trainTracker:canLead(self.timetableID) == false then
-		self.runAroundNeeded = true
-	end
+	local timetable = _Obj:getTimetable(self.timetableID)
+	local marked = timetable ~= nil and timetable:hasRunAroundAt(timetable.currentStation)
+	self.runAroundNeeded = marked or _Obj.trainTracker:canLead(self.timetableID) == false
 end
 
 ---Stops the parking, e.g. when its train is gone. The routes which have been set stay.
