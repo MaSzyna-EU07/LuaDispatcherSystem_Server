@@ -27,8 +27,8 @@ for id, t in pairs(semaphoreTiles) do
 end
 local index = SchematicIndex(schematic)
 index.tracks = {
-	A = {semaphores = {{id = "S1"}}},
-	D = {semaphores = {}, trainTarget = schematic:assertGetTile(9, 1)},
+	A = {semaphoreIDs = {"S1"}},
+	D = {semaphoreIDs = {}, trainTarget = schematic:assertGetTile(9, 1)},
 }
 index.semaphores = {S1 = semaphoreTiles.S1, S2 = semaphoreTiles.S2, S3 = semaphoreTiles.S3}
 schematic.index = index

@@ -33,7 +33,7 @@ for i, name in ipairs(_Obj:getSchematicList()) do
 	w("SCHEMATIC", name, tostring(index.hasControllableSemaphores))
 	for j, trackID in ipairs(_Utils.tableGetSortedKeys(index.tracks)) do
 		local d = index.tracks[trackID]
-		w(" track", trackID, ids(d.tiles, loc), "train=" .. loc(d.trainTarget), "shunt=" .. loc(d.shuntTarget), "station=" .. tostring(d.stationID), "sem=" .. ids(d.semaphores, id))
+		w(" track", trackID, ids(d.tiles, loc), "train=" .. loc(d.trainTarget), "shunt=" .. loc(d.shuntTarget), "station=" .. tostring(d.stationID), "sem=" .. ids(d.semaphoreIDs))
 	end
 	for j, kind in ipairs({"switches", "semaphores", "exits"}) do
 		for k, objID in ipairs(_Utils.tableGetSortedKeys(index[kind])) do
@@ -68,7 +68,7 @@ for i, name in ipairs(_Obj:getSchematicList()) do
 	end
 	for j, blockadeID in ipairs(_Utils.tableGetSortedKeys(index.blockades)) do
 		local d = index.blockades[blockadeID]
-		w(" blockade", blockadeID, ids(d.tracks, id), ids(d.semaphores, id), ids(d.semaphoresN, id))
+		w(" blockade", blockadeID, ids(d.tracks), ids(d.semaphores), ids(d.semaphoresN))
 	end
 end
 for i, blockadeID in ipairs(_Obj:getBlockadeList()) do

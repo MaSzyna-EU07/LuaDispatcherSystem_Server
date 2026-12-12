@@ -55,6 +55,39 @@ function Objects:new()
 	self.circulations = Circulations()
 end
 
+---Registers the devices drawn on the given schematic (see `SchematicIndex`): its tracks and switches, if they are not registered yet,
+---and its semaphores, whose data is set again if they are, as it may have changed in the editor.
+---@param index SchematicIndex The index of the schematic.
+function Objects:registerSchematic(index)
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(index.tracks)) do
+		if not self:getTrack(trackID) then
+			self:addTrack(trackID)
+		end
+	end
+	for i, switchID in ipairs(_Utils.tableGetSortedKeys(index.switches)) do
+		if not self:getSwitch(switchID) then
+			self:addSwitch(switchID)
+		end
+	end
+	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(index.semaphores)) do
+		local tile = index.semaphores[semaphoreID]
+		local data = {
+			shape = tile.semaphoreShape,
+			type = tile.semaphoreType,
+			next = tile.semaphoreNext,
+			fourPhase = tile.semaphoreFourPhase,
+			shortSpeed = tile.semaphoreShortSpeed,
+			repeaters = tile.semaphoreRepeaters,
+		}
+		local semaphore = self:getSemaphore(semaphoreID)
+		if semaphore then
+			semaphore:setData(data)
+		else
+			self:addSemaphore(semaphoreID, data)
+		end
+	end
+end
+
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
 ---Returns the created object.
 ---@param id string The schematic ID (shortcut).

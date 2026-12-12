@@ -15,6 +15,7 @@ _API = setmetatable({eventExists = function() return true end}, {__index = funct
 local Switch = require("lua.Switch")
 local TileGrid = require("lua.core.TileGrid")
 local Semaphore = require("lua.Semaphore")
+local Schematic = require("lua.Schematic")
 
 local switches, semaphores = {}, {}
 _Obj = {
@@ -55,7 +56,8 @@ local function nextOfA(ids, semaphoreIDs, switchState, switchFlip)
 		if schematic:getTile(x, 1).switchID then schematic:getTile(x, 1).switchFlip = switchFlip == true end
 	end
 	semaphores.A:setData({})
-	index:generateSemaphoreNextDefaults()
+	-- Only the index of the schematic is used.
+	Schematic.generateSemaphoreNextDefaults({index = index} --[[@as Schematic]])
 	return semaphores.A.nextDefault
 end
 

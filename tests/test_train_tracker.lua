@@ -29,9 +29,9 @@ sE.semaphoreID, sE.semaphoreAllowTrain = "S_E", true
 local index = SchematicIndex(schematic)
 index:generateBoundaries()
 index.tracks = {
-	A = {semaphores = {}, trainTarget = schematic:assertGetTile(1, 1), stationID = "X"},
-	B = {semaphores = {{id = "S_W"}, {id = "S_E"}}, stationID = "X"},
-	C = {semaphores = {}, trainTarget = schematic:assertGetTile(9, 1)},
+	A = {semaphoreIDs = {}, trainTarget = schematic:assertGetTile(1, 1), stationID = "X"},
+	B = {semaphoreIDs = {"S_W", "S_E"}, stationID = "X"},
+	C = {semaphoreIDs = {}, trainTarget = schematic:assertGetTile(9, 1)},
 }
 index.semaphores = {S_W = sW, S_E = sE}
 schematic.index = index

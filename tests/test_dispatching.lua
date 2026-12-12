@@ -111,8 +111,8 @@ local function buildSchematic(semaphoreType)
 	local target = schematic:assertGetTile(3, 8)
 	schematic.index = {
 		getTrack = function(_, id)
-			if id == "t1" then return {semaphores = {{id = "S1"}}} end
-			if id == "t2" then return {semaphores = {}, trainTarget = target, shuntTarget = target} end
+			if id == "t1" then return {semaphoreIDs = {"S1"}} end
+			if id == "t2" then return {semaphoreIDs = {}, trainTarget = target, shuntTarget = target} end
 		end,
 		getSemaphore = function(_, id) return id == "S1" and sem or nil end,
 	}

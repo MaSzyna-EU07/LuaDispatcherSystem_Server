@@ -47,8 +47,8 @@ T.test("a mirror is neither registered nor a start or entrance semaphore", funct
 	local station, line = load({"ST", "LN"})
 	assert(line.index:getSemaphore("S_A") == nil)
 	for trackID, info in pairs(line.index.tracks) do
-		for _, semaphore in ipairs(info.semaphores) do
-			assert(semaphore.id ~= "s_a" and semaphore.id ~= "S_A", "mirror on track " .. trackID)
+		for _, semaphoreID in ipairs(info.semaphoreIDs) do
+			assert(semaphoreID ~= "s_a" and semaphoreID ~= "S_A", "mirror on track " .. trackID)
 		end
 	end
 	for exitID, semaphoreID in pairs(line.index.exitsToEntranceSemaphores) do

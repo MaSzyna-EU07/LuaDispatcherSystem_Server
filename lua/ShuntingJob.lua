@@ -141,8 +141,8 @@ function ShuntingJob.getStarts(schematic, trackID, head)
 	if ahead then
 		table.insert(starts, {tile = ahead, ahead = true})
 	end
-	for i, semaphore in ipairs(trackInfo.semaphores) do
-		local tile = schematic.index:getSemaphore(semaphore.id)
+	for i, semaphoreID in ipairs(trackInfo.semaphoreIDs) do
+		local tile = schematic.index:getSemaphore(semaphoreID)
 		if tile and tile ~= ahead then
 			table.insert(starts, {tile = tile, ahead = false})
 		end

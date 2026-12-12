@@ -3,7 +3,6 @@ local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
 local Severity = require("lua.core.Utils.LogSeverity")
-local Speed = require("lua.core.Enums.Speed")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 
 ---Represents an index of a station schematic. Indexes a schematic, registers objects
@@ -33,7 +32,8 @@ end
 function SchematicIndex:new(schematic)
 	self.schematic = schematic
 	---The parking track flag and its carrier come from any tile of the track (see `Tile.parkingTrack`).
-	---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphores: Semaphore[], stationID: string?, tiles: Tile[], length: number?, parking: boolean?, carrier: string?}
+	---`semaphoreIDs` are the semaphores guarding the track, which stand at its ends facing away from it.
+	---@alias TrackIndexData {trainTarget: Tile?, shuntTarget: Tile?, semaphoreIDs: string[], stationID: string?, tiles: Tile[], length: number?, parking: boolean?, carrier: string?}
 	---@type table<string, TrackIndexData>
 	self.tracks = {}
 	---@type table<string, Tile>
@@ -46,7 +46,8 @@ function SchematicIndex:new(schematic)
 	---without one are not, as they may only take the user to another schematic when clicked.
 	---@type Tile[]
 	self.endsWithoutID = {}
-	---@alias BlockadeIndexData {tracks: Track[], semaphores: Semaphore[], semaphoresN: Semaphore[]}
+	---The blockades starting on this schematic, by their IDs, see `:findBlockades()`: the IDs of their tracks and of the semaphores of both directions.
+	---@alias BlockadeIndexData {tracks: string[], semaphores: string[], semaphoresN: string[]}
 	---@type table<string, BlockadeIndexData>
 	self.blockades = {}
 	---@alias StationIndexData {tracks: table<string, Tile>, platforms: table<string, string>}
@@ -88,28 +89,17 @@ function SchematicIndex:new(schematic)
 	self.hasControllableSemaphores = false
 end
 
----Registers a switch into this index and also attempts to add it to the device list.
----@private
----@param id string The switch ID.
----@param tile Tile The tile associated with this switch.
-function SchematicIndex:registerSwitch(id, tile)
-	self.switches[id] = tile
-	if not _Obj:getSwitch(id) then
-		_Obj:addSwitch(id)
-	end
-end
-
 ---Returns the data of the given track in this index, adding it if it is not there yet.
 ---@private
 ---@param trackID string The track ID.
 ---@return TrackIndexData
 function SchematicIndex:getTrackData(trackID)
-	local trackData = self.tracks[trackID] or {semaphores = {}, tiles = {}}
+	local trackData = self.tracks[trackID] or {semaphoreIDs = {}, tiles = {}}
 	self.tracks[trackID] = trackData
 	return trackData
 end
 
----Indexes the schematic and registers any found objects, if the simulator still accepts that.
+---Indexes the schematic. Only finds what is drawn on it: the devices are registered by the server (see `Objects:registerSchematic()`).
 function SchematicIndex:generateIndex()
 	self.schematic:forEachTile(function(tile)
 		self:indexTrack(tile)
@@ -125,7 +115,7 @@ function SchematicIndex:generateIndex()
 	self:generateRoutingInfo()
 end
 
----Adds the given tile to the data of its track, if it has one, and registers the track.
+---Adds the given tile to the data of its track, if it has one.
 ---@private
 ---@param tile Tile The tile.
 function SchematicIndex:indexTrack(tile)
@@ -141,12 +131,9 @@ function SchematicIndex:indexTrack(tile)
 	trackData.parking = tile.parkingTrack or trackData.parking
 	trackData.carrier = tile.parkingCarrier or trackData.carrier
 	trackData.stationID = tile.stationName or trackData.stationID
-	if not _Obj:getTrack(tile.trackID) then
-		_Obj:addTrack(tile.trackID)
-	end
 end
 
----Registers the switch of the given tile, if it has one. A double switch consists of the `ab` and `cd` switches.
+---Indexes the switch of the given tile, if it has one. A double switch consists of the `ab` and `cd` switches.
 ---@private
 ---@param tile Tile The tile.
 function SchematicIndex:indexSwitch(tile)
@@ -154,15 +141,15 @@ function SchematicIndex:indexSwitch(tile)
 		return
 	end
 	if tile:isDoubleSwitch() then
-		self:registerSwitch(tile.switchID .. "ab", tile)
-		self:registerSwitch(tile.switchID .. "cd", tile)
+		self.switches[tile.switchID .. "ab"] = tile
+		self.switches[tile.switchID .. "cd"] = tile
 	else
-		self:registerSwitch(tile.switchID, tile)
+		self.switches[tile.switchID] = tile
 	end
 end
 
----Registers the semaphore of the given tile, if it has one, and adds it to the track behind it.
----A mirror of a semaphore (e.g. a station entrance semaphore shown on a line) is not registered:
+---Indexes the semaphore of the given tile, if it has one, and adds it to the track behind it.
+---A mirror of a semaphore (e.g. a station entrance semaphore shown on a line) is not indexed:
 ---no route can be set from it, and the semaphore itself belongs to the schematic with its real tile.
 ---@private
 ---@param tile Tile The tile.
@@ -172,24 +159,10 @@ function SchematicIndex:indexSemaphore(tile)
 	end
 	self.hasControllableSemaphores = self.hasControllableSemaphores or tile:isSemaphoreControllable()
 	self.semaphores[tile.semaphoreID] = tile
-	local data = {
-		shape = tile.semaphoreShape,
-		type = tile.semaphoreType,
-		next = tile.semaphoreNext,
-		fourPhase = tile.semaphoreFourPhase,
-		shortSpeed = tile.semaphoreShortSpeed,
-		repeaters = tile.semaphoreRepeaters,
-	}
-	local semaphore = _Obj:getSemaphore(tile.semaphoreID)
-	if semaphore then
-		semaphore:setData(data)
-	else
-		semaphore = _Obj:addSemaphore(tile.semaphoreID, data)
-	end
 	-- Check if the tile behind exists and assign the semaphore to its track.
 	local prevTrackID = tile:getSemaphorePrevTrackID()
 	if prevTrackID then
-		table.insert(self:getTrackData(prevTrackID).semaphores, semaphore)
+		table.insert(self:getTrackData(prevTrackID).semaphoreIDs, tile.semaphoreID)
 	end
 end
 
@@ -495,47 +468,14 @@ function SchematicIndex:countSemaphoresToExit(tile, dir)
 	end
 end
 
----Goes through all indexed uncontrollable semaphores, and if they have no next default semaphore/speed in their data,
----attempts to fill this in with the semaphore physically behind.
----The scan can go through other schematics, so the semaphores filled in before are scanned again, e.g. after another schematic has been reloaded.
----
----This works only if the given semaphore is guaranteed to have the same next semaphore, no matter the route.
----If there's a diverging route between the two semaphores, the next semaphore is ambiguous and the next default semaphore field will stay empty.
----
----Typically, this only affects blockade semaphores.
----The reason why we're not doing this in the blockade itself is that the station entrance semaphores are not considered part of the blockade.
-function SchematicIndex:generateSemaphoreNextDefaults()
-	_Log.write("Generating next semaphore defaults...", Severity.DEBUG)
-	-- In the order of the IDs, so that the log is the same each time.
-	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.semaphores)) do
-		local tile = self.semaphores[semaphoreID]
-		local semaphore = _Obj:assertGetSemaphore(semaphoreID)
-		if not tile:isSemaphoreControllable() and semaphore.nextFromData == nil then
-			_Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO)
-			-- Scan for the next semaphore. The switches are passed in their "+" (normal) position: on lines, these are the switches
-			-- of sidings within the block sections, locked in the position leading along the line.
-			local follower = TrackFollower(tile, assert(tile:getSemaphoreDirection()))
-			follower:setSwitchPolicy(TrackFollowerSwitchPolicy.PLUS)
-			follower:stepUntil(function(stepTile) return stepTile:isSemaphore() and stepTile:getSemaphoreDirection() == follower.direction end)
-			local found = follower:getTile()
-			if found ~= tile and found.semaphoreID and found:isSemaphore() and found:getSemaphoreDirection() == follower.direction then
-				_Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, found.semaphoreID), Severity.INFO)
-				semaphore:setNextDefault(found.semaphoreID)
-			elseif found:isBuffer() then
-				_Log.write(string.format("Semaphore `%s` leads to a buffer at %s, its next speed is stop", semaphoreID, found:getLocation()), Severity.INFO)
-				semaphore:setNextDefault(Speed.STOP)
-			else
-				-- The next semaphore is not known, so the safe assumption is that it displays a stop signal.
-				_Log.write(string.format("No next semaphore found for `%s`: the scan stopped at %s. It will assume the next one displays a stop signal. Set its next semaphore in the editor if needed.", semaphoreID, found:getLocation()), Severity.ERROR)
-				semaphore:setNextDefault(Speed.STOP)
-			end
-		end
-	end
-end
-
----Generates blockades which start on this schematic.
-function SchematicIndex:generateBlockades()
+---Finds the blockades which start on this schematic (see `Tile:isBlockadeGenerator()`), and keeps the valid ones in `blockades`.
+---Returns their IDs, in the order their generators have been found. As a blockade may go on through other schematics, this is done
+---when all of them have been loaded, see `Schematic:generateBlockades()`.
+---@return string[]
+function SchematicIndex:findBlockades()
 	_Log.write("Generating blockades...", Severity.DEBUG)
+	self.blockades = {}
+	local ids = {}
 	self.schematic:forEachTile(function(tile)
 		if tile.blockadeID and tile:isBlockadeGenerator() then
 			_Log.write(string.format("Blockade start found: %s (%s)", tile.blockadeID, self.schematic.name), Severity.INFO)
@@ -544,10 +484,12 @@ function SchematicIndex:generateBlockades()
 			if problem then
 				_Log.write(string.format("Blockade `%s` invalid: %s", tile.blockadeID, problem), Severity.FAIL)
 			else
-				self:createBlockade(tile.blockadeID, blockadeData)
+				self.blockades[tile.blockadeID] = blockadeData
+				table.insert(ids, tile.blockadeID)
 			end
 		end
 	end)
+	return ids
 end
 
 ---Goes along the track from the given blockade generator up to the first controlled semaphore,
@@ -564,13 +506,13 @@ function SchematicIndex:scanBlockade(tile)
 		local scanTile = follower.tile
 		_Log.write(string.format("Traversing: %s", scanTile:getLocation()), Severity.INFO)
 		if scanTile.trackID then
-			table.insert(blockadeData.tracks, _Obj:assertGetTrack(scanTile.trackID))
+			table.insert(blockadeData.tracks, scanTile.trackID)
 		end
 		if scanTile.semaphoreID then
 			if scanTile:getSemaphoreDirection() == follower.direction then
-				table.insert(blockadeData.semaphores, _Obj:assertGetSemaphore(scanTile.semaphoreID))
+				table.insert(blockadeData.semaphores, scanTile.semaphoreID)
 			else
-				table.insert(blockadeData.semaphoresN, _Obj:assertGetSemaphore(scanTile.semaphoreID))
+				table.insert(blockadeData.semaphoresN, scanTile.semaphoreID)
 			end
 		end
 		if not follower:step() then
@@ -597,21 +539,6 @@ function SchematicIndex.getBlockadeProblem(blockadeData)
 	elseif #blockadeData.semaphoresN > 0 and #blockadeData.semaphoresN ~= #blockadeData.tracks - 1 then
 		return string.format("Number of semaphores-N (%s) does neither equal 0 nor match number of tracks (%s) minus 1!", #blockadeData.semaphoresN, #blockadeData.tracks)
 	end
-end
-
----Creates the blockade with the given ID from the given tracks and semaphores, and adds it to this index.
----@private
----@param id string The blockade ID.
----@param blockadeData BlockadeIndexData The tracks and the semaphores found by `:scanBlockade()`.
-function SchematicIndex:createBlockade(id, blockadeData)
-	self.blockades[id] = blockadeData
-	---@type BlockadeData
-	local finalBlockadeData = {type = "sbl", bidirectional = #blockadeData.semaphoresN > 0, blocks = {}}
-	for i, track in ipairs(blockadeData.tracks) do
-		table.insert(finalBlockadeData.blocks, {track = track, semaphore = blockadeData.semaphores[i - 1], semaphoreN = blockadeData.semaphoresN[i]})
-	end
-	_Obj:addBlockade(id, finalBlockadeData)
-	_Obj:getBlockade(id):init()
 end
 
 ---Finds the places where two different tracks meet: neighboring tiles connected by a track, with different track IDs.
@@ -751,6 +678,13 @@ function SchematicIndex:getTileLocation(tile)
 	return tile and tile:getLocation() or "none"
 end
 
+---Returns the given IDs as they are written in the log, e.g. `A, B`, or `none` if there are none.
+---@param ids string[] The IDs.
+---@return string
+local function idList(ids)
+	return #ids > 0 and table.concat(ids, ", ") or "none"
+end
+
 ---Prints the index contents to the log.
 function SchematicIndex:print()
 	_Log.write(string.format("Schematic index for station %s:", self.schematic.name), Severity.INFO)
@@ -759,7 +693,7 @@ function SchematicIndex:print()
 		local data = self.tracks[id]
 		local trainLocation = self:getTileLocation(data.trainTarget)
 		local shuntLocation = self:getTileLocation(data.shuntTarget)
-		local semaphoreList = _StrSemaphoreList(data.semaphores)
+		local semaphoreList = idList(data.semaphoreIDs)
 		local stationID = data.stationID
 		_Log.write(string.format("  - %s: P -> %s, M -> %s, semaphores: %s, station: %s", id, trainLocation, shuntLocation, semaphoreList, stationID), Severity.INFO)
 	end
@@ -779,9 +713,9 @@ function SchematicIndex:print()
 	for i, id in ipairs(_Utils.tableGetSortedKeys(self.blockades)) do
 		local data = self.blockades[id]
 		_Log.write(string.format("  - %s:", id), Severity.INFO)
-		_Log.write(string.format("    - tracks: %s", _StrTrackList(data.tracks)), Severity.INFO)
-		_Log.write(string.format("    - semaphores: %s", _StrSemaphoreList(data.semaphores)), Severity.INFO)
-		_Log.write(string.format("    - semaphores-N: %s", _StrSemaphoreList(data.semaphoresN)), Severity.INFO)
+		_Log.write(string.format("    - tracks: %s", idList(data.tracks)), Severity.INFO)
+		_Log.write(string.format("    - semaphores: %s", idList(data.semaphores)), Severity.INFO)
+		_Log.write(string.format("    - semaphores-N: %s", idList(data.semaphoresN)), Severity.INFO)
 	end
 	_Log.write("- Stations:", Severity.INFO)
 	for i, id in ipairs(_Utils.tableGetSortedKeys(self.stations)) do

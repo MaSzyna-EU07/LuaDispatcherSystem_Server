@@ -3,6 +3,8 @@ local SchematicIndex = require("lua.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
+local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
+local Speed = require("lua.core.Enums.Speed")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
@@ -34,6 +36,7 @@ function Schematic:reload(data)
 	self.index = SchematicIndex(self)
 	self.dispatcher:forgetTrains()
 	self.index:generateIndex()
+	_Obj:registerSchematic(self.index)
 	self.index:print()
 	self:say("Schematic reloaded!", Severity.SUCCESS)
 	_Com:notify(Message("schematic.reloaded", {schematic = self.shortcut}))
@@ -55,15 +58,61 @@ function Schematic:getExitTile(exitID)
 	return self.index:getExit(exitID)
 end
 
----Fills in default next semaphore pointers based on the schematic layout.
----@see SchematicIndex.generateSemaphoreNextDefaults
+---Goes through the uncontrollable semaphores of this schematic, and if they have no next default semaphore/speed in their data,
+---attempts to fill this in with the semaphore physically behind.
+---The scan can go through other schematics, so the semaphores filled in before are scanned again, e.g. after another schematic has been reloaded.
+---
+---This works only if the given semaphore is guaranteed to have the same next semaphore, no matter the route.
+---If there's a diverging route between the two semaphores, the next semaphore is ambiguous and the next default semaphore field will stay empty.
+---
+---Typically, this only affects blockade semaphores.
+---The reason why we're not doing this in the blockade itself is that the station entrance semaphores are not considered part of the blockade.
 function Schematic:generateSemaphoreNextDefaults()
-	self.index:generateSemaphoreNextDefaults()
+	_Log.write("Generating next semaphore defaults...", Severity.DEBUG)
+	-- In the order of the IDs, so that the log is the same each time.
+	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.index.semaphores)) do
+		local tile = self.index.semaphores[semaphoreID]
+		local semaphore = _Obj:assertGetSemaphore(semaphoreID)
+		if not tile:isSemaphoreControllable() and semaphore.nextFromData == nil then
+			_Log.write(string.format("Looking for an automatically assigned next semaphore for semaphore `%s`", semaphoreID), Severity.INFO)
+			-- Scan for the next semaphore. The switches are passed in their "+" (normal) position: on lines, these are the switches
+			-- of sidings within the block sections, locked in the position leading along the line.
+			local follower = TrackFollower(tile, assert(tile:getSemaphoreDirection()))
+			follower:setSwitchPolicy(TrackFollowerSwitchPolicy.PLUS)
+			follower:stepUntil(function(stepTile) return stepTile:isSemaphore() and stepTile:getSemaphoreDirection() == follower.direction end)
+			local found = follower:getTile()
+			if found ~= tile and found.semaphoreID and found:isSemaphore() and found:getSemaphoreDirection() == follower.direction then
+				_Log.write(string.format("Found next semaphore for `%s` -> `%s`", semaphoreID, found.semaphoreID), Severity.INFO)
+				semaphore:setNextDefault(found.semaphoreID)
+			elseif found:isBuffer() then
+				_Log.write(string.format("Semaphore `%s` leads to a buffer at %s, its next speed is stop", semaphoreID, found:getLocation()), Severity.INFO)
+				semaphore:setNextDefault(Speed.STOP)
+			else
+				-- The next semaphore is not known, so the safe assumption is that it displays a stop signal.
+				_Log.write(string.format("No next semaphore found for `%s`: the scan stopped at %s. It will assume the next one displays a stop signal. Set its next semaphore in the editor if needed.", semaphoreID, found:getLocation()), Severity.ERROR)
+				semaphore:setNextDefault(Speed.STOP)
+			end
+		end
+	end
 end
 
----Generates blockades originating on this schematic.
+---Creates the blockades which start on this schematic, found by `SchematicIndex:findBlockades()`, from their tracks and semaphores.
 function Schematic:generateBlockades()
-	self.index:generateBlockades()
+	for i, id in ipairs(self.index:findBlockades()) do
+		local blockadeData = self.index.blockades[id]
+		---@type BlockadeData
+		local data = {type = "sbl", bidirectional = #blockadeData.semaphoresN > 0, blocks = {}}
+		for j, trackID in ipairs(blockadeData.tracks) do
+			local semaphore, semaphoreN = blockadeData.semaphores[j - 1], blockadeData.semaphoresN[j]
+			table.insert(data.blocks, {
+				track = _Obj:assertGetTrack(trackID),
+				semaphore = semaphore and _Obj:assertGetSemaphore(semaphore),
+				semaphoreN = semaphoreN and _Obj:assertGetSemaphore(semaphoreN),
+			})
+		end
+		_Obj:addBlockade(id, data)
+		_Obj:assertGetBlockade(id):init()
+	end
 end
 
 ---Attempts to pathfind between two given tracks on this schematic with the given path mode.
@@ -158,8 +207,8 @@ end
 ---@return Tile[]
 function Schematic:getPathStartTiles(trackInfo, mode)
 	local tiles = {}
-	for i, semaphore in ipairs(trackInfo.semaphores) do
-		local tile = self.index:getSemaphore(semaphore.id)
+	for i, semaphoreID in ipairs(trackInfo.semaphoreIDs) do
+		local tile = self.index:getSemaphore(semaphoreID)
 		if tile and tile:isSemaphore() and (mode == PathMode.SHUNT or tile.semaphoreType ~= SemaphoreType.TM) then
 			table.insert(tiles, tile)
 		end
@@ -206,8 +255,8 @@ end
 ---@return Tile?
 function Schematic:getSemaphoreTileAhead(trackInfo, head)
 	local guarding = {}
-	for i, semaphore in ipairs(trackInfo.semaphores) do
-		guarding[semaphore.id] = true
+	for i, semaphoreID in ipairs(trackInfo.semaphoreIDs) do
+		guarding[semaphoreID] = true
 	end
 	local tile = assert(head.tile, "The direction of the train must be known")
 	local dir = assert(head.dir, "The direction of the train must be known")
