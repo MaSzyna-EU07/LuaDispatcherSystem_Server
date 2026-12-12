@@ -18,7 +18,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local Overtaking = require("lua.Overtaking")
 local TrainWays = require("lua.TrainWays")
 
@@ -102,7 +102,7 @@ local function setup(fastSpeed, fastCategory)
 	for _, data in ipairs({lineWest, lineWest2, station, lineEast, final}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	_Obj:addTimetable("TMS1", {stations = {{name = "Origin", speed = 70}, {name = "Fin", travelTime = 30}}}, "10:00")
 	_Obj:addTimetable("EIC1", {category = fastCategory or "EIC", stations = {{name = "Origin", speed = fastSpeed}, {name = "Fin", travelTime = 20}}}, "10:00")
 	notifications = {}

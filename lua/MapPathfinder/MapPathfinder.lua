@@ -1,7 +1,7 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
-local SchematicIndex = require("lua.SchematicIndex")
+local SchematicIndex = require("lua.core.SchematicIndex")
 local SearchQueue = require("lua.core.Pathfinder.SearchQueue")
 
 -- The cost of a way is the time the train needs to go it, in seconds: the fastest way is taken, see `MapPathfinder:getPassingTime()`.

@@ -19,7 +19,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 -- The train goes east: line LW, station ST, line LE, and the final station FIN.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
@@ -82,7 +82,7 @@ local function setup(exitTrackID, destination)
 	for _, data in ipairs({lineWest, stationData(exitTrackID), lineEast, final}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	_Obj:addTimetable("R1", {stations = {{name = "Origin", speed = 80}, {name = destination or "Fin", travelTime = 20}}}, "10:00")
 	_Obj.trainTracker.heads.R1 = {track = "L3", from = "L2"}
 	notifications = {}

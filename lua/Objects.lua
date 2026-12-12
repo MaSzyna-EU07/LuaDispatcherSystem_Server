@@ -256,6 +256,16 @@ function Objects:getSchematicList()
 	return self.schematics:getList()
 end
 
+---Returns the schematics, in the order of their IDs (see `:getSchematicList()`).
+---@return Schematic[]
+function Objects:getSchematics()
+	local schematics = {}
+	for i, name in ipairs(self:getSchematicList()) do
+		table.insert(schematics, self:assertGetSchematic(name))
+	end
+	return schematics
+end
+
 ---Returns a list of timetable IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getTimetableList()

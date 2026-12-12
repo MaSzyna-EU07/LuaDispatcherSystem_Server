@@ -10,7 +10,7 @@ local Time = require("lua.core.Time")
 local json = require("lua.core.json")
 local ProjectMigration = require("lua.core.ProjectMigration")
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 local world = {}
 
@@ -55,7 +55,7 @@ function world.loadProject(path, generateLinks)
 		local schematic = _Obj:getSchematic(data.shortcut) or _Obj:addSchematic(data.shortcut)
 		schematic:reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	if generateLinks then
 		for i, name in ipairs(_Obj:getSchematicList()) do
 			_Obj:getSchematic(name):generateSemaphoreNextDefaults()

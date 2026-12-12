@@ -9,7 +9,7 @@ local Time = require("lua.core.Time")
 local ProjectMigration = require("lua.core.ProjectMigration")
 local Communication = require("lua.Communication.Communication")
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local TileDatabase = require("lua.core.TileDatabase")
 local Severity = require("lua.core.Utils.LogSeverity")
 local SessionRecorder = require("lua.SessionRecorder")
@@ -82,7 +82,7 @@ function _CheckSimCircuits(schematicID)
 	local told = {}
 	for i, name in ipairs(schematicID and {schematicID} or _Obj:getSchematicList()) do
 		local tracks = {}
-		for j, trackID in ipairs(_MapIndex:findTracksWithoutSimCircuit(name)) do
+		for j, trackID in ipairs(_MapIndex:findTracksWithoutSimCircuit(_Obj:assertGetSchematic(name))) do
 			if not told[trackID] then
 				told[trackID] = true
 				table.insert(tracks, trackID)
@@ -128,7 +128,7 @@ function _LoadSchematics(schematicID)
 			end
 		end
 		-- The map index refers to the tiles of the schematics, so it is generated again after any of them has been reloaded.
-		_MapIndex:generate()
+		_MapIndex:generate(_Obj:getSchematics())
 		-- Blockades and the scans for the next semaphores can go through several schematics,
 		-- so they are generated again on all of them, also when only one schematic has been reloaded.
 		_GenerateSchematicLinks()

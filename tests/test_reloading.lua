@@ -19,7 +19,7 @@ end}
 _Com = T.noop()
 _API = setmetatable({trainGetName = function() return "none" end}, {__index = function() return function() end end})
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 -- Station ST1 with the generator of the blockade B, the line LN with the block semaphore L_1,
 -- and station ST2 with the entrance semaphore S2_A, which ends the blockade:

@@ -4,7 +4,7 @@ _TileDB = require("lua.core.TileDatabase")()
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 _CurrentTime = Time.hm(10, 0)
 _Ticks = 0
@@ -49,7 +49,7 @@ local function setup()
 	_Obj = Objects()
 	_MapIndex = MapIndex()
 	_Obj:addSchematic("ST"):reload(station)
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	_Ticks = 0
 end
 ---Returns a stand-in for a vehicle of the simulator: a table where the server takes a vehicle, which it only keeps and passes on.

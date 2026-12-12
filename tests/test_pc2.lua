@@ -18,7 +18,7 @@ _Com = setmetatable({}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local PathMode = require("lua.core.Enums.PathMode")
 local TrainLights = require("lua.TrainLights")
 
@@ -53,7 +53,7 @@ local function load(w24)
 	for _, data in ipairs({stationA(w24), stationB}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.findDriverVehicle = function() return driver end
 	commands = {}

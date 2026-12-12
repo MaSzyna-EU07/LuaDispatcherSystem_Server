@@ -20,7 +20,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-_MapIndex = require("lua.MapIndex")()
+_MapIndex = require("lua.core.MapIndex")()
 
 -- A station with the platform track T1 between the switches W1 and W2, and the track T2 next to it. TA and TX are behind the switches.
 --   y=1:                 /T2 ═ T2 ═ T2 ═ T2 ═ T2\
@@ -79,7 +79,7 @@ local function createStation(runAround, stopTime)
 	timetableTakers = {}
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	local timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
 		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},

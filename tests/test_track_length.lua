@@ -21,7 +21,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 -- The trains go east: line LW, station ST, line LE.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
@@ -80,7 +80,7 @@ local function setup(length1, length2, trainLength, stops)
 	for _, data in ipairs({lineWest, station, lineEast}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	-- Only what the plan of the train tells, not the reloaded schematics.
 	notifications = {}
 	local stations = {{name = "Origin", speed = 160}}
@@ -118,14 +118,13 @@ end)
 
 T.test("the tracks of a schematic without an isolated circuit in the simulator are found, if it tells it", function()
 	setup(350, nil, nil, false)
-	assert(#_MapIndex:findTracksWithoutSimCircuit("ST") == 0, "the simulator does not tell it")
+	assert(#_MapIndex:findTracksWithoutSimCircuit(_Obj:assertGetSchematic("ST")) == 0, "the simulator does not tell it")
 	simLengths = {sa = 100, tw1 = 50, t1w = 20, t1 = 999, tw2 = 50, tx = 80, ts = 60}
 	setup(350, nil, nil, false)
-	local missing = _MapIndex:findTracksWithoutSimCircuit("ST")
+	local missing = _MapIndex:findTracksWithoutSimCircuit(_Obj:assertGetSchematic("ST"))
 	assert(table.concat(missing, ",") == "T2", table.concat(missing, ","))
 	assert(_MapIndex:hasSimCircuit("T1") == true and _MapIndex:hasSimCircuit("T2") == false)
 	assert(_MapIndex:getTrackLength("T2") == nil)
-	assert(#_MapIndex:findTracksWithoutSimCircuit("XX") == 0, "no such schematic")
 	simLengths = nil
 end)
 

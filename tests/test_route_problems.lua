@@ -12,7 +12,7 @@ _Log = {write = function() end}
 _API = setmetatable({trainGetName = function(_, vehicle) return vehicle == "loco" and "ROJ1" or "none" end}, {__index = function() return function() end end})
 local com = require("lua.Communication.Communication")()
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local Protocol = require("lua.core.Protocol")
 
 local notifications, highlights = {}, {}

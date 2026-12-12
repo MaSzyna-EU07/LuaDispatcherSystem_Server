@@ -17,7 +17,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 
 -- The trains go east: line LW, station ST, line LE.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]
@@ -74,7 +74,7 @@ local function setup(through)
 	for _, data in ipairs({lineWest, station, lineEast}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	notifications = {}
 	local stations = {{name = "Origin", speed = 160}, {name = "Station", track = "1", travelTime = 5, stopTime = 1}, {name = "Fin", travelTime = 10}}
 	if through then

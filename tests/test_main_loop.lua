@@ -47,9 +47,10 @@ T.test("the client is told about the tracks without an isolated circuit in the s
 	local com, objects, mapIndex = _Com, _Obj, _MapIndex
 	local NotificationColor = require("lua.core.Enums.NotificationColor")
 	_Com = {notify = function(_, message, color) table.insert(notified, tostring(message) .. "|" .. (color == NotificationColor.ORANGE and "orange" or "?")) end}
-	_Obj = {getSchematicList = function() return {"A", "B", "C"} end}
+	local schematics = {A = {shortcut = "A"}, B = {shortcut = "B"}, C = {shortcut = "C"}}
+	_Obj = {getSchematicList = function() return {"A", "B", "C"} end, assertGetSchematic = function(_, name) return schematics[name] end}
 	local missing = {A = {"A_1", "L1"}, B = {"L1"}, C = {}}
-	_MapIndex = {findTracksWithoutSimCircuit = function(_, name) return missing[name] end}
+	_MapIndex = {findTracksWithoutSimCircuit = function(_, schematic) return missing[schematic.shortcut] end}
 	_CheckSimCircuits()
 	assert(#notified == 1 and notified[1]:find("^A: no isolated circuit of the scenery for A_1, L1") and notified[1]:find("|orange$"), table.concat(notified, "\n"))
 	-- Only the schematic reloaded.

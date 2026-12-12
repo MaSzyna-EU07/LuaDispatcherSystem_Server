@@ -14,7 +14,7 @@ _Log = {write = function(text, severity) table.insert(logs, {text = text, severi
 local Time = require("lua.core.Time")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local DispatcherTrain = require("lua.DispatcherTrain")
 local EntrySchedule = require("lua.EntrySchedule")
 

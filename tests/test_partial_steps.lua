@@ -6,7 +6,7 @@ local Time = require("lua.core.Time")
 _CurrentTime = Time.hm(10, 0)
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
-local SchematicIndex = require("lua.SchematicIndex")
+local SchematicIndex = require("lua.core.SchematicIndex")
 local DispatcherTrain = require("lua.DispatcherTrain")
 
 -- A straight line from left to right, x = 1..12. The train stands on A and goes to D.

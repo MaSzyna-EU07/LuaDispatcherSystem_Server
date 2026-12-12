@@ -6,7 +6,7 @@ _TileDB = require("lua.core.TileDatabase")()
 require("lua.main_utils")
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
-local SchematicIndex = require("lua.SchematicIndex")
+local SchematicIndex = require("lua.core.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local TrainTracker = require("lua.TrainTracker")
 local Track = require("lua.Track")
@@ -42,6 +42,7 @@ for _, id in ipairs({"S", "X", "L1", "L2"}) do
 end
 _Obj = {
 	getSchematicList = function() return {"LN", "ST"} end,
+	getSchematics = function() return {LN, ST} end,
 	getSchematic = function(_, id) return schematics[id] end,
 	assertGetSchematic = function(_, id) return assert(schematics[id]) end,
 	getTrack = function(_, id) return tracks[id] end,
@@ -50,8 +51,8 @@ _Obj = {
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end, canReadConsists = function() return false end, canReadCabs = function() return false end}
 _Log = {write = function() end}
-_MapIndex = require("lua.MapIndex")()
-_MapIndex:generate()
+_MapIndex = require("lua.core.MapIndex")()
+_MapIndex:generate(_Obj:getSchematics())
 
 T.test("boundaries through exits, in both directions", function()
 	local out = assert(ST.index:getBoundary("X", "L1"), "X -> L1")

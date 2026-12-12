@@ -1,5 +1,5 @@
 local TrainWays = require("lua.TrainWays")
-local SchematicIndex = require("lua.SchematicIndex")
+local SchematicIndex = require("lua.core.SchematicIndex")
 local Severity = require("lua.core.Utils.LogSeverity")
 
 ---Decides whether a slow train should wait on a side track of a station, so that a faster train behind it can pass it.

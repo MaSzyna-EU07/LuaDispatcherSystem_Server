@@ -16,7 +16,7 @@ _Com = setmetatable({}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local MapIndex = require("lua.MapIndex")
+local MapIndex = require("lua.core.MapIndex")
 local TrainWays = require("lua.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE.
@@ -72,7 +72,7 @@ local function setup(stops)
 	for _, data in ipairs({lineWest, station, lineEast}) do
 		_Obj:addSchematic(data.shortcut):reload(data)
 	end
-	_MapIndex:generate()
+	_MapIndex:generate(_Obj:getSchematics())
 	local stations = {{name = "Origin", speed = 160}}
 	if stops then
 		table.insert(stations, {name = "Station", track = "1", travelTime = 5, stopTime = 1})

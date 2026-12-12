@@ -1,5 +1,5 @@
 local TileGrid = require("lua.core.TileGrid")
-local SchematicIndex = require("lua.SchematicIndex")
+local SchematicIndex = require("lua.core.SchematicIndex")
 local Dispatcher = require("lua.Dispatcher")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
