@@ -80,7 +80,7 @@ function ReturnTimetables:planParking(timetable, next, track, runAround)
 		return nil
 	end
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
-	local plan = schematic and Parking.plan(schematic, track.id, timetable.id, next.carrier)
+	local plan = schematic and Parking.findPlan(schematic, track.id, timetable.id, next.carrier)
 	if not plan then
 		_Log.write(string.format("Train %s is not parked during its layover: no parking track can take it", timetable.id), Severity.INFO)
 		return nil
@@ -178,6 +178,17 @@ function ReturnTimetables.getStartTime(timetable, turnaround)
 	return time
 end
 
+---Tells the client that the train of the given finished timetable has taken its next one, and forgets the train by the finished one,
+---as it is known by the next one from then on. Also for a train parked during its layover, given it on its parking track, see `Parking`.
+---@param previousID string The finished timetable.
+---@param number string The number of the next timetable.
+---@param next {start: Time, circulation: string?} The next timetable: its start, and its circulation, if any.
+function ReturnTimetables:tellGiven(previousID, number, next)
+	_Com:notify(Message(next.circulation and "return.goesOn" or "return.goesBack", {train = previousID, number = number, time = next.start:str()}), NotificationColor.GREEN)
+	_Obj.trainTracker:forgetTrain(previousID)
+	_Obj.trainLights:forget(previousID)
+end
+
 ---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `Track:setTimetable()`), and starts
 ---the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). A train parked during its layover
 ---gets it later, on its parking track (see `Parking`). The client is told what has been done, or why it could not be.
@@ -210,12 +221,10 @@ function ReturnTimetables:issue(timetable)
 		return
 	end
 	local sent, reason = track:setTimetable(number, next.data, start, driver)
-	local message = sent and Message(next.circulation and "return.goesOn" or "return.goesBack", {train = id, number = number, time = start:str()})
-		or Message("return.notTaken", {train = id, reason = tostring(reason)})
-	_Com:notify(message, sent and NotificationColor.GREEN or NotificationColor.RED)
-	if sent then
-		_Obj.trainTracker:forgetTrain(id)
-		_Obj.trainLights:forget(id)
+	if not sent then
+		_Com:notify(Message("return.notTaken", {train = id, reason = tostring(reason)}), NotificationColor.RED)
+	else
+		self:tellGiven(id, number, next)
 		if runAround then
 			-- The driver has stopped with the timetable before, without the mark of the run-around: the locomotive is uncoupled by a command.
 			_Obj:startRunAround(track, true)

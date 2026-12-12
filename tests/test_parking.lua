@@ -123,16 +123,16 @@ end
 T.test("a parking track is found ahead of the train, and not one which is taken, of another carrier, or too short", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
-	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
 	assert(plan.parkingTrack == "TX" and plan.start == "S_1E" and not plan.changeDirection)
 	-- Of a carrier: only for its trains.
 	schematic.index:getTrack("TX").carrier = "KM"
-	assert(Parking.plan(schematic, "T1", "TME1", nil) == nil and Parking.plan(schematic, "T1", "TME1", "IC") == nil)
-	assert(Parking.plan(schematic, "T1", "TME1", "KM"), "of its carrier")
+	assert(Parking.findPlan(schematic, "T1", "TME1", nil) == nil and Parking.findPlan(schematic, "T1", "TME1", "IC") == nil)
+	assert(Parking.findPlan(schematic, "T1", "TME1", "KM"), "of its carrier")
 	schematic.index:getTrack("TX").carrier = nil
 	-- Taken by a train.
 	enter("TX", {name = "other"})
-	assert(Parking.plan(schematic, "T1", "TME1", nil) == nil)
+	assert(Parking.findPlan(schematic, "T1", "TME1", nil) == nil)
 end)
 
 T.test("a parking track behind the train is gone to the other way, the driver changing the cab first", function()
@@ -140,7 +140,7 @@ T.test("a parking track behind the train is gone to the other way, the driver ch
 	local schematic = _Obj:assertGetSchematic("ST")
 	schematic.index:getTrack("TX").parking = nil
 	schematic.index:getTrack("TA").parking = true
-	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
 	assert(plan.parkingTrack == "TA" and plan.start == "S_1W" and plan.changeDirection)
 	-- The driver has dropped the name of the finished timetable: the commands go to its vehicle.
 	loco.timetable = "none"
@@ -153,7 +153,7 @@ T.test("the whole train goes to the parking track with its timetable finished, g
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
 	schematic.dispatcher.trains.TME2 = {}
-	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
 	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 30), nextTimetable())
 	local parking = assert(_Obj:getParking("TME2"))
 	-- Shunting, waiting for the signal, and no uncoupling.
@@ -172,13 +172,13 @@ T.test("the whole train goes to the parking track with its timetable finished, g
 	free("TW2")
 	commands, notifications = {}, {}
 	wait(1)
-	assert(parking.state == "parked", parking.state)
-	-- There, the next timetable, and the train known by it, its front where the finished one has been seen.
+	-- There, the next timetable, and the train known by it, its front where the finished one has been seen. When it goes back is found next.
+	assert(parking.state == "planning", parking.state)
 	assert(table.concat(commands, ",") == "loco:timetable TME2", table.concat(commands, ","))
 	assert(notifications[1] == "Train TME1 goes on as TME2 at 10:45", tostring(notifications[1]))
 	assert(_Obj.trainTracker:getHead("TME1") == nil and _Obj.trainTracker:getHead("TME2").track == "TX")
 	wait(1)
-	assert(parking.backAt == Time.hm(10, 30), "the time told before: " .. tostring(parking.backAt))
+	assert(parking.state == "parked" and parking.backAt == Time.hm(10, 30), "the time told before: " .. tostring(parking.backAt))
 	assert(#notifications == 1, "the parking told before, not again: " .. table.concat(notifications, "|"))
 	-- Not back before its time.
 	commands = {}
@@ -211,7 +211,7 @@ T.test("the driver who has gone to the other end of the train to change the cab 
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
 	-- As a multiple unit: the driver changes the cab going to the vehicle at the other end.
-	local plan = assert(Parking.plan(schematic, "T1", "TME1", nil))
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
 	plan.changeDirection = true
 	loco.timetable = "none"
 	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 30), nextTimetable())
@@ -228,7 +228,7 @@ T.test("the driver who has gone to the other end of the train to change the cab 
 	car2.timetable = nil
 	commands, notifications = {}, {}
 	wait(1)
-	assert(parking.state == "parked" and #commands == 0, table.concat(commands, ","))
+	assert(parking.state == "timetable" and #commands == 0, table.concat(commands, ","))
 	assert(#notifications == 1 and notifications[1]:find("not given on TX", 1, true), table.concat(notifications, "|"))
 	car2.timetable = "none"
 	wait(29)
@@ -246,7 +246,7 @@ end)
 T.test("a train whose timetable has the run-around at the platform gets it once back there, also with its locomotive leading it", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
-	_Obj:startParking(track("T1"), "TME2", assert(Parking.plan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable(nil, true))
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable(nil, true))
 	local parking = assert(_Obj:getParking("TME2"))
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
@@ -278,7 +278,7 @@ end)
 T.test("the way back taken by another train is tried again, and the client is told once", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
-	_Obj:startParking(track("T1"), "TME2", assert(Parking.plan(schematic, "T1", "TME1", nil)), Time.hm(10, 5), nextTimetable())
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 5), nextTimetable())
 	local parking = assert(_Obj:getParking("TME2"))
 	wait(20)
 	for _, vehicle in ipairs({loco, car1, car2}) do
@@ -308,7 +308,7 @@ T.test("a train which cannot leave the platform by the time it would have come b
 		loco.timetable = number
 		return true
 	end
-	_Obj:startParking(track("T1"), "TME2", assert(Parking.plan(schematic, "T1", "TME1", nil)), Time.hm(10, 10), timetable)
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 10), timetable)
 	local parking = assert(_Obj:getParking("TME2"))
 	enter("TW2", {name = "intruder"})
 	wait(60)

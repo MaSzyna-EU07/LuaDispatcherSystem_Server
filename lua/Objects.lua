@@ -527,7 +527,7 @@ function Objects:isParkingTaken(trackID)
 	return false
 end
 
----Starts parking the train standing on the given track with the given plan, see `Parking.plan()`.
+---Starts parking the train standing on the given track with the given plan, see `Parking.findPlan()`.
 ---@param track Track The track the train stands on.
 ---@param timetableID string The timetable ID of the train: of its next timetable, given to it on the parking track.
 ---@param plan ParkingPlan The plan.
@@ -555,7 +555,7 @@ function Objects:startParked(parkingTrack, timetableID, platformTrack, departure
 	if not schematic then
 		return false
 	end
-	local parking = Parking(schematic, platformTrack, timetableID, {parkingTrack = parkingTrack.id, start = "", changeDirection = false})
+	local parking = Parking(schematic, platformTrack, timetableID, {parkingTrack = parkingTrack.id})
 	self.parkings[timetableID] = parking
 	parking:startParked(departure)
 	return true

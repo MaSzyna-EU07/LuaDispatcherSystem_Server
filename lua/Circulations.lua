@@ -275,9 +275,11 @@ function Circulations:startCirculation(circulation, state, times)
 	if circulation.start.sceneryEnd then
 		state.done = true
 		local schematic, exitID = Circulations.getSceneryEnd(circulation.start.sceneryEnd)
-		local entry, problem = nil, Message("circulations.unknownSceneryEnd", {["end"] = tostring(circulation.start.sceneryEnd)})
+		local entry, problem = nil, nil
 		if schematic and exitID then
 			entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, string.format("%d:%02d", start.h, start.m), data)
+		else
+			problem = Message("circulations.unknownSceneryEnd", {["end"] = tostring(circulation.start.sceneryEnd)})
 		end
 		if entry then
 			entry, problem = _Obj.entrySchedule:setTrainset(circulation.start.trainset)

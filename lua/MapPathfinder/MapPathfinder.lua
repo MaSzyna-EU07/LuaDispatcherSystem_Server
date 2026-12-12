@@ -91,7 +91,7 @@ function MapPathfinder:new(start, target)
     --
     -- `order` is the number of the entry in the order the entries have been set, see `SearchQueue`.
     -- `schematic` and `exitIn` are where the entry is, so that it can be found again when it comes out of `open`.
-    ---@alias MapPathfinderEntry {cost: {total: number}, explored: boolean, prev: {schematic: Schematic, exit: string, exitOut: string}?, order: integer?, schematic: Schematic?, exitIn: string?}
+    ---@alias MapPathfinderEntry {cost: {total: number}, explored: boolean, prev: {schematic: Schematic, exit: string?, exitOut: string}?, order: integer?, schematic: Schematic?, exitIn: string?}
     ---@type table<Schematic, table<string, MapPathfinderEntry>>
     self.schematics = {}
     self.targetInboundExit = nil -- Stores the inbound exit of the target schematic after pathfinding is complete.
