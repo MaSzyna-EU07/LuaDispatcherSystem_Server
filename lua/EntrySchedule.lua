@@ -96,15 +96,12 @@ function EntrySchedule.getSpawnTime(timetable, schematic, exitID)
     return lastBehind and (lastBehind.departure or lastBehind.arrival) or _CurrentTime
 end
 
----Plans the entry of the given train through the given end of the scenery, with the given timetable. The vehicles of the train are given
----next, see `:setTrainset()`: only then is the entry planned, and its timetable issued. Returns the entry, or `nil` and why it cannot be planned.
+---Returns the given end of the scenery if the trains can be put behind it and come in, or `nil` and why not: also when a circulation starting
+---there is read, see `Circulations:checkStart()`.
 ---@param schematic Schematic The schematic of the end of the scenery.
 ---@param exitID string The ID of the end of the scenery.
----@param timetableID string The timetable ID of the train.
----@param startTime string The starting time of its timetable, e.g. `"10:30"`.
----@param data table The timetable data.
----@return SceneryEntry?, Message?
-function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
+---@return Tile?, Message?
+function EntrySchedule.checkEnd(schematic, exitID)
     local tile = schematic.index:getExit(exitID)
     local values = {exit = exitID, schematic = schematic.shortcut}
     if not tile or not tile:isSceneryEnd() then
@@ -118,6 +115,22 @@ function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
     end
     if not tile.sceneryEndSpawnTrack then
         return nil, Message("entry.noSpawnTrack", values)
+    end
+    return tile
+end
+
+---Plans the entry of the given train through the given end of the scenery, with the given timetable. The vehicles of the train are given
+---next, see `:setTrainset()`: only then is the entry planned, and its timetable issued. Returns the entry, or `nil` and why it cannot be planned.
+---@param schematic Schematic The schematic of the end of the scenery.
+---@param exitID string The ID of the end of the scenery.
+---@param timetableID string The timetable ID of the train.
+---@param startTime string The starting time of its timetable, e.g. `"10:30"`.
+---@param data table The timetable data.
+---@return SceneryEntry?, Message?
+function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)
+    local tile, problem = EntrySchedule.checkEnd(schematic, exitID)
+    if not tile then
+        return nil, problem
     end
     for i, other in ipairs(self.entries) do
         if other.timetableID == timetableID and other.state == "spawned" then

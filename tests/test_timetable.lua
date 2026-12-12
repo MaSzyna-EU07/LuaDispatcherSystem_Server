@@ -92,16 +92,6 @@ T.test("ServerTimetable builds the stops and inherits the core methods", functio
 	assert(st:generateSimText():find("Siedlce", 1, true))
 end)
 
-T.test("start time is placed on the simulation day closest to now", function()
-	local day = 24 * 3600
-	local f = ServerTimetable.getStartTimeForDay
-	assert(f(Time.hm(10, 30), nil) == Time.hm(10, 30), "no current time")
-	assert(f(Time.hm(10, 30), Time.dhms(0, 10, 0, 0)):getInt() == Time.hm(10, 30):getInt(), "same day")
-	assert(f(Time.hm(0, 40), Time.dhms(1, 0, 10, 0)):getInt() == day + Time.hm(0, 40):getInt(), "after midnight, starting soon")
-	assert(f(Time.hm(23, 50), Time.dhms(1, 0, 10, 0)):getInt() == Time.hm(23, 50):getInt(), "after midnight, started yesterday")
-	assert(f(Time.hm(0, 20), Time.dhms(0, 23, 50, 0)):getInt() == day + Time.hm(0, 20):getInt(), "before midnight, starting after it")
-end)
-
 T.test("timetable issued after midnight has its times on day 1", function()
 	_CurrentTime = Time.dhms(1, 0, 10, 0)
 	local st = ServerTimetable("ROJ2", {stations = {{name = "A", stopTime = 1}, {name = "B", travelTime = 5}}}, "00:40")

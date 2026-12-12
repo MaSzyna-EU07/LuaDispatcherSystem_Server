@@ -57,6 +57,21 @@ local function load(data)
 	return circulations
 end
 
+---Makes the schematic E known, with the given end of the scenery W, while the given function runs.
+---@param tile table The end of the scenery.
+---@param f fun()
+local function withEnd(tile, f)
+	local getSchematic = _Obj.getSchematic
+	tile.warpID = "W"
+	tile.isSceneryEnd = function() return true end
+	local schematic = {shortcut = "E", index = {getExit = function(_, exitID) return exitID == "W" and tile or nil end}}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.getSchematic = function(_, shortcut) return shortcut == "E" and schematic or getSchematic(_Obj, shortcut) end
+	local ok, problem = pcall(f)
+	_Obj.getSchematic = getSchematic
+	assert(ok, problem)
+end
+
 T.test("a start is the time of day, maybe with the days after the first timetable, and a timetable takes the travel and stop times of its stations", function()
 	local time, days = Circulations.parseStart("06:10+1")
 	assert(time and time:str() == "06:10" and days == 1)
@@ -116,12 +131,12 @@ T.test("the file is checked: the timetables, the circulations, their chains of s
 	data = file()
 	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset x endtrainset"}
 	local circulations = load(data)
-	---@diagnostic disable-next-line: duplicate-set-field
-	circulations.getSceneryEnd = function() return {warpID = "W", sceneryEndIn = true, sceneryEndSpawnTrack = "x"}, {shortcut = "E"} end
-	all = ""
-	for i, problem in ipairs(circulations:check()) do
-		all = all .. tostring(problem) .. "\n"
-	end
+	withEnd({sceneryEndIn = true, sceneryEndSpawnTrack = "x"}, function()
+		all = ""
+		for i, problem in ipairs(circulations:check()) do
+			all = all .. tostring(problem) .. "\n"
+		end
+	end)
 	assert(all:find("end of the scenery W on schematic E has no track ID", 1, true), all)
 end)
 
@@ -182,14 +197,14 @@ T.test("a circulation starting through an end of the scenery is planned to come 
 	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset none X 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}
 	local circulations = load(data)
 	local planned = {}
-	---@diagnostic disable-next-line: duplicate-set-field
-	circulations.getSceneryEnd = function() return {warpID = "W", sceneryEndIn = true}, {shortcut = "E"} end
 	_Obj.entrySchedule.plan = function(_, schematic, exitID, number, startTime) table.insert(planned, string.format("%s %s %s %s", schematic.shortcut, exitID, number, startTime)) return {} end
 	_Obj.entrySchedule.setTrainset = function(_, trainset) table.insert(planned, trainset:sub(1, 8)) return {} end
 	_CurrentTime = Time.hm(9, 0)
-	circulations:update()
-	assert(table.concat(planned, "|") == "E W R1 9:40|trainset", table.concat(planned, "|"))
-	circulations:update()
+	withEnd({sceneryEndIn = true}, function()
+		circulations:update()
+		assert(table.concat(planned, "|") == "E W R1 9:40|trainset", table.concat(planned, "|"))
+		circulations:update()
+	end)
 	assert(#planned == 2, "once")
 end)
 

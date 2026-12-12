@@ -7,6 +7,12 @@ local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local Tile = require("lua.core.Tile")
+---Returns the given fake exit tile with the methods of `Tile` it has not got, e.g. `Tile:leadsToSuburbanTracks()`.
+---@param tile table The fake exit tile.
+---@return table
+local function fakeExit(tile)
+	return setmetatable(tile, {__index = Tile})
+end
 -- No blockades: the map pathfinder lets the trains leave through each exit onto the line behind it.
 _MapIndex = {getBlockadeEntry = function() return nil end}
 
@@ -170,7 +176,7 @@ local function mapSetup(reachable)
 	local target = {shortcut = "T", index = {getExits = function() return {} end, stations = {}}}
 	local start = {shortcut = "S"}
 	local function exitTile(id, warpID)
-		return {warpSuburban = false, warpID = id, getWarpDestination = function() return {warpSuburban = false, schematic = target, warpID = warpID} end}
+		return fakeExit{warpSuburban = false, warpID = id, getWarpDestination = function() return fakeExit{warpSuburban = false, schematic = target, warpID = warpID} end}
 	end
 	local exits = {W = exitTile("W", "T_E"), E = exitTile("E", "T_W")}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, getTrack = function() return nil end}
@@ -214,9 +220,9 @@ end)
 local function reverseSetup(middleCount)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
-		return {warpSuburban = false, warpID = id, getWarpDestination = function() return destination end}
+		return fakeExit{warpSuburban = false, warpID = id, getWarpDestination = function() return destination end}
 	end
-	local destination = {warpSuburban = false, schematic = target, warpID = "T_W"}
+	local destination = fakeExit{warpSuburban = false, schematic = target, warpID = "T_W"}
 	for i = middleCount, 1, -1 do
 		local middle = {shortcut = "M" .. i}
 		local exits = {out = exitTile("out", destination)}
@@ -225,10 +231,10 @@ local function reverseSetup(middleCount)
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
 			assertGetRoutingInfo = function() return {traversable = true} end,
 		}
-		destination = {warpSuburban = false, schematic = middle, warpID = "in"}
+		destination = fakeExit{warpSuburban = false, schematic = middle, warpID = "in"}
 	end
 	local start = {shortcut = "S"}
-	local exits = {W = exitTile("W", {warpSuburban = false, schematic = target, warpID = "T_E"}), E = exitTile("E", destination)}
+	local exits = {W = exitTile("W", fakeExit{warpSuburban = false, schematic = target, warpID = "T_E"}), E = exitTile("E", destination)}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
 	start.doesPathExist = function(_, tiles, mode, head, allowReverse)
 		return tiles[2].warpID == "E" or (allowReverse == true and tiles[2].warpID == "W")
@@ -241,10 +247,10 @@ end
 local function exitTrackSetup(sTrack, tTrack, controllable)
 	local target = {shortcut = "T", index = {getExits = function() return {} end, hasControllableSemaphores = controllable.T}}
 	local function exitTile(id, trackID, destination)
-		return {warpSuburban = false, warpID = id, trackID = trackID, getWarpDestination = function() return destination end}
+		return fakeExit{warpSuburban = false, warpID = id, trackID = trackID, getWarpDestination = function() return destination end}
 	end
 	local middle = {shortcut = "M"}
-	local middleExits = {out = exitTile("out", "m_out", {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})}
+	local middleExits = {out = exitTile("out", "m_out", fakeExit{warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})}
 	middle.index = {
 		getExits = function() return middleExits end,
 		getExit = function(_, id) return id == "in" and {warpID = "in", trackID = "m_in"} or middleExits[id] end,
@@ -252,8 +258,8 @@ local function exitTrackSetup(sTrack, tTrack, controllable)
 	}
 	local start = {shortcut = "S"}
 	local exits = {
-		W = exitTile("W", sTrack, {warpSuburban = false, schematic = target, warpID = "T_W", trackID = tTrack}),
-		E = exitTile("E", "s_e", {warpSuburban = false, schematic = middle, warpID = "in", trackID = "m_in"}),
+		W = exitTile("W", sTrack, fakeExit{warpSuburban = false, schematic = target, warpID = "T_W", trackID = tTrack}),
+		E = exitTile("E", "s_e", fakeExit{warpSuburban = false, schematic = middle, warpID = "in", trackID = "m_in"}),
 	}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end, hasControllableSemaphores = controllable.S}
 	return start, target
@@ -301,7 +307,7 @@ end)
 local function speedSetup(lengths)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination)
-		return {warpSuburban = false, warpID = id, trackID = id, getWarpDestination = function() return destination end}
+		return fakeExit{warpSuburban = false, warpID = id, trackID = id, getWarpDestination = function() return destination end}
 	end
 	local function middle(name, speeds, destination)
 		local schematic = {shortcut = name, length = lengths and lengths[name]}
@@ -311,11 +317,11 @@ local function speedSetup(lengths)
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
 			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
 		}
-		return {warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
+		return fakeExit{warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
 	end
-	local m3 = middle("M3", {math.huge}, {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
+	local m3 = middle("M3", {math.huge}, fakeExit{warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
 	local m2 = middle("M2", {math.huge}, m3)
-	local m1 = middle("M1", {40}, {warpSuburban = false, schematic = target, warpID = "T_W", trackID = "t_w"})
+	local m1 = middle("M1", {40}, fakeExit{warpSuburban = false, schematic = target, warpID = "T_W", trackID = "t_w"})
 	local start = {shortcut = "S"}
 	local exits = {W = exitTile("W", m1), E = exitTile("E", m2)}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
@@ -346,7 +352,7 @@ end)
 local function suburbanSetup(markOn)
 	local target = {shortcut = "T", index = {getExits = function() return {} end}}
 	local function exitTile(id, destination, suburban)
-		return {warpID = id, trackID = id, warpSuburban = suburban == true, getWarpDestination = function() return destination end}
+		return fakeExit({warpID = id, trackID = id, warpSuburban = suburban == true, getWarpDestination = function() return destination end})
 	end
 	local function middle(name, sections, destination, suburban)
 		local schematic = {shortcut = name}
@@ -358,10 +364,10 @@ local function suburbanSetup(markOn)
 			getExit = function(_, id) return id == "in" and {warpID = "in"} or exits[id] end,
 			assertGetRoutingInfo = function() return {traversable = true, speeds = speeds} end,
 		}
-		return {warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
+		return fakeExit{warpSuburban = false, schematic = schematic, warpID = "in", trackID = name}
 	end
 	local m1 = middle("M1", 2, {schematic = target, warpID = "T_W", trackID = "t_w", warpSuburban = markOn == "T"}, markOn == "M1")
-	local m2 = middle("M2", 1, {warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
+	local m2 = middle("M2", 1, fakeExit{warpSuburban = false, schematic = target, warpID = "T_E", trackID = "t_e"})
 	local start = {shortcut = "S"}
 	local exits = {W = exitTile("W", m1), E = exitTile("E", m2)}
 	start.index = {getExits = function() return exits end, getExit = function(_, id) return exits[id] end}
@@ -460,7 +466,7 @@ end)
 
 T.test("of the entries with the same cost, the one set first is explored first, not the one `pairs()` gives", function()
 	-- Many tiles, which `pairs()` goes through in an order of their addresses, which changes from run to run.
-	local pathfinder = setmetatable({tiles = {}, entryCount = 0, open = require("lua.core.Heap")(Pathfinder.isEntryBefore)}, {__index = Pathfinder})
+	local pathfinder = setmetatable({tiles = {}, open = require("lua.core.Pathfinder.SearchQueue")()}, {__index = Pathfinder})
 	local tiles = {}
 	for i = 1, 50 do
 		tiles[i] = {}
@@ -485,7 +491,7 @@ T.test("of the entries with the same cost, the one set first is explored first, 
 end)
 
 T.test("the map pathfinder explores the schematics with the same cost in the order they have been reached", function()
-	local pathfinder = setmetatable({schematics = {}, entryCount = 0}, {__index = MapPathfinder})
+	local pathfinder = setmetatable({schematics = {}, open = require("lua.core.Pathfinder.SearchQueue")()}, {__index = MapPathfinder})
 	local schematics = {}
 	for i = 1, 50 do
 		schematics[i] = {shortcut = "S" .. i}

@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local SchematicIndex = require("lua.SchematicIndex")
+local SearchQueue = require("lua.core.Pathfinder.SearchQueue")
 
 -- The cost of a way is the time the train needs to go it, in seconds: the fastest way is taken, see `MapPathfinder:getPassingTime()`.
 ---The extra cost of a way on which the train changes its direction, in seconds.
@@ -84,16 +85,18 @@ function MapPathfinder:new(start, target)
     -- The entries are keyed per schematic AND THEN per that schematic's inbound exit, because a route can incorporate going through a single schematic
     -- multiple times from different directions (for example, if we are turning around at the next station and have to backtrack a bit).
     --
+    -- `cost.total` is the time the train needs to get there, in seconds, with the extra costs, see `:getWayCost()`.
+    --
     -- `prev` determines the previous entry in the table, used for tracing the route back at the end.
     --
-    -- `order` is the number of the entry in the order the entries have been set. Of the entries with the same cost, the one set first
-    -- is explored first, so that the search does not depend on the order in which `pairs()` goes through the schematics, which changes from run to run.
-    ---@alias MapPathfinderEntry {cost: {base: number, total: number}, explored: boolean, prev: {schematic: Schematic, exit: string, exitOut: string}?, order: integer?}
+    -- `order` is the number of the entry in the order the entries have been set, see `SearchQueue`.
+    -- `schematic` and `exitIn` are where the entry is, so that it can be found again when it comes out of `open`.
+    ---@alias MapPathfinderEntry {cost: {total: number}, explored: boolean, prev: {schematic: Schematic, exit: string, exitOut: string}?, order: integer?, schematic: Schematic?, exitIn: string?}
     ---@type table<Schematic, table<string, MapPathfinderEntry>>
     self.schematics = {}
     self.targetInboundExit = nil -- Stores the inbound exit of the target schematic after pathfinding is complete.
-    ---The number of entries set so far, see `MapPathfinderEntry.order`.
-    self.entryCount = 0
+    ---The entries to be explored. An entry replaced by a cheaper one for its schematic and exit, or explored already, is skipped.
+    self.open = SearchQueue()
 end
 
 ---Returns a pathfinder entry for the specified combination of schematic and its inbound exit, or `nil` if it is not there.
@@ -111,21 +114,10 @@ end
 ---@param exit string? The schematic's inbound exit to be saved into.
 ---@param entry MapPathfinderEntry The pathfinder entry to be saved.
 function MapPathfinder:setEntry(schematic, exit, entry)
-    self.entryCount = self.entryCount + 1
-    entry.order = self.entryCount
+    entry.schematic, entry.exitIn = schematic, exit
     self.schematics[schematic] = self.schematics[schematic] or {}
     self.schematics[schematic][exit or ""] = entry
-end
-
----Returns whether the first entry goes before the second one: it costs less, or the same and has been set earlier.
----@param a MapPathfinderEntry The first entry.
----@param b MapPathfinderEntry The second entry.
----@return boolean
-local function isBefore(a, b)
-    if a.cost.total ~= b.cost.total then
-        return a.cost.total < b.cost.total
-    end
-    return a.order < b.order
+    self.open:push(entry)
 end
 
 ---Sets the starting inbound exit for the starting schematic for this Map Pathfinder.
@@ -153,7 +145,7 @@ end
 
 ---Sets the exits of the target schematic, ends of the scenery (see `Tile:isSceneryEnd()`), the train is to leave it through, instead of
 ---a tile on it to get to: the way leads out through the one of them which it can get to from where it enters that schematic, or from
----where it stands there. Of more of them, the one with the lowest cost is taken, see `:getTargetExitCost()`.
+---where it stands there. Of more of them, the one with the lowest cost is taken, see `:getWayCost()`.
 ---@param exits string[] The IDs of the exits.
 function MapPathfinder:setTargetExits(exits)
     self.targetExits = exits
@@ -203,7 +195,7 @@ end
 ---@private
 function MapPathfinder:createInitialPossibility()
     assert(_Utils.tableIsEmpty(self.schematics), "Attempted to create initial possibilities for a non-empty pathfinder!")
-    self:setEntry(self.start, self.startInboundExit, {cost = {base = 0, total = 0}, explored = false})
+    self:setEntry(self.start, self.startInboundExit, {cost = {total = 0}, explored = false})
 end
 
 ---Does a single step of the pathfinding procedure.
@@ -289,28 +281,14 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
         end
         if passable and nextTile and nextSchematic and nextExit then -- TODO: Add `:canEnter...()` for checking whether we can go there at all or anything extra is needed
             -- For each neighbor schematic that exists, make a new entry to fill stuff into.
-            local nextEntry = {
-                cost = {base = entry.cost.base, total = nil},
-                explored = false,
-                prev = {schematic = schematic, exit = exitIn, exitOut = exit}
-            }
-            -- Add the time needed to go through this schematic. The exit leads to suburban tracks if either of its arrows says so.
-            local time = self:getPassingTime(schematic, exitIn, exit)
-            if (tile.warpSuburban or nextTile.warpSuburban) ~= self.suburban then
-                time = time * OTHER_TRACKS_FACTOR
-            end
-            nextEntry.cost.base = nextEntry.cost.base + time
-            -- Penalize for going in the opposite direction (W24)
-            if tile.targetW24 then
-                nextEntry.cost.base = nextEntry.cost.base + OPPOSITE_TRACK_COST
-            end
+            local cost = entry.cost.total + self:getWayCost(schematic, exitIn, exit)
             -- Penalize for changing the direction. Only the train starting here can do it: on the other schematics,
             -- the routing information covers going forward only.
             if reverses then
-                nextEntry.cost.base = nextEntry.cost.base + (self.bidirectional and DIRECTION_CHANGE_COST or DIRECTION_CHANGE_COST_ONE_WAY)
+                cost = cost + (self.bidirectional and DIRECTION_CHANGE_COST or DIRECTION_CHANGE_COST_ONE_WAY)
             end
-            -- Calculate the total cost.
-            nextEntry.cost.total = nextEntry.cost.base
+            ---@type MapPathfinderEntry
+            local nextEntry = {cost = {total = cost}, explored = false, prev = {schematic = schematic, exit = exitIn, exitOut = exit}}
             -- Save this possibility unless a better one already exists.
             local rivalEntry = self:getEntry(nextSchematic, nextExit)
             if not rivalEntry or nextEntry.cost.total < rivalEntry.cost.total then
@@ -323,7 +301,7 @@ function MapPathfinder:exploreSchematic(schematic, exitIn)
 end
 
 ---Returns the exit of the target schematic out of the scenery (see `:setTargetExits()`) the train can leave through, having entered
----that schematic through the given exit, or starting there: the one with the lowest cost of them (see `:getTargetExitCost()`), the first
+---that schematic through the given exit, or starting there: the one with the lowest cost of them (see `:getWayCost()`), the first
 ---one given of equal ones. Returns `nil` if it can leave through none of them.
 ---@private
 ---@param schematic Schematic The target schematic.
@@ -334,7 +312,7 @@ function MapPathfinder:pickTargetExit(schematic, exitIn)
     for i, exitOut in ipairs(self.targetExits or {}) do
         local tile = schematic.index:getExit(exitOut)
         if tile and exitOut ~= exitIn and isExitUsable(tile, schematic) and self:canPassSchematic(schematic, exitIn, exitOut) then
-            local cost = self:getTargetExitCost(schematic, exitIn, exitOut)
+            local cost = self:getWayCost(schematic, exitIn, exitOut)
             if cost < bestCost then
                 best, bestCost = exitOut, cost
             end
@@ -343,18 +321,18 @@ function MapPathfinder:pickTargetExit(schematic, exitIn)
     return best
 end
 
----Returns the cost of leaving the target schematic through the given exit out of the scenery, having entered it through the given one:
----the time the train needs to go through the schematic (see `:getPassingTime()`), longer on the tracks of the other kind, with the extra
----cost of going on the track of the opposite direction, as for the way to any other exit (see `:exploreSchematic()`).
+---Returns the cost of going through the given schematic between the given exits, to the next schematic or out of the scenery: the time
+---the train needs for it (see `:getPassingTime()`), `OTHER_TRACKS_FACTOR` times longer if the exit leads to the tracks of the other kind
+---(see `Tile:leadsToSuburbanTracks()`), with the extra cost of going on the track of the opposite direction (W24).
 ---@private
----@param schematic Schematic The target schematic.
+---@param schematic Schematic The schematic.
 ---@param exitIn string? The exit the train enters it through, or `nil` if it starts there.
----@param exitOut string The exit out of the scenery.
+---@param exitOut string The exit it leaves through.
 ---@return number
-function MapPathfinder:getTargetExitCost(schematic, exitIn, exitOut)
+function MapPathfinder:getWayCost(schematic, exitIn, exitOut)
     local tile = assert(schematic.index:getExit(exitOut))
     local time = self:getPassingTime(schematic, exitIn, exitOut)
-    if tile.warpSuburban ~= self.suburban then
+    if tile:leadsToSuburbanTracks() ~= self.suburban then
         time = time * OTHER_TRACKS_FACTOR
     end
     if tile.targetW24 then
@@ -368,15 +346,19 @@ end
 ---@private
 ---@return Schematic?, string?
 function MapPathfinder:getNextUnexploredSchematic()
-    local lowestSchematic, lowestExit, lowestEntry = nil, nil, nil
-    for schematic, entries in pairs(self.schematics) do
-        for exit, entry in pairs(entries) do
-            if not entry.explored and (not lowestEntry or isBefore(entry, lowestEntry)) then
-                lowestSchematic, lowestExit, lowestEntry = schematic, exit ~= "" and exit or nil, entry
-            end
-        end
+    local entry = self.open:peek(MapPathfinder.isCurrentEntry, self)
+    if not entry then
+        return nil, nil
     end
-    return lowestSchematic, lowestExit
+    return entry.schematic, entry.exitIn
+end
+
+---Returns whether the given entry is still the one of its schematic and exit, not replaced by a cheaper one, see `SearchQueue:peek()`.
+---@private
+---@param entry MapPathfinderEntry The entry.
+---@return boolean
+function MapPathfinder:isCurrentEntry(entry)
+    return self:getEntry(entry.schematic, entry.exitIn) == entry
 end
 
 ---Returns how many seconds the train needs to go through the given schematic between the given exits: each section of the way

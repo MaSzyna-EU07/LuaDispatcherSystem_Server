@@ -6,6 +6,7 @@ local Message = require("lua.core.Message")
 local TrainWays = require("lua.TrainWays")
 local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Parking")
+local EntrySchedule = require("lua.EntrySchedule")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -135,29 +136,30 @@ function Circulations:checkStart(start, problem)
 			problem(Message("circulations.unknownTrack", {track = tostring(start.track)}))
 		end
 	elseif start.sceneryEnd then
-		local tile, schematic = self:getSceneryEnd(start.sceneryEnd)
-		if not tile or not schematic or not tile.sceneryEndIn then
-			problem(Message("circulations.unknownSceneryEnd", {["end"] = tostring(start.sceneryEnd)}))
-		elseif not tile.trackID or not tile.sceneryEndSpawnTrack then
+		local schematic, exitID = Circulations.getSceneryEnd(start.sceneryEnd)
+		local tile, endProblem = nil, nil
+		if schematic and exitID then
 			-- As when the entry is planned, see `EntrySchedule:plan()`.
-			local values = {exit = tostring(tile.warpID), schematic = schematic.shortcut}
-			problem(Message(tile.trackID and "entry.noSpawnTrack" or "entry.noTrackID", values))
+			tile, endProblem = EntrySchedule.checkEnd(schematic, exitID)
+		end
+		if not tile then
+			problem(endProblem or Message("circulations.unknownSceneryEnd", {["end"] = tostring(start.sceneryEnd)}))
 		end
 	end
 end
 
----Returns the tile of the end of the scenery given as `"<schematic> <exit>"`, e.g. `"Nmo E_N"`, or `nil` if there is no such end.
+---Returns the schematic and the exit ID of the end of the scenery given as `"<schematic> <exit>"`, e.g. `"Nmo E_N"`, or `nil` if there is
+---no such schematic. Whether the exit is an end the trains can come in through is checked by `EntrySchedule.checkEnd()`.
 ---@private
 ---@param text string The end of the scenery.
----@return Tile?, Schematic?
-function Circulations:getSceneryEnd(text)
+---@return Schematic?, string?
+function Circulations.getSceneryEnd(text)
 	local shortcut, exitID = tostring(text):match("^(%S+)%s+(%S+)$")
 	local schematic = shortcut and _Obj:getSchematic(shortcut)
-	local tile = schematic and schematic.index:getExit(exitID)
-	if not tile or not tile:isSceneryEnd() then
+	if not schematic then
 		return nil
 	end
-	return tile, schematic
+	return schematic, exitID
 end
 
 ---Returns the given timetable of the file as a timetable of CORE, not issued, for planning: e.g. its way (see `TrainWays.getTarget()`).
@@ -272,10 +274,10 @@ function Circulations:startCirculation(circulation, state, times)
 	local start = times[state.index].start
 	if circulation.start.sceneryEnd then
 		state.done = true
-		local tile, schematic = self:getSceneryEnd(circulation.start.sceneryEnd)
-		local entry, problem = nil, nil
-		if tile and schematic then
-			entry, problem = _Obj.entrySchedule:plan(schematic, tostring(tile.warpID), number, string.format("%d:%02d", start.h, start.m), data)
+		local schematic, exitID = Circulations.getSceneryEnd(circulation.start.sceneryEnd)
+		local entry, problem = nil, Message("circulations.unknownSceneryEnd", {["end"] = tostring(circulation.start.sceneryEnd)})
+		if schematic and exitID then
+			entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, string.format("%d:%02d", start.h, start.m), data)
 		end
 		if entry then
 			entry, problem = _Obj.entrySchedule:setTrainset(circulation.start.trainset)

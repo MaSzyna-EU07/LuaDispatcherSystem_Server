@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local Speed = require("lua.core.Enums.Speed")
+local SpeedUtils = require("lua.core.Utils.SpeedUtils")
 
 ---@class Semaphore
 local Semaphore = Class:derive("Semaphore")
@@ -427,7 +428,7 @@ function Semaphore:refreshSim()
 	_API:eventDispatch(string.lower(self.id) .. "_" .. self.image)
 	self:dispatchSigns()
 	-- W21
-	if not _IsSpeedStopIsh(speed) and speed ~= 40 and speed ~= 60 and speed ~= 100 and speed ~= math.huge then
+	if not SpeedUtils.isSignalCode(speed) and speed ~= 40 and speed ~= 60 and speed ~= 100 and speed ~= math.huge then
 		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_" .. math.floor(speed / 10))
 	else
 		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_off")

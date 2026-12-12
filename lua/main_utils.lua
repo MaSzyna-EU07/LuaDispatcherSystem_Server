@@ -1,4 +1,5 @@
 local utf8 = require "lua.core.utf8"
+local SpeedUtils = require("lua.core.Utils.SpeedUtils")
 
 ---Returns the value matching the highest number key of table `t` below or equal to the specified value `n`.
 ---@param t table The table to be searched.
@@ -62,17 +63,13 @@ local shapeSignalImages = {
 function _SignalImage(speed, nextSpeed, shape)
 	local first = _GetPastValue(shape and shapeSignalImages or signalImages, speed)
 	if type(first) == "string" then return first end
-	return (nextSpeed and nextSpeed > 9) and _GetPastValue(first, nextSpeed) or (first[nextSpeed] or first[0])
+	return (nextSpeed and not SpeedUtils.isSignalCode(nextSpeed)) and _GetPastValue(first, nextSpeed) or (first[nextSpeed] or first[0])
 end
 
 local signalImagesRepeater = {[0]="sp1",[math.huge]="sp2",[40]="sp4",[100]="sp3"}
 
 function _SignalImageRepeater(speed)
-	return (speed and speed > 9) and _GetPastValue(signalImagesRepeater, speed) or signalImagesRepeater[0]
-end
-
-function _IsSpeedStopIsh(speed)
-	return speed < 10
+	return (speed and not SpeedUtils.isSignalCode(speed)) and _GetPastValue(signalImagesRepeater, speed) or signalImagesRepeater[0]
 end
 
 ---Returns the next highest speed threshold lower than the specified one.
@@ -83,7 +80,7 @@ function _StepDownSpeed(speed)
 	local speeds = _Utils.tableGetSortedKeys(signalImages)
 	for i = #speeds, 1, -1 do
 		if speeds[i] < speed then
-			return _IsSpeedStopIsh(speeds[i]) and 0 or speeds[i]
+			return SpeedUtils.isSignalCode(speeds[i]) and 0 or speeds[i]
 		end
 	end
 	return 0

@@ -1,4 +1,5 @@
 local Timetable = require("lua.core.Timetable")
+local TimetableFile = require("lua.core.TimetableFile")
 
 ---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
 ---exports itself to the simulator and keeps the client up to date.
@@ -9,7 +10,7 @@ local ServerTimetable = Timetable:derive("ServerTimetable")
 ---Creates a new Timetable from the timetable data and sends it to the client.
 ---@param id string Timetable ID (train number).
 ---@param data table Timetable data.
----@param startTime string|Time The starting timetable time, e.g. `"10:30"`, on the day nearest to the current time (see `getStartTimeForDay()`).
+---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, on the day nearest to the current time (see `TimetableFile.getStartTimeForDay()`).
 ---Fractions are allowed, like `"10:30.5"`. A time with its day, e.g. of a timetable of a circulation (see `Circulations`), is taken as it is.
 function ServerTimetable:new(id, data, startTime)
     Timetable.new(self, id)
@@ -30,8 +31,8 @@ function ServerTimetable:new(id, data, startTime)
     _Log.write(string.format("Creating timetable for train `%s`, starting at %s...", id, tostring(startTime)))
     self:setHeader(data.category, data.name, data.line)
 
-    -- Generate actual data.
-    local time = type(startTime) == "table" and startTime or ServerTimetable.getStartTimeForDay(_Time.timeToObj(startTime --[[@as string]]), _CurrentTime)
+    local start = type(startTime) == "table" and startTime or TimetableFile.getStartTimeForDay(_Time.timeToObj(startTime --[[@as string]]), _CurrentTime)
+    local times = TimetableFile.getStationTimes(data, start)
     for i, stationData in ipairs(data.stations) do
         ---@type TimetableEntry
         local station = {
@@ -39,16 +40,10 @@ function ServerTimetable:new(id, data, startTime)
             track = stationData.track,
             speed = stationData.speed,
             km = stationData.km,
-            tracks = stationData.tracks
+            tracks = stationData.tracks,
+            arrival = times[i].arrival,
+            departure = times[i].departure,
         }
-
-        -- Calculate arrival and departure times
-        time = time + (stationData.travelTime or 0) * 60
-        -- Arrival time is present if the train is stopping on the station, and also on the first and last stop
-        station.arrival = (stationData.stopTime or i == 1 or i == #data.stations) and time or nil
-        time = time + (stationData.stopTime or 0) * 60
-        -- Departure time is present if this is not the final stop
-        station.departure = i < #data.stations and time or nil
         if stationData.runAround then
             self.runAroundStations[i] = true
         end
@@ -61,26 +56,6 @@ function ServerTimetable:new(id, data, startTime)
     self:sendToClient()
 
     _Log.write(string.format("Created timetable `%s`!", id))
-end
-
----Moves the given start time of day to the simulation day closest to the current time, so that the timetable times can be compared with the actual ones.
----For example, a timetable starting at 00:40 issued at 00:10 on day 1 starts on day 1, and one starting at 23:50 issued at 00:10 on day 1 started on day 0.
----@param startTime Time The start time of day (day 0).
----@param currentTime Time? The current simulation time. If not given, the start time is returned unchanged.
----@return Time
-function ServerTimetable.getStartTimeForDay(startTime, currentTime)
-    if not currentTime then
-        return startTime
-    end
-    local day = 24 * 3600
-    local time = startTime + currentTime.d * day
-    local difference = time:getInt() - currentTime:getInt()
-    if difference > day / 2 then
-        time = time - day
-    elseif difference < -day / 2 then
-        time = time + day
-    end
-    return time
 end
 
 ---Sends the whole timetable to the client.

@@ -1,7 +1,7 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
-local Timetable = require("lua.core.Timetable")
+local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
 local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Parking")
@@ -109,19 +109,7 @@ function ReturnTimetables.getNext(timetable, runAround)
 	local circulations = _Obj.circulations
 	local next = circulations and circulations:getNext(timetable.id)
 	if next then
-		local data = {}
-		for key, value in pairs(next.data) do
-			data[key] = value
-		end
-		data.stations = {}
-		for i, station in ipairs(next.data.stations) do
-			local copy = {}
-			for key, value in pairs(station) do
-				copy[key] = value
-			end
-			data.stations[i] = copy
-		end
-		data.stations[1].runAround = runAround or nil
+		local data = TimetableFile.copyData(next.data, nil, runAround)
 		-- The start of the file, whatever the layover: the author of the file has planned it, e.g. of a metro. A train not ready by then,
 		-- e.g. late, or still turning around, leaves once it is, late on its timetable, as the dispatchers wait for it.
 		return {number = next.number, data = data, start = next.start, circulation = next.circulation, parking = next.parking, carrier = next.carrier}
@@ -162,12 +150,7 @@ end
 ---@return Timetable
 function ReturnTimetables.preview(timetable)
 	local next = assert(ReturnTimetables.getNext(timetable, false), "The timetable has no next one")
-	local preview = Timetable(next.number or timetable.id)
-	preview:setHeader(next.data.category, next.data.name, next.data.line)
-	for i, station in ipairs(next.data.stations) do
-		preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
-	end
-	return preview
+	return Circulations.preview(next.number or timetable.id, next.data)
 end
 
 ---Returns whether the return timetable of the given finished timetable has been issued, or could not be.
