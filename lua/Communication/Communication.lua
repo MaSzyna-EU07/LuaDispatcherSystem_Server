@@ -735,6 +735,10 @@ function Communication:initTimetable(name)
 	self:getNumber("timetables", name)
 end
 
+---Sends the state of a track. See `Protocol.encodeTrackState()`.
+---@param id string The track ID.
+---@param occupied boolean Whether a vehicle is on the track.
+---@param reserved boolean Whether a route is set over the track.
 function Communication:setTrack(id, occupied, reserved)
 	self:sendMessage(Protocol.Op.SET_TRACK, {self:getID("tracks", id), {Protocol.encodeTrackState(occupied, reserved)}})
 end

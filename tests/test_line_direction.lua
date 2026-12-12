@@ -189,6 +189,17 @@ T.test("a train is admitted only onto a closed track, and is let onto it, while 
 	assert(_Obj.lineTraffic:letIn(blockade, BlockadeDirection.FORWARD, "WRK1", 1) == true and blockade.direction == BlockadeDirection.FORWARD)
 end)
 
+T.test("a closed track is closed for the trains not admitted onto it, and for any train only while no train is admitted", function()
+	local blockade = load(true)
+	assert(not _Obj:isLineClosedFor(blockade, "IC1") and not _Obj:isLineClosedFor(blockade), "open")
+	_Obj:setBlockadeClosed(blockade, true)
+	assert(_Obj:isLineClosedFor(blockade, "WRK1") and _Obj:isLineClosedFor(blockade), "closed, nobody admitted")
+	_Obj:setBlockadeAdmitted(blockade, "WRK1", true)
+	assert(not _Obj:isLineClosedFor(blockade, "WRK1"), "admitted")
+	assert(_Obj:isLineClosedFor(blockade, "IC1"), "not admitted")
+	assert(not _Obj:isLineClosedFor(blockade), "a route for any train may be for WRK1")
+end)
+
 T.test("a route by hand may lead onto a closed track while a train is admitted onto it", function()
 	local blockade = load(true)
 	local schematic = _Obj:assertGetSchematic("ST1")

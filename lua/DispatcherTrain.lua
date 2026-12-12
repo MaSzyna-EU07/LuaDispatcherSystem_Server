@@ -867,7 +867,7 @@ function DispatcherTrain:setStatus(reason, by, time)
 end
 
 ---Returns how the given tile is told to the client in the status of a train (see `:setStatus()`): the station and its track,
----e.g. `"Warszawa Rembertów, tor 3"` (see `Protocol.encodeStationTrack()`), the schematic an exit leads to, or the track.
+---e.g. `"Warszawa Rembertów\t3"` (see `Protocol.encodeStationTrack()`), the schematic an exit leads to, or the track.
 ---@param tile Tile The tile.
 ---@return string
 function DispatcherTrain.getPlaceText(tile)

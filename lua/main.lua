@@ -145,8 +145,8 @@ end
 ---Blockades which are no longer generated (e.g. their generator tile has been removed) are removed.
 function _GenerateSchematicLinks()
 	-- (Re)assign automatically generated next semaphores.
-	for i, name in ipairs(_Obj:getSchematicList()) do
-		_Obj:getSchematic(name):generateSemaphoreNextDefaults()
+	for i, schematic in ipairs(_Obj:getSchematics()) do
+		schematic:generateSemaphoreNextDefaults()
 	end
 	-- (Re)create blockades.
 	-- This is done in a separate pass because we could initialize a blockade without all default semaphores set yet (see multi-schematic blockades).
@@ -154,8 +154,8 @@ function _GenerateSchematicLinks()
 	for i, id in ipairs(_Obj:getBlockadeList()) do
 		oldBlockades[id] = _Obj:getBlockade(id)
 	end
-	for i, name in ipairs(_Obj:getSchematicList()) do
-		_Obj:getSchematic(name):generateBlockades()
+	for i, schematic in ipairs(_Obj:getSchematics()) do
+		schematic:generateBlockades()
 	end
 	for i, id in ipairs(_Utils.tableGetSortedKeys(oldBlockades)) do
 		local blockade = oldBlockades[id]

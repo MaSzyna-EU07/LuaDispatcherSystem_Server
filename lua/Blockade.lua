@@ -155,7 +155,7 @@ function Blockade:switchDirection(direction)
 	end
 	self:say("Switching direction to " .. (direction == BlockadeDirection.BACKWARD and "N" or (direction == BlockadeDirection.FORWARD and "P" or "-")), Severity.INFO)
 	self.direction = direction
-	self:refreshSim()
+	self:sendToClient()
 	self:updateBlocks()
 end
 
@@ -183,8 +183,8 @@ function Blockade:getClosingProblem()
 	return nil
 end
 
----Sends the current blockade state to the log.
-function Blockade:refreshSim()
+---Sends the direction of this blockade to the client, through the log file (see `Communication:setBlockade()`).
+function Blockade:sendToClient()
 	_Com:setBlockade(self.id, self.direction)
 end
 

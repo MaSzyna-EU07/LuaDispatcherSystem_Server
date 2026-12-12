@@ -134,8 +134,8 @@ function Objects:setBlockadeClosed(blockade, closed)
 		return
 	end
 	self.lineTraffic:setClosed(blockade, closed)
-	for i, name in ipairs(self:getSchematicList()) do
-		self:assertGetSchematic(name).dispatcher:forgetTrains()
+	for i, dispatcher in ipairs(self:getDispatchers()) do
+		dispatcher:forgetTrains()
 	end
 	local message = Message(closed and "blockade.closed" or "blockade.opened", {blockade = blockade.id})
 	_Com:notify(message, NotificationColor.GREEN)
@@ -154,8 +154,8 @@ function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
 		return
 	end
 	self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
-	for i, name in ipairs(self:getSchematicList()) do
-		self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
+	for i, dispatcher in ipairs(self:getDispatchers()) do
+		dispatcher:removeTrain(timetableID)
 	end
 	local message = Message(admitted and "blockade.admitted" or "blockade.notAdmitted", {train = timetableID, blockade = blockade.id})
 	_Com:notify(message, NotificationColor.GREEN)
@@ -189,8 +189,8 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@return boolean
 function Objects:isDispatched(timetableID)
-	for i, name in ipairs(self:getSchematicList()) do
-		if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
+	for i, dispatcher in ipairs(self:getDispatchers()) do
+		if dispatcher.trains[timetableID] then
 			return true
 		end
 	end
@@ -266,6 +266,16 @@ function Objects:getSchematics()
 	return schematics
 end
 
+---Returns the dispatchers of the schematics, in the order of the schematic IDs (see `:getSchematicList()`).
+---@return Dispatcher[]
+function Objects:getDispatchers()
+	local dispatchers = {}
+	for i, schematic in ipairs(self:getSchematics()) do
+		table.insert(dispatchers, schematic.dispatcher)
+	end
+	return dispatchers
+end
+
 ---Returns a list of timetable IDs, sorted alphabetically.
 ---@return string[]
 function Objects:getTimetableList()
@@ -320,12 +330,18 @@ function Objects:isTrainElectric(timetableID)
 end
 
 ---Returns whether the given blockade is closed for the given train, see `ObjectsBase:isLineClosedFor()`: closed (see `LineTraffic:setClosed()`),
----with the train not admitted onto it (see `LineTraffic:isAdmitted()`).
+---with the train not admitted onto it (see `LineTraffic:isAdmitted()`), or, without a train, with no train admitted onto it.
 ---@param blockade Blockade The blockade.
----@param timetableID string? The timetable ID of the train, if it is known.
+---@param timetableID string? The timetable ID of the train, or `nil` for any train.
 ---@return boolean
 function Objects:isLineClosedFor(blockade, timetableID)
-	return self.lineTraffic:isClosed(blockade) and not (timetableID and self.lineTraffic:isAdmitted(blockade, timetableID))
+	if not self.lineTraffic:isClosed(blockade) then
+		return false
+	end
+	if timetableID then
+		return not self.lineTraffic:isAdmitted(blockade, timetableID)
+	end
+	return #self.lineTraffic:getAdmitted(blockade) == 0
 end
 
 ---Returns the run-around in progress of the train with the given timetable, if any.
@@ -389,23 +405,7 @@ function Objects:onSemaphorePassed(semaphoreID, trackID)
 	if train then
 		train:onSemaphorePassed(semaphoreID, trackID)
 	end
-	self.trainLights:onSemaphorePassed(semaphoreID, trackID, self:isEntranceSemaphore(semaphoreID))
-end
-
----Returns whether the given semaphore is the entrance semaphore of a station, the first one a train coming from an exit meets
----(see `SchematicIndex.exitsToEntranceSemaphores`).
----@param semaphoreID string The ID of the semaphore.
----@return boolean
-function Objects:isEntranceSemaphore(semaphoreID)
-	for i, name in ipairs(self:getSchematicList()) do
-		local index = self:assertGetSchematic(name).index
-		for exitID, entranceID in pairs(index and index.exitsToEntranceSemaphores or {}) do
-			if entranceID == semaphoreID then
-				return true
-			end
-		end
-	end
-	return false
+	self.trainLights:onSemaphorePassed(semaphoreID, trackID, _MapIndex:isEntranceSemaphore(semaphoreID))
 end
 
 ---Tells the train the route from the given semaphore has been set for (see `SetRoutes:getTrain()`) that the substitute signal (Sz)

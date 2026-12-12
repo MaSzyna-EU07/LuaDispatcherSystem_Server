@@ -10,7 +10,7 @@ _API = setmetatable({
 	trainGetName = function() return "none" end,
 }, {__index = function() return function() end end})
 -- No blockades behind the exits.
-_MapIndex = {getBlockadeEntry = function() return nil end}
+_MapIndex = {getBlockadeEntry = function() return nil end, isEntranceSemaphore = function() return false end}
 _Com = T.noop()
 function _CreateLoopEvent() end
 function _CreateCallback() end

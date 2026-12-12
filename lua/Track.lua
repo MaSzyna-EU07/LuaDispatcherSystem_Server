@@ -36,10 +36,10 @@ function Track:init()
 	-- already waiting there. So `:inc` and `:dec` have no delay, or the axles of a train passing in the same frame would be lost.
 	-- `:busy` has a very small delay so that it runs after the `:inc` of the first axle and sees the vehicle on the track.
 	-- `:free` comes before the `:dec` of the last axle, so it still sees the vehicle which has left the track.
-	_API:eventCreate(string.lower(self.id) .. ":busy", 0.001, 0, function() self:busy() end)
-	_API:eventCreate(string.lower(self.id) .. ":free", 0, 0, function() self:free() end)
-	_API:eventCreate(string.lower(self.id) .. ":inc", 0, 0, function(event, activator) self:addVehicle(activator) end)
-	_API:eventCreate(string.lower(self.id) .. ":dec", 0, 0, function(event, activator) self:removeVehicle(activator) end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":busy", 0.001, 0, function() self:busy() end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":free", 0, 0, function() self:free() end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":inc", 0, 0, function(event, activator) self:addVehicle(activator) end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":dec", 0, 0, function(event, activator) self:removeVehicle(activator) end)
 	_Log.write("Created track: " .. self.id, Severity.SUCCESS)
 end
 
@@ -66,7 +66,7 @@ end
 function Track:reserve(semaphore, prevTrack)
 	self.reserved = true
 	self:say("reserved", Severity.INFO)
-	self:refreshSim()
+	self:sendToClient()
 	self:setSemaphore(semaphore, prevTrack)
 end
 
@@ -74,7 +74,7 @@ end
 function Track:unreserve()
 	self.reserved = false
 	self:say("unreserved", Severity.INFO)
-	self:refreshSim()
+	self:sendToClient()
 	self:setSemaphore()
 end
 
@@ -83,7 +83,7 @@ function Track:busy()
 	self.reserved = false
 	self.occupied = true
 	self:say("occupied", Severity.INFO)
-	self:refreshSim()
+	self:sendToClient()
 	-- Display a stop signal on the semaphore that depends on this track.
 	-- Sz ("Sygnał zastępczy") is exempt, because it times out naturally.
 	-- Ms2 is exempt, since it uses a different mechanism of going back to the stop signal.
@@ -111,7 +111,7 @@ function Track:free()
 	self.occupied = false
 	self:clearVehicles()
 	self:say("freed", Severity.INFO)
-	self:refreshSim()
+	self:sendToClient()
 	-- Display a stop signal, if Ms2 is displayed, unless this track belongs to an earlier route of the semaphore (see `:busy()`).
 	if self.semaphore and self.semaphore:getDisplayedSpeed() == Speed.MS2 then
 		self:shutSemaphore()
@@ -285,8 +285,9 @@ function Track:call(action)
 	self.monitoring:call(action)
 end
 
----Sends current state of this track to the dispatcher log.
-function Track:refreshSim()
+---Sends the state of this track to the client, whether it is occupied and whether it is reserved, through the log file
+---(see `Communication:setTrack()`). The simulator is not told anything: its tracks are occupied by the vehicles themselves.
+function Track:sendToClient()
 	_Com:setTrack(self.id, self.occupied, self.reserved)
 end
 

@@ -1,0 +1,5 @@
+# The commits which only change the formatting, skipped by git blame (on GitHub, and locally after
+# `git config blame.ignoreRevsFile .git-blame-ignore-revs`).
+
+# Indent the Lua files with tabs
+266bf96d6bf1e1a88736dd9c79afc0ecc1a7a2fc

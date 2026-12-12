@@ -83,8 +83,8 @@ function Semaphore:init()
 	_Log.write("Creating semaphore: " .. self.id, Severity.INFO)
 	_Log.write("- Creating event callbacks...", Severity.INFO)
 	if self.semaphoreType == SemaphoreType.SEM then
-		self:createEvent(string.lower(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
-		self:createEvent(string.lower(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
+		self:createEvent(_Utils.deviceKey(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
+		self:createEvent(_Utils.deviceKey(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
 			local trackIDs = {}
 			for i, track in ipairs(self:getReservedTracks()) do
 				table.insert(trackIDs, track.id)
@@ -99,9 +99,9 @@ function Semaphore:init()
 		end)
 	end
 	if self.semaphoreType == SemaphoreType.TM then
-		self:createEvent(string.lower(self.id) .. "_ms1", function() self:stop() end)
+		self:createEvent(_Utils.deviceKey(self.id) .. "_ms1", function() self:stop() end)
 	end
-	self:createEvent(string.lower(self.id) .. "_uszk", function() self:dim() end)
+	self:createEvent(_Utils.deviceKey(self.id) .. "_uszk", function() self:dim() end)
 
 	_Log.write("Created semaphore: " .. self.id, Severity.SUCCESS)
 end
@@ -136,7 +136,7 @@ end
 ---@param image string Image of this semaphore.
 ---@return boolean
 function Semaphore:canSetImage(image)
-	return _API:eventExists(string.lower(self.id) .. "_" .. image)
+	return _API:eventExists(_Utils.deviceKey(self.id) .. "_" .. image)
 end
 
 ---Returns whether the only signal this semaphore can show for a train to go on is the substitute signal (Sz), e.g. as the scenery
@@ -419,18 +419,18 @@ end
 ---Shows the image of this semaphore in the simulator, with its signs and on its repeaters, and tells the client about it.
 function Semaphore:refreshSim()
 	local speed = self:getDisplayedSpeed()
-	_API:eventDispatch(string.lower(self.id) .. "_" .. self.image)
+	_API:eventDispatch(_Utils.deviceKey(self.id) .. "_" .. self.image)
 	self:dispatchSigns()
 	-- W21
 	if not SpeedUtils.isSignalCode(speed) and speed ~= 40 and speed ~= 60 and speed ~= 100 and speed ~= math.huge then
-		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_" .. math.floor(speed / 10))
+		_API:eventDispatchIfExists(_Utils.deviceKey(self.id) .. "_w21_" .. math.floor(speed / 10))
 	else
-		_API:eventDispatchIfExists(string.lower(self.id) .. "_w21_off")
+		_API:eventDispatchIfExists(_Utils.deviceKey(self.id) .. "_w21_off")
 	end
 	-- refresh repeaters too
 	if self.repeaters then
 		for i, repeaterN in ipairs(self.repeaters) do
-			_API:eventDispatch(string.lower(repeaterN) .. "_" .. SpeedUtils.getRepeaterImage(speed))
+			_API:eventDispatch(_Utils.deviceKey(repeaterN) .. "_" .. SpeedUtils.getRepeaterImage(speed))
 		end
 	end
 	self:sendToClient()
@@ -441,9 +441,9 @@ end
 ---@private
 function Semaphore:dispatchSigns()
 	-- W24
-	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w24 and "_w24" or "_w24off"))
+	_API:eventDispatchIfExists(_Utils.deviceKey(self.id) .. (self.w24 and "_w24" or "_w24off"))
 	-- W26
-	_API:eventDispatchIfExists(string.lower(self.id) .. (self.w26 == nil and "w26_off" or self.w26 and "w26_p" or "w26_d"))
+	_API:eventDispatchIfExists(_Utils.deviceKey(self.id) .. (self.w26 == nil and "w26_off" or self.w26 and "w26_p" or "w26_d"))
 end
 
 ---Shows the signs W24 and W26 in the simulator and tells the client about them, if they have changed since they have been last sent,

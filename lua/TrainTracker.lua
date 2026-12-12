@@ -253,9 +253,8 @@ end
 ---@param track2 string The track the train is entering.
 ---@return TrackBoundary?
 function TrainTracker:findBoundary(track1, track2)
-	for i, name in ipairs(_Obj:getSchematicList()) do
-		local index = _Obj:getSchematic(name).index
-		local boundary = index and index:getBoundary(track1, track2)
+	for i, schematic in ipairs(_Obj:getSchematics()) do
+		local boundary = schematic.index and schematic.index:getBoundary(track1, track2)
 		if boundary then
 			return boundary
 		end

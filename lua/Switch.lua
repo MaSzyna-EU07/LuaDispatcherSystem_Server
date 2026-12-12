@@ -21,8 +21,8 @@ end
 function Switch:init()
 	_Log.write("Creating switch: " .. self.id, Severity.INFO)
 	_Log.write("- Creating event callbacks...", Severity.INFO)
-	_API:eventCreate(string.lower(self.id) .. ":forced+", 0, 0, function() self:forceState(true) end)
-	_API:eventCreate(string.lower(self.id) .. ":forced-", 0, 0, function() self:forceState(false) end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":forced+", 0, 0, function() self:forceState(true) end)
+	_API:eventCreate(_Utils.deviceKey(self.id) .. ":forced-", 0, 0, function() self:forceState(false) end)
 	_Log.write("Created switch: " .. self.id, Severity.SUCCESS)
 end
 
@@ -69,7 +69,7 @@ end
 
 function Switch:refreshSim()
 	if not self.forced then
-		_API:eventDispatch(string.lower(self.id) .. (self.state and "+" or "-"))
+		_API:eventDispatch(_Utils.deviceKey(self.id) .. (self.state and "+" or "-"))
 	end
 	_Com:setSwitch(self.id, self.state, self.forced)
 end
