@@ -166,9 +166,12 @@ end)
 T.test("MapPathfinder: corrupted entry cycle returns nil", function()
 	local A, B = {shortcut = "A"}, {shortcut = "B"}
 	local mp = MapPathfinder(A, B)
-	mp:setEntry(B, "b1", {cost = {base = 1, total = 1}, explored = true, prev = {schematic = A, exit = "a1", exitOut = "x"}})
-	mp:setEntry(A, "a1", {cost = {base = 2, total = 2}, explored = true, prev = {schematic = B, exit = "b1", exitOut = "y"}})
-	assert(mp:getPath(B, "b1") == nil)
+	local b = {cost = {total = 1}, explored = true, reached = 0, exitOut = "x"}
+	local a = {cost = {total = 2}, explored = true, reached = 0, exitOut = "y", prev = b}
+	b.prev = a
+	mp:setEntry(B, "b1", b)
+	mp:setEntry(A, "a1", a)
+	assert(mp:getPath(b) == nil)
 end)
 
 ---Two schematics: the start one has exits W and E, both leading to the target one.
@@ -429,7 +432,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
-		local timetable = {hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final"}}}
+		local timetable = {hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, currentStation = 1, stations = {{name = "Here"}, {name = "Final"}}}
 		assert(DispatcherTrain(start, timetable):getExitTile(standingTile) == exits[exit])
 	end
 end)
@@ -446,7 +449,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
-		local timetable = {id = "R1", hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
+		local timetable = {id = "R1", hasStations = function() return true end, getFinalStationName = function() return "Final" end, getMaxSpeed = function() return 100 end, isRegional = function() return false end, currentStation = 1, stations = {{name = "Here"}, {name = "Final", track = "1"}}}
 		return DispatcherTrain(start, timetable), exits
 	end
 	-- Track 1 cannot be reached at all, track 2 only through exit W, which leads to T_E.
@@ -513,12 +516,12 @@ T.test("the map pathfinder explores the schematics with the same cost in the ord
 	local schematics = {}
 	for i = 1, 50 do
 		schematics[i] = {shortcut = "S" .. i}
-		pathfinder:setEntry(schematics[i], "E", {cost = {total = 3}, explored = false})
+		pathfinder:setEntry(schematics[i], "E", {cost = {total = 3}, explored = false, reached = 0})
 	end
 	for i = 1, 50 do
-		local schematic, exit = pathfinder:getNextUnexploredSchematic()
-		assert(schematic == schematics[i] and exit == "E", "schematic " .. i)
-		pathfinder:getEntry(assert(schematic), exit).explored = true
+		local entry = assert(pathfinder:getNextUnexploredEntry())
+		assert(entry.schematic == schematics[i] and entry.exitIn == "E", "schematic " .. i)
+		entry.explored = true
 	end
 end)
 

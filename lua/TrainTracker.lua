@@ -1014,6 +1014,29 @@ function TrainTracker:inferDirection(timetableID)
 	self:inferDirectionByIsolated(timetableID, consist, frontTrack)
 end
 
+---Finds the direction of the given train again by the cab its driver sits in (see `:inferDirection()`), instead of the one known so far,
+---e.g. after its locomotive has been run around it: the locomotive has been seen coming back to its cars, and its driver changes the cab
+---right after coupling to them, which may not be seen as a cab change (see `:hasTurnedAround()`), e.g. when both come between two reads
+---of the consist. Returns whether the direction has been found; if it has not, e.g. as the simulator does not tell the cabs, the front stays
+---as it has been, and the client is not told the direction is not known (see `:inferDirectionByIsolated()`), as the caller knows another one.
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function TrainTracker:findDirectionByCab(timetableID)
+	local before, told = self.heads[timetableID], self.directionUnknownTold[timetableID]
+	self.heads[timetableID] = nil
+	self.directionLookedFor[timetableID] = nil
+	self.consistCache[timetableID] = nil
+	self.directionUnknownTold[timetableID] = true
+	self:inferDirection(timetableID)
+	self.directionUnknownTold[timetableID] = told
+	local found = self.heads[timetableID]
+	if found and found.from then
+		return true
+	end
+	self.heads[timetableID] = before
+	return false
+end
+
 ---Looks for the direction of the given train, which is within one track, by the isolated circuits past the ends of its consist
 ---(see `API:vehicleGetNextIsolated()`): the circuit past its rear end is the track it has come from, and the circuit past its front end
 ---the track it goes to, from which the track it has come from is the next one past the other end of its track. Either is enough.

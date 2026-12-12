@@ -37,6 +37,7 @@ local function goingOn()
 	train.followArrivalOnOtherTrack = function() end
 	train.changeCabIfNeeded = function() return true end
 	train.isStepReady = function() return true end
+	train.giveReversalsBeforeLeaving = function() end
 	train.findRoute = function() return nil end
 	return train
 end

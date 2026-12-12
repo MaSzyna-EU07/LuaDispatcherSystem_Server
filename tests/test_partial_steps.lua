@@ -65,7 +65,7 @@ _Obj = {
 	getSemaphore = function(_, id) return semaphores[id] end,
 	assertGetSemaphore = function(_, id) return assert(semaphores[id]) end,
 	trainTracker = {getHead = function() return nil end, hasFrontEnteredSince = function() return false end, isElectric = function() return nil end, canReverse = function() return nil end,
-	getCabChangeLeft = function() return nil end},
+	getCabChangeLeft = function() return nil end, isOnTrack = function() return false end},
 }
 local notifications = {}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}

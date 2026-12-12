@@ -28,7 +28,9 @@ local TrainWays = require("lua.core.TrainWays")
 -- The stations are on no map here: each timetable is taken to have its way, unless a test says otherwise.
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainWays.getTarget = function() return {} end
-_MapIndex = {getStationForTrack = function(_, trackID) return ({TA = "A", TD = "D"})[trackID] end, getShuntingSchematicForTrack = function() return nil end}
+_MapIndex = {getStationForTrack = function(_, trackID) return ({TA = "A", TD = "D"})[trackID] end, getShuntingSchematicForTrack = function() return nil end,
+	-- No station is on a schematic, so no way through the map is looked for.
+	getSchematicForStation = function() return nil end}
 
 ---Returns the data of a timetable from A to D, or from D to A, of 20 minutes, starting at the given time.
 local function timetable(start, back)

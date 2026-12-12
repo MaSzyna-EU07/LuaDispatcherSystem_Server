@@ -1,6 +1,7 @@
 local Timetable = require("lua.core.Timetable")
 local Severity = require("lua.core.Utils.LogSeverity")
 local TimetableFile = require("lua.core.TimetableFile")
+local TrainWays = require("lua.core.TrainWays")
 
 ---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
 ---exports itself to the simulator and keeps the client up to date.
@@ -26,6 +27,23 @@ function ServerTimetable:new(id, data, startTime)
 	---in the shunting mode, see `RunAround`.
 	---@type table<integer, true>
 	self.runAroundStations = {}
+	---The indices of the stations where the way of the train through the map leads back, so that it changes its direction there
+	---(see `:markReversals()`). They get the `@` mark too, once `reversalsGiven` is set: a train with a locomotive gets it run around there,
+	---while the driver of a multiple unit changes the cab on their own when stopping there.
+	---@type table<integer, true>
+	self.reversalStations = {}
+	---Whether the driver has been given this timetable with the mark `@` of `reversalStations`. With the mark, the AI driver queues
+	---its orders for those stations when it gets the timetable, and a cab change the server tells it before then (`Change_direction`)
+	---takes the place of the order to drive as a train: after the cab change the driver goes on with the order of the first marked station,
+	---e.g. uncoupling the locomotive from its cars there and then (MaSzyna `TController::OrderNext()`). So the timetable is given
+	---without the mark first, and with it again right before the train leaves the track it gets the timetable on (see `TrainCommands.giveReversals()`),
+	---unless it is not told to change the cab before it leaves, e.g. coming into the scenery (see `EntrySchedule:giveTimetable()`).
+	---TODO: This is a workaround. Once the simulator no longer needs the `@` mark (see `runAroundStations`), giving the timetable again
+	---with the marks is to be dropped.
+	self.reversalsGiven = false
+	---The first station whose mark `@` the timetable for the simulator has: when given again with `reversalStations` right before the train
+	---leaves, the station it leaves has none, as a run-around there has been done (see `TrainCommands.giveReversals()`).
+	self.markedFrom = 1
 	---The timetable data it has been made of, as for the command `ttd`, e.g. for its return timetable (see `ReturnTimetables`).
 	---@type table
 	self.data = data
@@ -328,11 +346,28 @@ function ServerTimetable.getPendingEntry(timetable, name)
 	return nil
 end
 
----Returns whether the locomotive runs around its train at the given station of this timetable.
+---Returns whether the given station of this timetable has the `@` mark: the locomotive runs around its train there,
+---as the station data says, or the train changes its direction there (see `:markReversals()`).
 ---@param index integer The station index.
 ---@return boolean
 function ServerTimetable:hasRunAroundAt(index)
-	return self.runAroundStations[index] == true
+	return self.runAroundStations[index] == true or (self.reversalsGiven and self.reversalStations[index] == true)
+end
+
+---Returns whether the stations where the train changes its direction are still to be given to its driver with their mark `@`,
+---see `reversalsGiven`.
+---@return boolean
+function ServerTimetable:hasReversalsToGive()
+	return not self.reversalsGiven and next(self.reversalStations) ~= nil
+end
+
+---Finds the stations where the way of the train through the map leads back (see `TrainWays.getReversalStops()`), to mark them with `@`
+---in the timetable for the simulator (see `reversalsGiven`). Called when the timetable is issued (see `Objects:addTimetable()`).
+function ServerTimetable:markReversals()
+	self.reversalStations = TrainWays.getReversalStops(self)
+	for i, index in ipairs(_Utils.tableGetSortedKeys(self.reversalStations)) do
+		_Log.write(string.format("Timetable %s: the train changes its direction at %s, which is to get the mark @", self.id, self.stations[index].name), Severity.INFO)
+	end
 end
 
 ---Generates timetable text to be parsed by the simulator.
@@ -372,8 +407,9 @@ function ServerTimetable:generateSimText()
 		local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
 		result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
 		local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
-		-- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`.
-		local facilities = self.runAroundStations[i] and "po,@" or "po"
+		-- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`,
+		-- or, in a multiple unit, change the cab.
+		local facilities = i >= self.markedFrom and self:hasRunAroundAt(i) and "po,@" or "po"
 		result = result .. "[       |     |                              " .. facilities .. "  " .. tracks .. " " .. strDeparture .. " |     ]\n"
 	end
 	result = result .. "[_______|_____|__________________________________" .. tracks .. "___________|_____]\n"

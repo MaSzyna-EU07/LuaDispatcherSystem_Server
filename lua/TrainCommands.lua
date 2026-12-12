@@ -76,19 +76,46 @@ TrainCommands.SHUNTING_START_SPEED = 0.01
 ---the command `Shunt`: `-2` waits, `0` couples nothing).
 TrainCommands.SHUNTING_WAIT = {str = "Shunt", num1 = -2, num2 = 0}
 
+---Sends the given timetable to the given driver: as text if the simulator takes it so, otherwise as a file and the command `Timetable`
+---(see `API:canSetTimetableText()`). Returns whether it has been taken, and the reason if not.
+---@private
+---@param track Track The track the driver is on, for the log.
+---@param driver TDynamicObject* The vehicle with the driver.
+---@param timetable ServerTimetable The timetable.
+---@param speed number The first value of the command `Timetable`, see `SHUNTING_START_SPEED`.
+---@return boolean, string?
+function TrainCommands.sendTimetable(track, driver, timetable, speed)
+	if not _API:canSetTimetableText() then
+		timetable:exportSim()
+		track:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", timetable.id), Severity.INFO)
+		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = speed, num2 = 0})
+		return true
+	end
+	track:say(string.format("Giving timetable %s as text", timetable.id), Severity.INFO)
+	local given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), speed, 0)
+	if not given then
+		track:say(string.format("Timetable %s not taken by the simulator: %s", timetable.id, tostring(reason)), Severity.ERROR)
+	end
+	return given, reason
+end
+
 ---Generates and sends a new timetable to the only train with a driver on the given track, see `.findDriver()`, or to the given driver.
 ---A simulator which takes a timetable as text gets it so, otherwise as a file and the command `Timetable` (see `API:canSetTimetableText()`).
 ---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
 ---with a timetable it has not got: also when the vehicle given has no driver any longer, e.g. as the driver of a multiple unit has gone
 ---to its other end to change the cab.
+---The stations where the train changes its direction get their mark `@` only with `withReversals` (see `ServerTimetable.reversalsGiven`):
+---otherwise the timetable is given again with them before the train leaves, see `.giveReversals()`.
 ---@param track Track The track.
 ---@param number string The full train number, e.g. `"ROJ55101"`.
 ---@param data table The timetable data.
 ---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@param driver TDynamicObject*? The vehicle with the driver, e.g. of a train put on this track by the server, see `EntrySchedule`.
 ---@param shunting boolean? Whether the train first goes as a shunting move to the track of its first station, see `SHUNTING_START_SPEED`.
+---@param withReversals boolean? Whether the stations where the train changes its direction get their mark `@` at once, for a train which
+---is not told to change the cab before it leaves, e.g. one coming into the scenery.
 ---@return boolean, (string|Message)?
-function TrainCommands.giveTimetable(track, number, data, startTime, driver, shunting)
+function TrainCommands.giveTimetable(track, number, data, startTime, driver, shunting, withReversals)
 	local problem = nil
 	if not driver then
 		driver, problem = TrainCommands.findDriver(track)
@@ -100,22 +127,35 @@ function TrainCommands.giveTimetable(track, number, data, startTime, driver, shu
 		return false, problem
 	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
-	local speed = shunting and TrainCommands.SHUNTING_START_SPEED or 0
-	local given, reason = true, nil
-	if not _API:canSetTimetableText() then
-		timetable:exportSim()
-		track:say(string.format("Sending command: Timetable:luascript/rj_tmp for %s", number), Severity.INFO)
-		_API:dynobjCommand(driver, {str = "Timetable:luascript/rj_tmp", num1 = speed, num2 = 0})
-	else
-		track:say(string.format("Giving timetable %s as text", number), Severity.INFO)
-		given, reason = _API:vehicleSetTimetable(driver, timetable:generateSimText(), speed, 0)
-		if not given then
-			track:say(string.format("Timetable %s not taken by the simulator: %s", number, tostring(reason)), Severity.ERROR)
-		end
-	end
+	timetable.reversalsGiven = withReversals == true
+	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, shunting and TrainCommands.SHUNTING_START_SPEED or 0)
 	if given and shunting then
 		local wait = TrainCommands.SHUNTING_WAIT
 		TrainCommands.sendTo(driver, track.id, wait.str, wait.num1, wait.num2)
+	end
+	return given, reason
+end
+
+---Gives the train standing on the given track its timetable again, with the mark `@` of the stations where it changes its direction
+---(see `ServerTimetable.reversalsGiven`), right before it leaves the track: it is not told to change the cab after that until it gets there.
+---The driver starts as a train, as when it is given the timetable at its first station (see `SHUNTING_START_SPEED`). The station it leaves
+---has no mark `@` then (see `ServerTimetable.markedFrom`), as the driver would uncouple the locomotive at its W4 again.
+---Returns whether it has been given, and the reason if not.
+---@param track Track The track.
+---@param timetable ServerTimetable The timetable of the train.
+---@return boolean, (string|Message)?
+function TrainCommands.giveReversals(track, timetable)
+	local driver, problem = TrainCommands.findDriver(track, timetable.id)
+	if not driver then
+		track:say(string.format("Timetable %s not given with its direction changes: %s", timetable.id, problem), Severity.ERROR)
+		return false, problem
+	end
+	timetable.reversalsGiven = true
+	timetable.markedFrom = timetable.currentStation + 1
+	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, 0)
+	if not given then
+		timetable.reversalsGiven = false
+		timetable.markedFrom = 1
 	end
 	return given, reason
 end

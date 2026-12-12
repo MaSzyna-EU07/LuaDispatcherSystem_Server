@@ -122,6 +122,28 @@ T.test("a moving train quickly crossing a short track keeps its direction", func
 	assert(head("R3") == "C 7 3", head("R3"))
 end)
 
+T.test("the direction found again by the cab replaces the one known, which stays if the cab does not tell it", function()
+	reset()
+	local front, rear = {timetable = "R5"}, {timetable = "R5"}
+	enter("A", front); enter("A", rear)
+	_Ticks = 2
+	enter("B", front); enter("B", rear)
+	free("A")
+	assert(head("R5") == "B 4 3", head("R5"))
+	-- The cab tells the train goes to the left now.
+	local looked = 0
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.inferDirection = function(self, id)
+		looked = looked + 1
+		assert(self.heads[id] == nil, "the direction known is forgotten first")
+		self:setHead(id, trackObjects.B, "C")
+	end
+	assert(tracker:findDirectionByCab("R5") and looked == 1 and head("R5") == "B 6 7", head("R5"))
+	-- The cab does not tell it.
+	tracker.inferDirection = function() end
+	assert(not tracker:findDirectionByCab("R5") and head("R5") == "B 6 7", head("R5"))
+end)
+
 T.test("a train changing direction: the front moves to the other end", function()
 	reset()
 	local front, rear = {timetable = "R4"}, {timetable = "R4"}

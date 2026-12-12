@@ -43,7 +43,7 @@ local schematic = {
 }
 T.routeSchematic(schematic)
 -- No blockades behind the exits.
-_MapIndex = {getBlockadeEntry = function() return nil end}
+_MapIndex = {getBlockadeEntry = function() return nil end, getSchematicForStation = function() return nil end}
 _Obj = {
 	getTimetable = function(_, id) return timetables[id] end,
 	getTrack = function(_, id) return tracks[id] end,
@@ -73,7 +73,7 @@ end
 ---Creates a timetable stopping at X from 10:20 to 10:25, or passing it without a stop.
 local function timetable(id, stop)
 	local entry = {name = "X", arrival = stop and Time.hm(10, 20) or nil, departure = stop and Time.hm(10, 25) or Time.hm(10, 20)}
-	local t = {id = id, stations = {{name = "A", departure = Time.hm(10, 0)}, entry, {name = "B", arrival = Time.hm(10, 40)}}}
+	local t = {id = id, currentStation = 1, stations = {{name = "A", departure = Time.hm(10, 0)}, entry, {name = "B", arrival = Time.hm(10, 40)}}}
 	t.isFinished = function(self) return self.stations[3].arrivalAct ~= nil end
 	t.getPriority = function() return 2 end
 	timetables[id] = t

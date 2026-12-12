@@ -316,7 +316,7 @@ function EntrySchedule:giveTimetable(entry, tile)
 	local track = tile:getTrack()
 	local driver = track and TrainCommands.findDriver(track)
 	if track and driver and assert(entry.vehicleNames)[_API:vehicleGetSceneryName(driver) or ""] then
-		local given, problem = TrainCommands.giveTimetable(track, entry.timetableID, entry.data, entry.startTime, driver)
+		local given, problem = TrainCommands.giveTimetable(track, entry.timetableID, entry.data, entry.startTime, driver, false, true)
 		local values = {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, problem = problem}
 		local message = Message(given and "entry.cameIn" or "entry.timetableNotTaken", values)
 		_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)

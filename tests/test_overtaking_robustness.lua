@@ -34,6 +34,8 @@ local station = {name = "Station", shortcut = "ST", w = 8, h = 1, tiles = {
 
 T.test("a train coming to a track can go on from it only forward, as it does not stop there to change its direction", function()
 	_Obj = Objects()
+	-- No station is on a schematic of the map, so no way through it is looked for (see `ServerTimetable:markReversals()`).
+	_MapIndex = {getSchematicForStation = function() return nil end}
 	local st = _Obj:addSchematic("ST")
 	st:reload(station)
 	_Obj:addTimetable("R1", {stations = {{name = "Origin", speed = 100}, {name = "Fin", travelTime = 20}}}, "10:00")

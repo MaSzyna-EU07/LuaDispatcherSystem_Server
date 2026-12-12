@@ -78,7 +78,7 @@ local function newTrain()
 	head = {track = "st1", from = "before", dir = 1, tile = st1}
 	_CurrentTime, _Ticks = Time.hm(10, 0), 0
 	local entry = {name = "X", track = "1", arrival = Time.hm(10, 0), departure = Time.hm(10, 15)}
-	local train = DispatcherTrain(schematic, {id = "R1", stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
+	local train = DispatcherTrain(schematic, {id = "R1", hasReversalsToGive = function() return false end, stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
 	train.steps = {{tile = st1, entry = entry}, {tile = exitE}}
 	train.overtakingDecided = true
 	return train

@@ -33,6 +33,12 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@field hold TrainHold? Set when the train waits on this step to let a faster train pass, see `Overtaking`.
 ---@field waitingSince number? Set while the train waits for the best way out of this step to be cleared by a passing train, see `DispatcherTrain:mayTakeWorseWay()`.
 ---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
+---@field reverses boolean? Set on the station track the train changes its direction on to go on, as its way through the map leads back from there
+---(see `MapPathNode.reverses`): the way out of it is set only once the train is on that track, see `DispatcherTrain:isStepReady()`.
+---@field turnStarted boolean? Set once the train has started to change its direction on this step, at a station with the mark `@`: its locomotive
+---runs around it, or its driver changes the cab on their own, see `DispatcherTrain:turnAtMarkedStation()`.
+---@field ownCabChangeUntil integer? Until when the driver of the train, which can be driven from its rear end, is waited for to change the cab
+---on their own on this step, at a station with the mark `@`, as `_Ticks`, see `DispatcherTrain:turnAtMarkedStation()`.
 ---@field waitsForLine boolean? Set on the side track a train which does not stop on the station waits on for its way out, see `DispatcherTrain:mayWaitAt()`.
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
@@ -72,6 +78,9 @@ local PASSENGER_PRIORITY = 2
 local PASSING_WAIT = 60
 ---How many meters longer than a train a track must be for the train to fit on it, as the AI does not stop exactly at the semaphore.
 local FIT_MARGIN = 10
+---How many seconds the driver of a train which can be driven from its rear end, standing on the track of a station marked with `@`, gets to stop
+---at the W4 there before the time to change the cab on their own (see `TrainTracker:getCabChangeTime()`) starts, see `DispatcherTrain:turnAtMarkedStation()`.
+local OWN_CAB_CHANGE_STOP = 60
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
@@ -120,6 +129,10 @@ function DispatcherTrain:new(schematic, timetable)
 	---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
 	---of the train has entered since, see `:hasPassedStart()`.
 	self.plannedChange = 0
+	---Whether the way of the train through the map leads back from a station of this schematic, so that it changes its direction there,
+	---also where it does not stop (see `:canReverseOn()`). Found with each plan: a plan made again for the train standing on that station
+	---takes the one before into account, through `:canReverseOn()`.
+	self.reversesHere = false
 end
 
 ---Makes the plan of this train: the list of steps for it to be dispatched through the schematic.
@@ -137,7 +150,8 @@ function DispatcherTrain:plan(tile)
 	-- Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
 	local problem = nil
 	-- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
-	local exitTile, finalHere = self:getExitTile(tile)
+	local exitTile, finalHere, reverses = self:getExitTile(tile)
+	self.reversesHere = reverses
 	if not exitTile and not finalHere then
 		local target = TrainWays.getTarget(timetable)
 		if self:wouldGoOnReversed(tile) then
@@ -152,8 +166,7 @@ function DispatcherTrain:plan(tile)
 		end
 	end
 	-- Add any stations in between that are there on this schematic.
-	-- TODO: What about passing through the schematic multiple times?
-	local entries = self:getStationEntries()
+	local entries = self:getStationEntries(reverses and tile.warpID ~= nil)
 	local random = _Random:derive("station_track", timetable.id, self.schematic.shortcut)
 	local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
 	picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
@@ -185,6 +198,9 @@ function DispatcherTrain:plan(tile)
 				self.steps[#self.steps].entry = entry
 			end
 		end
+	end
+	if reverses and tile.warpID then
+		self:markReversal()
 	end
 	if exitTile then
 		table.insert(self.steps, {tile = exitTile})
@@ -679,39 +695,73 @@ function DispatcherTrain:isHeld(hold)
 end
 
 ---Returns a list of timetable entries to be dispatched towards on this schematic, in the order of their servicing.
----Already serviced stations or stations where the train does not stop are omitted.
+---Already serviced stations or stations where the train does not stop are omitted, unless the train changes its direction here,
+---as it needs a station track to do so (see `:markReversal()`). The train may come through this schematic more than once
+---(see `TrainWays.getWaypoints()`), so only the stations of this time are taken: from the current station on (see `Timetable.currentStation`),
+---the first ones on this schematic, up to the next station on the map on another schematic.
+---@param reverses boolean Whether the train changes its direction here.
 ---@return TimetableEntry[]
-function DispatcherTrain:getStationEntries()
+function DispatcherTrain:getStationEntries(reverses)
 	local entries = {}
-	for i, entry in ipairs(self.timetable.stations) do
-		if entry.arrival and not entry.departureAct and self.schematic.index.stations[entry.name] then
-			table.insert(entries, entry)
+	local stations = self.timetable.stations
+	local started = false
+	for i = self.timetable.currentStation, #stations do
+		local entry = stations[i]
+		if self.schematic.index.stations[entry.name] then
+			started = true
+			if (entry.arrival or reverses) and not entry.departureAct then
+				table.insert(entries, entry)
+			end
+		elseif started and _MapIndex:getSchematicForStation(entry.name) then
+			break
 		end
 	end
 	return entries
 end
 
+---Marks the last station step of the plan of this train, which has come in and goes back from a station here (see `:getExitTile()`),
+---as the one it changes its direction on (see `TrainStep.reverses`). If it gets to no station track, its plan leads straight to the exit.
+---@private
+function DispatcherTrain:markReversal()
+	for i = #self.steps, 2, -1 do
+		if self.steps[i].entry then
+			self.steps[i].reverses = true
+			return
+		end
+	end
+	_Log.write(string.format("Train %s should change its direction on %s, but no station track there can be reached", self.timetable.id, self.schematic.shortcut), Severity.ERROR)
+end
+
 ---Returns the exit tile for this train to leave the schematic through: towards its final station, or, if that station is not on the map,
 ---towards the end of the scenery it leaves through (see `TrainWays.getTarget()`), which may be an exit of this schematic.
+---The way leads through the other stations of its timetable on the map (see `TrainWays.getMapPath()`).
 ---Returns `nil` if the tile cannot be found or the final station of the train is on this schematic, and `true` as the second value in the latter case.
+---Returns as the third value whether the train changes its direction here to leave through that exit, see `MapPathNode.reverses`.
 ---@param tile Tile The tile the train is coming from (or currently at).
----@return Tile?, boolean?
+---@return Tile?, boolean?, boolean
 function DispatcherTrain:getExitTile(tile)
 	local timetable = self.timetable
 	local target = TrainWays.getTarget(timetable)
 	if not target then
 		_Log.write(string.format("Could not find schematic for station %s, nor an end of the scenery towards it, aborting", timetable:getFinalStationName()), Severity.ERROR)
-		return nil
+		return nil, nil, false
 	end
-	if target.schematic == self.schematic and not target.exits then
+	if not target.exits and TrainWays.endsOn(timetable, self.schematic) then
 		-- This is the final station! We're done!
-		return nil, true
+		return nil, true, false
 	end
 	-- The track of the final station steers which way the train leaves this schematic. If it cannot be reached,
 	-- another track of that station is tried, and then only the schematic of that station.
 	-- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
 	local start = {tile = tile, head = self:getHeadOnTile(tile), canReverse = self:canReverseOn(tile.trackID)}
-	local path, reached, preferred = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true)
+	local path, reached, preferred, skipped = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true)
+	if path and #path == 1 and not path[1].exitOut then
+		-- The stations it has still to go through elsewhere cannot be reached, so its way ends here.
+		return nil, true, false
+	end
+	for i, waypoint in ipairs(skipped) do
+		_Log.write(string.format("Station %s of train %s cannot be reached on its way, it is left out", table.concat(waypoint.names, ", "), timetable.id), Severity.ERROR)
+	end
 	if not target.exits then
 		local finalEntry = timetable.stations[#timetable.stations]
 		local station = target.schematic.index.stations[finalEntry.name]
@@ -726,15 +776,15 @@ function DispatcherTrain:getExitTile(tile)
 	end
 	if not path then
 		_Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
-		return nil
+		return nil, nil, false
 	end
 	local exitOut = assert(path[1].exitOut)
 	local exitTile = self.schematic.index:getExit(exitOut)
 	if not exitTile then
 		_Log.write(string.format("Target tile pertaining to exit %s not found, aborting", exitOut), Severity.ERROR)
-		return nil
+		return nil, nil, false
 	end
-	return exitTile
+	return exitTile, nil, path[1].reverses == true
 end
 
 ---Returns whether this train, standing on the given tile, could go on from this schematic towards its final station if it went the other way:
@@ -753,6 +803,7 @@ function DispatcherTrain:wouldGoOnReversed(tile)
 	end
 	pathfinder:setStartTile(tile, nil, true)
 	pathfinder:setTrain(self.timetable)
+	pathfinder:setWaypoints(TrainWays.getWaypoints(self.timetable))
 	local path = pathfinder:findPath()
 	return path ~= nil
 end
@@ -787,7 +838,8 @@ function DispatcherTrain:getFrontTile(tile)
 end
 
 ---Returns whether this train may change its direction on the given track, i.e. it has a stop on the station this track belongs to,
----and a driver's cab leads it the other way, if that is known (see `TrainTracker:canReverse()`): otherwise its locomotive is to run around it.
+---or its way through the map leads back from a station here (see `reversesHere`), and a driver's cab leads it the other way,
+---if that is known (see `TrainTracker:canReverse()`): otherwise its locomotive is to run around it.
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain:canReverseOn(trackID)
@@ -795,6 +847,9 @@ function DispatcherTrain:canReverseOn(trackID)
 	local station = trackInfo and trackInfo.stationID
 	if not station or _Obj.trainTracker:canReverse(self.timetable.id) == false then
 		return false
+	end
+	if self.reversesHere then
+		return true
 	end
 	for i, entry in ipairs(self.timetable.stations) do
 		-- Arrival times are present only where the train stops.
@@ -825,10 +880,14 @@ function DispatcherTrain:isStepReady()
 		end
 	end
 	local entry = step.entry
+	local track = step.tile:getTrack()
+	if step.reverses and not (track and self:isOnTrack(track)) then
+		-- The way back from there starts behind the train, so it is set once the train is there, see `:changeCabIfNeeded()`.
+		return false, string.format("waiting for the train to arrive at %s to change its direction", tostring(entry and entry.name)), {reason = TrainWaitReason.ARRIVING, by = entry and entry.name}
+	end
 	if not entry or not ServerTimetable.waitsForDeparture(self.timetable, entry) then
 		return true
 	end
-	local track = step.tile:getTrack()
 	if not track or not self:isOnTrack(track) then
 		return false, string.format("waiting for the train to arrive at %s", entry.name), {reason = TrainWaitReason.ARRIVING, by = entry.name}
 	end
@@ -1004,7 +1063,25 @@ function DispatcherTrain:mayStartStep(resumeTile)
 		end
 		return false
 	end
+	self:giveReversalsBeforeLeaving()
 	return true
+end
+
+---Gives this train, about to leave the track of its first step, its timetable again with the mark `@` of the stations where it changes
+---its direction, if it has not got it yet (see `ServerTimetable.reversalsGiven`): it is not told to change the cab after that until
+---it gets there. Its cab has been changed before, if needed (see `:changeCabIfNeeded()`).
+---@private
+function DispatcherTrain:giveReversalsBeforeLeaving()
+	if self.step ~= 1 then
+		return
+	end
+	local timetable = self.timetable --[[@as ServerTimetable]]
+	local track = self.steps[1].tile:getTrack()
+	if not track or not self:isOnTrack(track) or not timetable:hasReversalsToGive() then
+		return
+	end
+	_Log.write(string.format("Train %s gets its timetable again with the mark @ of the stations where it changes its direction", timetable.id), Severity.INFO)
+	TrainCommands.giveReversals(track, timetable)
 end
 
 ---Returns the route out of the current step of this train to the track of the next one, or `nil` if none is free. A side track taken since it
@@ -1745,9 +1822,17 @@ function DispatcherTrain:changeCabIfNeeded()
 	if not nextStep or not track or tracker:canReverse(id) == nil or not self:isOnTrack(track) then
 		return true
 	end
+	local turning, turnReason = self:turnAtMarkedStation(track)
+	if turning then
+		return false, turnReason
+	end
 	local best = self:findRoute(nil, nextStep.tile, true)
 	if not (best and self:startsBehind(best)) then
 		return true
+	end
+	local ownUntil = self.steps[self.step].ownCabChangeUntil
+	if ownUntil and _Ticks < ownUntil then
+		return false, string.format("its driver is to change the cab on their own, %d s left", ownUntil - _Ticks)
 	end
 	local head = assert(self:getHead())
 	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, id)
@@ -1757,6 +1842,46 @@ function DispatcherTrain:changeCabIfNeeded()
 	local delay = tracker:startCabChange(id)
 	_Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
 	return false, string.format("its driver is changing the cab, %d s left", delay)
+end
+
+---Has this train, standing on the given track of the current step, where it changes its direction (see `TrainStep.reverses`), change it there
+---if its station has the mark `@` in the timetable of the train (see `ServerTimetable:markReversals()`). The mark makes the driver of a train
+---with a locomotive uncouple it after stopping and go on shunting, so its locomotive is run around the train (see `Objects:startRunAround()`),
+---while the driver of a train which can be driven from its rear end, e.g. a multiple unit, changes the cab on their own after stopping at the W4.
+---The way out is set once the train tracker has seen the driver in the other cab (see `TrainTracker:hasTurnedAround()`); until `ownCabChangeUntil`
+---the driver is not told to change it (see `:changeCabIfNeeded()`), and after it they are, as the scenery may have no W4 of the station
+---for the track of the train, where the mark takes effect. Done once for the step. Returns whether the train waits for the run-around,
+---and why: also a train which needs a run-around which has not started, which the client has been told (see `Objects:startRunAround()`).
+---@private
+---@param track Track The track of the current step.
+---@return boolean, string?
+function DispatcherTrain:turnAtMarkedStation(track)
+	local id = self.timetable.id
+	local step = self.steps[self.step]
+	local current = self.timetable.currentStation
+	if not step.reverses or self.timetable.stations[current] ~= step.entry or not self.timetable:hasRunAroundAt(current) then
+		return false
+	end
+	local tracker = _Obj.trainTracker
+	if tracker:canReverse(id) == false then
+		if not step.turnStarted then
+			step.turnStarted = true
+			_Log.write(string.format("Train %s changes its direction at %s: its locomotive is run around it", id, step.entry.name), Severity.INFO)
+			_Obj:startRunAround(track)
+		end
+		if _Obj:getRunAround(id) then
+			return true, "its locomotive runs around it"
+		end
+		return true, string.format("its locomotive has to run around it on %s, but the run-around has not started", track.id)
+	end
+	if step.turnStarted then
+		return false
+	end
+	step.turnStarted = true
+	local wait = OWN_CAB_CHANGE_STOP + tracker:getCabChangeTime(id)
+	step.ownCabChangeUntil = _Ticks + wait
+	_Log.write(string.format("Train %s is to change its cab on its own at %s, marked with @, within %d s", id, step.entry.name, wait), Severity.INFO)
+	return false
 end
 
 ---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).

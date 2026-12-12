@@ -179,6 +179,9 @@ end
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
 	local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
+	-- Before the train is forgotten: finding its way reads its consist (see `MapPathfinder:setTrain()`), which may not be known under
+	-- its new number yet, as its driver gets the timetable only after this, and the tracker would keep that until the next tick.
+	timetable:markReversals()
 	-- The train may go the other way with its new timetable, so it is checked again, see `WrongWayTrains:update()`.
 	self.trainTracker:forgetTrain(id)
 	self.wrongWayTrains:forget(id)

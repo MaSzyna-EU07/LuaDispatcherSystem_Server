@@ -156,7 +156,7 @@ T.test("the locomotive goes around its train step by step, with time before each
 	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.STOP, "too early for the third route")
 	wait(1)
 	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.MS2 and _Obj:assertGetSwitch("W1").state == true, "move 3: straight to T1")
-	assert(commands[1] == "loco:Shunt -3 3", "couple, then wait as a train: " .. table.concat(commands, ","))
+	assert(commands[1] == "loco:Shunt -3 -3", "couple, change the cab, then wait as a train: " .. table.concat(commands, ","))
 	enter("TW1", loco)
 	free("TA")
 	enter("T1", loco)
@@ -181,6 +181,89 @@ T.test("the locomotive goes around its train step by step, with time before each
 	head = assert(_Obj.trainTracker:getHead("TME1"), "no front of " .. "TME1")
 	assert(head.track == "TW1" and head.from == "T1", string.format("%s from %s", head.track, head.from))
 	assert(timetable.departureCandidate and timetable.departureCandidate.trackID == "T1", "the departure is from T1, when the train leaves it")
+end)
+
+T.test("the first route is set only once the locomotive has been uncoupled, as a driver who has not stopped would shunt with the whole train", function()
+	setUp()
+	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	local getConsist = _Obj.trainTracker.getConsist
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getConsist = function() return consist end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getTracks = function() return {"T1"} end
+	_Obj:startRunAround(track("T1"))
+	wait(60)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "the driver has not stopped and uncoupled yet")
+	-- The driver has stopped at the W4 and uncoupled the locomotive: they get the time to go on shunting.
+	consist = {{vehicle = loco}}
+	wait(1) -- seen in the next update
+	wait(9)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "move 1")
+	-- Uncoupled soon after the start: the time from the start is waited for, as before.
+	setUp()
+	consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	_Obj.trainTracker.getConsist = function() return consist end
+	_Obj.trainTracker.getTracks = function() return {"T1"} end
+	_Obj:startRunAround(track("T1"))
+	wait(4)
+	consist = {{vehicle = loco}}
+	wait(15)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "move 1, after the time from the start")
+	_Obj.trainTracker.getConsist = getConsist
+end)
+
+T.test("a driver who has not uncoupled the locomotive while the train has been standing is told to, as the station may have no W4 for it", function()
+	setUp()
+	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	local tracks = {"T1", "TW1"}
+	local tracker = _Obj.trainTracker
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.getConsist = function() return consist end
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.getTracks = function() return tracks end
+	_Obj:startRunAround(track("T1"))
+	wait(30)
+	-- The rear of the train has left the switch, and the train rolls on to the semaphore.
+	tracks = {"T1"}
+	wait(180)
+	assert(#commands == 0, "the train may still be rolling: " .. table.concat(commands, ","))
+	wait(1)
+	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+	wait(180)
+	assert(#commands == 1, "told once: " .. table.concat(commands, ","))
+	consist = {{vehicle = loco}}
+	wait(10)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "move 1")
+end)
+
+T.test("the run-around is done once the locomotive has coupled to the cars and its driver has had the time to change the cab, which tells the direction", function()
+	setUp()
+	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	local found = {}
+	local tracker = _Obj.trainTracker
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.getConsist = function() return consist end
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.findDirectionByCab = function(_, id) table.insert(found, id) return true end
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"))
+	-- The locomotive has come back to the cars after its last move.
+	consist = {{vehicle = loco}}
+	runAround.state = "coupling"
+	wait(30)
+	assert(_Obj:getRunAround("TME1") and #found == 0, "not coupled yet")
+	consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	wait(15)
+	assert(_Obj:getRunAround("TME1") and #found == 0, "the driver is changing the cab")
+	wait(1)
+	assert(_Obj:getRunAround("TME1") == nil and #found == 1 and found[1] == "TME1", "the direction is found by the cab")
+	assert(notifications[#notifications]:find("done", 1, true), notifications[#notifications])
 end)
 
 T.test("a train which has arrived from the other side is run around the other way", function()
