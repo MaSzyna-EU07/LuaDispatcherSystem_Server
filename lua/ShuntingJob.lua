@@ -90,13 +90,16 @@ function ShuntingJob:say(text, color)
 	end
 end
 
----Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account, or `nil` if there is none.
+---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account unless told otherwise,
+---or `nil` if there is none.
 ---@param startTile Tile The semaphore tile to start from.
 ---@param targetTile Tile The target tile.
+---@param ignoreOccupied boolean? Whether the track occupancy is ignored, e.g. to tell whether the moves are possible at all.
 ---@return Path?
-function ShuntingJob.findPath(startTile, targetTile)
+function ShuntingJob.findPath(startTile, targetTile, ignoreOccupied)
 	local pathfinder = Pathfinder(startTile, targetTile)
 	pathfinder:setMode(PathMode.SHUNT)
+	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
 	return pathfinder:findPath()
 end
 
@@ -172,14 +175,15 @@ end
 ---@param arrival TrainHead Where the train has arrived on it.
 ---@param backTrack string The track to go back to.
 ---@param through string? The track the way back goes through, e.g. the one a train has arrived from, to come to its other end.
+---@param ignoreOccupied boolean? Whether the track occupancy is ignored, see `ShuntingJob.findPath()`.
 ---@return Tile?
-function ShuntingJob.findReturn(schematic, trackID, arrival, backTrack, through)
+function ShuntingJob.findReturn(schematic, trackID, arrival, backTrack, through, ignoreOccupied)
 	local target = schematic:getPathTarget(backTrack, PathMode.SHUNT)
 	if not target then
 		return nil
 	end
 	for i, start in ipairs(ShuntingJob.getSemaphoresBehind(schematic, trackID, arrival)) do
-		local path = ShuntingJob.findPath(start, target)
+		local path = ShuntingJob.findPath(start, target, ignoreOccupied)
 		if path and (not through or ShuntingJob.pathGoesThrough(path, through)) then
 			return start
 		end

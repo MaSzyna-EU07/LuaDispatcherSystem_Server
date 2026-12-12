@@ -382,6 +382,24 @@ T.test("no run-around if the direction of the train is not known, or without a t
 	assert(notifications[2]:find("no train with a timetable", 1, true), notifications[2])
 end)
 
+T.test("a run-around is told possible on a track ahead of the train, from where it comes to it, regardless of the tracks occupied", function()
+	-- A train comes from TA onto the station tracks.
+	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = true, true, true
+	createStation(true)
+	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = nil, nil, nil
+	local RunAround = require("lua.RunAround")
+	local schematic = _Obj:assertGetSchematic("ST")
+	local fromWest = schematic:assertGetTile(1, 2)
+	assert(RunAround.isPossibleOn(schematic, fromWest, "T1", nil, true, false) == true, "on T1, with TX ahead and TA behind")
+	-- Occupied tracks do not matter, as the train is still coming.
+	enter("TX", car1)
+	assert(RunAround.isPossibleOn(schematic, fromWest, "T1", nil, true, false) == true)
+	-- T2 has no shunting target, so the locomotive cannot be shunted from it.
+	assert(RunAround.isPossibleOn(schematic, fromWest, "T2", nil, true, false) == false)
+	local arrival = assert(RunAround.findArrival(schematic, fromWest, "T1", nil, true, false))
+	assert(arrival.track == "T1" and arrival.from == "TW1" and arrival.dir == 3, string.format("%s from %s, %s", arrival.track, arrival.from, arrival.dir))
+end)
+
 T.test("the locomotive couples to passenger cars with the air pipe and the heating, and to freight cars without", function()
 	createStation(true)
 	local RunAround = require("lua.RunAround")

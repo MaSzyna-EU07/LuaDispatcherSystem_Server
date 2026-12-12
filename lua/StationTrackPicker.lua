@@ -8,6 +8,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---
 ---The track specified in the timetable is preferred. If it is missing or cannot be reached, another track of that station is picked instead.
 ---The tracks the train fits on (see `:setFits()`) come before the ones it does not, which are taken only if no other one can be.
+---Of the tracks the train fits on, the ones where its locomotive cannot be run around it come last at the station where it is to be
+---(see `:setRunAround()`), even the track specified in the timetable.
 ---If no track of a station fits, that station is skipped.
 ---If even the exit cannot be reached, the tracks are picked as if there was no exit, and `exitReachable` is set to `false`.
 ---If the direction of the train is known, the first move from the start tile must respect it (see `:setStartDirection()`).
@@ -48,6 +50,15 @@ function StationTrackPicker:new(schematic, startTile, entries, exitTile, random)
 	self.fits = function() return true end
 	---Whether the train goes only over electrified tracks, see `:setElectrified()`.
 	self.electrified = false
+	---The index of the entry at whose station the locomotive of the train is to be run around it, and whether it can be run around
+	---on the track of a tile, coming from another tile, see `:setRunAround()`.
+	---@type integer?
+	self.runAroundIndex = nil
+	---@type (fun(prevTile: Tile, tile: Tile): boolean?)?
+	self.runAroundPossible = nil
+	---The results of `runAroundPossible`, keyed by the tile the train comes from and the station tile.
+	---@type table<Tile, table<Tile, boolean>>
+	self.runAroundCache = {}
 end
 
 ---Sets how to tell whether the train fits on the track of a tile, see `DispatcherTrain:fitsOn()`. Must be called before `:pick()`.
@@ -61,6 +72,16 @@ end
 ---@param electrified boolean Whether the train goes only over electrified tracks.
 function StationTrackPicker:setElectrified(electrified)
 	self.electrified = electrified
+end
+
+---Sets the entry at whose station the locomotive of the train is to be run around it, e.g. as the train goes back from there
+---(see `DispatcherTrain:needsRunAroundAt()`), and how to tell whether that is possible on the track of a station tile, for the train coming from
+---another tile (see `RunAround.isPossibleOn()`): `false` if it is not, `nil` if it cannot be told. Must be called before `:pick()`.
+---@param index integer The index of the entry.
+---@param possible fun(prevTile: Tile, tile: Tile): boolean? Whether the run-around is possible.
+function StationTrackPicker:setRunAround(index, possible)
+	self.runAroundIndex = index
+	self.runAroundPossible = possible
 end
 
 ---Sets the direction of the train on the start tile, so that the first move respects it like the dispatching will.
@@ -104,7 +125,7 @@ function StationTrackPicker:pickFrom(i, prevTile, target)
 	if self.deadEnds[i][prevTile] then
 		return false
 	end
-	for j, candidate in ipairs(self:getCandidates(self.entries[i], prevTile)) do
+	for j, candidate in ipairs(self:getCandidates(i, prevTile)) do
 		if self:isReachable(prevTile, candidate) and self:pickFrom(i + 1, candidate, target) then
 			self.picked[i] = candidate
 			return true
@@ -141,11 +162,13 @@ end
 ---The track specified in the timetable comes first, then the track the train is already standing on (if it belongs to this station),
 ---and then all other tracks of that station in random order, the same for this station each time.
 ---The train is standing on a station track if the previous tile is on that track, not necessarily the same tile.
+---The tracks the train does not fit on go last, and before them the ones where its locomotive cannot be run around it, if it is to be there.
 ---@private
----@param entry TimetableEntry The timetable entry.
+---@param i integer The index of the timetable entry.
 ---@param prevTile Tile The tile the train is coming from (or is at right now).
 ---@return Tile[]
-function StationTrackPicker:getCandidates(entry, prevTile)
+function StationTrackPicker:getCandidates(i, prevTile)
+	local entry = self.entries[i]
 	local station = self.schematic.index.stations[entry.name]
 	if not station then
 		return {}
@@ -154,7 +177,7 @@ function StationTrackPicker:getCandidates(entry, prevTile)
 	local preferred = entry.track and station.tracks[entry.track]
 	local current = nil
 	local others = {}
-	for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+	for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
 		local stationTile = station.tracks[trackName]
 		if _IsSameTrack(stationTile, prevTile) then
 			current = stationTile
@@ -171,18 +194,45 @@ function StationTrackPicker:getCandidates(entry, prevTile)
 	if current and current ~= preferred then
 		table.insert(candidates, current)
 	end
-	for i, stationTile in ipairs(others) do
+	for j, stationTile in ipairs(others) do
 		table.insert(candidates, stationTile)
 	end
-	-- The tracks the train does not fit on go last, in the same order.
-	local fitting, tooShort = {}, {}
-	for i, stationTile in ipairs(candidates) do
-		table.insert(self.fits(stationTile) and fitting or tooShort, stationTile)
+	-- The tracks the train does not fit on go last, and before them the ones it cannot be run around on, in the same order.
+	local fitting, noRunAround, tooShort = {}, {}, {}
+	for j, stationTile in ipairs(candidates) do
+		if not self.fits(stationTile) then
+			table.insert(tooShort, stationTile)
+		elseif i == self.runAroundIndex and not self:isRunAroundPossible(prevTile, stationTile) then
+			table.insert(noRunAround, stationTile)
+		else
+			table.insert(fitting, stationTile)
+		end
 	end
-	for i, stationTile in ipairs(tooShort) do
+	if preferred and noRunAround[1] == preferred and #fitting > 0 then
+		_Log.write(string.format("Track %s of station %s does not allow running the locomotive around the train, the other tracks are tried first", entry.track, entry.name), Severity.INFO)
+	end
+	for j, stationTile in ipairs(noRunAround) do
+		table.insert(fitting, stationTile)
+	end
+	for j, stationTile in ipairs(tooShort) do
 		table.insert(fitting, stationTile)
 	end
 	return fitting
+end
+
+---Returns whether the locomotive of the train coming from the given tile can be run around it on the track of the given station tile,
+---see `:setRunAround()`. A run-around which cannot be told is taken for a possible one. The results are cached.
+---@private
+---@param prevTile Tile The tile the train is coming from.
+---@param stationTile Tile The station tile.
+---@return boolean
+function StationTrackPicker:isRunAroundPossible(prevTile, stationTile)
+	local possible = assert(self.runAroundPossible, "Set the run-around first")
+	self.runAroundCache[prevTile] = self.runAroundCache[prevTile] or {}
+	if self.runAroundCache[prevTile][stationTile] == nil then
+		self.runAroundCache[prevTile][stationTile] = possible(prevTile, stationTile) ~= false
+	end
+	return self.runAroundCache[prevTile][stationTile]
 end
 
 return StationTrackPicker

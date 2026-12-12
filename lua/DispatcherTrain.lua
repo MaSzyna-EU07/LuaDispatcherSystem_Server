@@ -12,6 +12,7 @@ local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
 local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.TrainCommands")
+local RunAround = require("lua.RunAround")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.
@@ -172,6 +173,14 @@ function DispatcherTrain:plan(tile)
 	picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
 	picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
 	picker:setElectrified(self:isElectric())
+	local runAroundIndex = self:getRunAroundIndex(entries, reverses and tile.warpID ~= nil, tile)
+	if runAroundIndex then
+		picker:setRunAround(runAroundIndex, function(prevTile, stationTile)
+			local head = prevTile == tile and self:getHeadOnTile(tile) or nil
+			local allowReverse = prevTile ~= tile or self:canReverseOn(tile.trackID)
+			return RunAround.isPossibleOn(self.schematic, prevTile, assert(stationTile.trackID), head, allowReverse, self:isElectric())
+		end)
+	end
 	local stationTiles = picker:pick()
 	if exitTile and not picker.exitReachable then
 		-- A step which can never be dispatched would hold the train on its last station forever.
@@ -717,6 +726,35 @@ function DispatcherTrain:getStationEntries(reverses)
 		end
 	end
 	return entries
+end
+
+---Returns the index of the given station entries of this train at whose station its locomotive is to be run around it, so that a track
+---where it can be is picked there (see `StationTrackPicker:setRunAround()`): the last one if the train changes its direction there, having come
+---in through an exit (see `:markReversal()`), or else the first one whose station the timetable has a run-around at
+---(see `ServerTimetable:hasRunAroundAt()`), unless the train stands on a track of that station already, e.g. after its run-around.
+---Only for a train which cannot be driven from its rear end (see `TrainTracker:canReverse()`), and only where it stops.
+---Returns `nil` if there is none.
+---@private
+---@param entries TimetableEntry[] The station entries, see `:getStationEntries()`.
+---@param reverses boolean Whether the train changes its direction here, having come in through an exit.
+---@param tile Tile The tile the train is coming from or standing on.
+---@return integer?
+function DispatcherTrain:getRunAroundIndex(entries, reverses, tile)
+	if #entries == 0 or _Obj.trainTracker:canReverse(self.timetable.id) ~= false then
+		return nil
+	end
+	if reverses then
+		return entries[#entries].arrival and #entries or nil
+	end
+	local standingAt = not tile.warpID and tile.trackID and _MapIndex:getStationForTrack(tile.trackID) or nil
+	for i, entry in ipairs(entries) do
+		for j, station in ipairs(self.timetable.stations) do
+			if station == entry and entry.arrival and entry.name ~= standingAt and self.timetable:hasRunAroundAt(j) then
+				return i
+			end
+		end
+	end
+	return nil
 end
 
 ---Marks the last station step of the plan of this train, which has come in and goes back from a station here (see `:getExitTile()`),

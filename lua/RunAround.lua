@@ -1,4 +1,5 @@
 local ShuntingJob = require("lua.ShuntingJob")
+local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
@@ -133,45 +134,146 @@ function RunAround:new(schematic, trackID, timetableID, uncouple)
 	self.coupledAt = nil
 end
 
----Returns the first track of the given path other than the track of the train, or `nil` if there is none.
----@private
----@param path Path The path.
----@return string?
-function RunAround:getFirstTrackOff(path)
-	for i, node in ipairs(path) do
-		if node.tile.trackID and node.tile.trackID ~= self.trackID then
-			return node.tile.trackID
-		end
-	end
-end
+---The moves of a run-around, as found by `RunAround.findMoves()`: the semaphore in front of the train the locomotive leaves from, the track X
+---it goes to, the semaphore behind it there, the track Y it goes to from there, and the semaphore behind it there, from which it goes back
+---to the train. `farEnd` is the track next to the track of the train at the end the locomotive leaves from.
+---@alias RunAroundMoves {start1: Tile, x: string, start2: Tile, y: string, start3: Tile, farEnd: string?}
 
----Returns the IDs of the tracks of this schematic which have a shunting target, except the given ones, sorted.
----@private
+---Returns the IDs of the tracks of the given schematic which have a shunting target, except the given ones, sorted.
+---@param schematic Schematic The schematic.
 ---@param except table<string, true> The tracks to be skipped.
 ---@return string[]
-function RunAround:getShuntingTracks(except)
+local function getShuntingTracks(schematic, except)
 	local tracks = {}
-	for i, trackID in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.tracks)) do
-		if not except[trackID] and self.schematic.index:getTrack(trackID).shuntTarget then
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
+		if not except[trackID] and schematic.index:getTrack(trackID).shuntTarget then
 			table.insert(tracks, trackID)
 		end
 	end
 	return tracks
 end
 
----Returns the shunting path of the locomotive from the given semaphore to the given track, with the track occupancy taken into account,
----and where the locomotive arrives on that track. Returns `nil` if there is no such path.
----@private
+---Returns the shunting path of the locomotive from the given semaphore to the given track, and where the locomotive arrives on that track.
+---Returns `nil` if there is no such path.
+---@param schematic Schematic The schematic.
 ---@param start Tile The semaphore tile to start from.
 ---@param trackID string The track to go to.
+---@param ignoreOccupied boolean Whether the track occupancy is ignored.
 ---@return Path?, TrainHead?
-function RunAround:findMove(start, trackID)
-	local target = self.schematic:getPathTarget(trackID, PathMode.SHUNT)
-	local path = target and ShuntingJob.findPath(start, target)
+local function findMove(schematic, start, trackID, ignoreOccupied)
+	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
+	local path = target and ShuntingJob.findPath(start, target, ignoreOccupied)
 	local arrival = path and ShuntingJob.getArrival(path, trackID)
 	if arrival then
 		return path, arrival
 	end
+end
+
+---Returns the first track of the given path other than the given track, or `nil` if there is none.
+---@param path Path The path.
+---@param trackID string The track of the train.
+---@return string?
+local function getFirstTrackOff(path, trackID)
+	for i, node in ipairs(path) do
+		if node.tile.trackID and node.tile.trackID ~= trackID then
+			return node.tile.trackID
+		end
+	end
+end
+
+---Finds the three moves of the locomotive of the train standing on the given track of the given schematic as given (see `RunAroundMoves`):
+---forward to a track X, back through another track to a track Y, and back from Y to the train, coming to it from the side it has arrived from,
+---through the track it has come from (`head.from`). Returns `nil` and why if there are no such moves.
+---@param schematic Schematic The schematic the run-around is planned on.
+---@param trackID string The track the train is standing on.
+---@param head TrainHead Where the front of the train is: on that track, with `tile` and `from` known.
+---@param ignoreOccupied boolean Whether the track occupancy is ignored, to tell whether a run-around is possible there at all.
+---@return RunAroundMoves?, Message?
+function RunAround.findMoves(schematic, trackID, head, ignoreOccupied)
+	if head.track ~= trackID or not head.tile or not head.from then
+		return nil, Message("runAround.directionUnknown")
+	end
+	local trackInfo = schematic.index:getTrack(trackID)
+	if not trackInfo or not trackInfo.shuntTarget then
+		return nil, Message("runAround.noTarget")
+	end
+	local start1 = schematic:getSemaphoreTileAhead(trackInfo, head)
+	if not start1 then
+		return nil, Message("runAround.noSemaphore")
+	end
+	for i, x in ipairs(getShuntingTracks(schematic, {[trackID] = true})) do
+		local path1, arrivalX = findMove(schematic, start1, x, ignoreOccupied)
+		if path1 and arrivalX then
+			-- Back from X to a track Y, and from Y to the train, coming from the side it has arrived from.
+			for j, y in ipairs(getShuntingTracks(schematic, {[trackID] = true, [x] = true})) do
+				for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, x, arrivalX)) do
+					local _, arrivalY = findMove(schematic, start2, y, ignoreOccupied)
+					local start3 = arrivalY and ShuntingJob.findReturn(schematic, y, arrivalY, trackID, head.from, ignoreOccupied)
+					if start3 then
+						return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = getFirstTrackOff(path1, trackID)}
+					end
+				end
+			end
+		end
+	end
+	return nil, Message("runAround.noWay")
+end
+
+---Returns where a train coming from the given tile arrives on the given track of the given schematic, by a train path which ignores the track
+---occupancy, as `RunAround.findMoves()` takes it: the tile it enters the track on, the direction it goes there, and the track it comes from.
+---Returns `nil` if there is no such path.
+---@param schematic Schematic The schematic.
+---@param fromTile Tile The tile the train comes from: an exit, or a track it stands on.
+---@param trackID string The track the train goes to.
+---@param head TrainHead? Where the front of the train is, if it stands on the track of `fromTile`, see `TileGrid:pathfind()`.
+---@param allowReverse boolean Whether the train can go the other way from there.
+---@param electrified boolean Whether the train goes only over electrified tracks.
+---@return TrainHead?
+function RunAround.findArrival(schematic, fromTile, trackID, head, allowReverse, electrified)
+	local fromInfo = fromTile.trackID and schematic.index:getTrack(fromTile.trackID)
+	local target = schematic:getPathTarget(trackID, PathMode.TRAIN)
+	if not fromInfo or not target then
+		return nil
+	end
+	for i, start in ipairs(schematic:getPathStartTilesForTrain(fromTile.trackID, fromInfo, PathMode.TRAIN, head, allowReverse)) do
+		local pathfinder = Pathfinder(start, target)
+		pathfinder:setMode(PathMode.TRAIN)
+		pathfinder:setIgnoreOccupied(true)
+		pathfinder:setElectrified(electrified)
+		local path = pathfinder:findPath()
+		for j, node in ipairs(path or {}) do
+			local previous = path and path[j - 1]
+			if node.tile.trackID == trackID and node.dir1 and previous and previous.tile.trackID and previous.tile.trackID ~= trackID then
+				return {track = trackID, tile = node.tile, dir = _Dir.invertDir(node.dir1), from = previous.tile.trackID}
+			end
+		end
+	end
+	return nil
+end
+
+---Returns whether the locomotive of a train coming from the given tile to the given track of the given schematic can be run around it there,
+---regardless of the tracks occupied now: the train arrives as `RunAround.findArrival()` finds it, and the moves are found on the schematic
+---the run-around would be planned on (see `MapIndex:getShuntingSchematicForTrack()`). Returns `nil` if it cannot be told: no way of the train
+---to the track is found, or the run-around would be planned on another schematic, whose tiles the way does not lead over.
+---@param schematic Schematic The schematic the train goes through.
+---@param fromTile Tile The tile the train comes from.
+---@param trackID string The track the train goes to.
+---@param head TrainHead? Where the front of the train is, if it stands on the track of `fromTile`.
+---@param allowReverse boolean Whether the train can go the other way from there.
+---@param electrified boolean Whether the train goes only over electrified tracks.
+---@return boolean?
+function RunAround.isPossibleOn(schematic, fromTile, trackID, head, allowReverse, electrified)
+	local shunting = _MapIndex:getShuntingSchematicForTrack(trackID)
+	if not shunting then
+		return false
+	elseif shunting ~= schematic then
+		return nil
+	end
+	local arrival = RunAround.findArrival(schematic, fromTile, trackID, head, allowReverse, electrified)
+	if not arrival then
+		return nil
+	end
+	return RunAround.findMoves(schematic, trackID, arrival, true) ~= nil
 end
 
 ---Returns the message about this run-around which tells the given one.
@@ -182,71 +284,23 @@ function RunAround:getMessage(text)
 	return Message("runAround.message", {train = self.timetableID, track = self.trackID, text = text})
 end
 
----Returns the semaphore behind the locomotive arriving on the given track as given, from which it can go back to the train
----and come to the end of the train it has not been on, i.e. from the side the train has arrived from. Returns `nil` if there is none.
----@private
----@param trackID string The track the locomotive is on.
----@param arrival TrainHead Where the locomotive has arrived on that track.
----@param from string The track the train has arrived from.
----@return Tile?
-function RunAround:findReturn(trackID, arrival, from)
-	return ShuntingJob.findReturn(self.schematic, trackID, arrival, self.trackID, from)
-end
-
----Returns the second and the third move of the locomotive arriving on the track X as given: the semaphore behind it on X,
----the track Y it goes to from there, and the semaphore behind it on Y, from which it goes back to the train (see `:findReturn()`).
----Returns `nil` if there are no such moves.
----@private
----@param x string The track X.
----@param arrivalX TrainHead Where the locomotive has arrived on X.
----@param from string The track the train has arrived from.
----@return Tile?, string?, Tile?
-function RunAround:findWayBack(x, arrivalX, from)
-	for i, y in ipairs(self:getShuntingTracks({[self.trackID] = true, [x] = true})) do
-		for j, start2 in ipairs(ShuntingJob.getSemaphoresBehind(self.schematic, x, arrivalX)) do
-			local _, arrivalY = self:findMove(start2, y)
-			local start3 = arrivalY and self:findReturn(y, arrivalY, from)
-			if start3 then
-				return start2, y, start3
-			end
-		end
-	end
-end
-
 ---Plans the three moves of the locomotive. Returns `false` and the reason if the run-around is not possible right now.
 ---All three moves must be possible on the tracks free right now, and the last one must come to the train from the side it has arrived from.
 ---@return boolean, Message?
 function RunAround:plan()
 	local head = _Obj.trainTracker:getHead(self.timetableID)
-	if not head or head.track ~= self.trackID or not head.tile or not head.from then
+	if not head then
 		return false, Message("runAround.directionUnknown")
 	end
-	local trackInfo = self.schematic.index:getTrack(self.trackID)
-	if not trackInfo or not trackInfo.shuntTarget then
-		return false, Message("runAround.noTarget")
+	local moves, problem = RunAround.findMoves(self.schematic, self.trackID, head, false)
+	if not moves then
+		return false, problem
 	end
-	local start1 = self.schematic:getSemaphoreTileAhead(trackInfo, head)
-	if not start1 then
-		return false, Message("runAround.noSemaphore")
-	end
-	for i, x in ipairs(self:getShuntingTracks({[self.trackID] = true})) do
-		local path1, arrivalX = self:findMove(start1, x)
-		local start2, y, start3 = nil, nil, nil
-		if arrivalX then
-			start2, y, start3 = self:findWayBack(x, arrivalX, head.from)
-		end
-		if start2 then
-			assert(path1, "The path of the first move must exist")
-			assert(y, "The track of the second move must exist")
-			assert(start3, "The semaphore of the third move must exist")
-			local newMove = ShuntingJob.newMove
-			self.moves = {newMove(start1.semaphoreID, x), newMove(start2.semaphoreID, y), newMove(start3.semaphoreID, self.trackID)}
-			self.farEnd = self:getFirstTrackOff(path1)
-			self:say(Message("runAround.planned", {first = x, second = y}))
-			return true
-		end
-	end
-	return false, Message("runAround.noWay")
+	local newMove = ShuntingJob.newMove
+	self.moves = {newMove(moves.start1.semaphoreID, moves.x), newMove(moves.start2.semaphoreID, moves.y), newMove(moves.start3.semaphoreID, self.trackID)}
+	self.farEnd = moves.farEnd
+	self:say(Message("runAround.planned", {first = moves.x, second = moves.y}))
+	return true
 end
 
 ---Starts the run-around. The driver uncouples the locomotive on their own, or is told to, see the class description.

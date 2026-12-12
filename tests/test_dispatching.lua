@@ -14,7 +14,8 @@ local function tile(name, stationTrack)
 end
 
 ---Builds a picker over a fake schematic. `stations`: name -> {trackName -> tile}, `edges`: reachable {from, to} pairs.
-local function picker(stations, edges, startTile, entries, exitTile, seed)
+---`runAround`, if given, is `{index, possible}` for `StationTrackPicker:setRunAround()`.
+local function picker(stations, edges, startTile, entries, exitTile, seed, runAround)
 	local reachable = {}
 	for _, e in ipairs(edges) do
 		reachable[e[1]] = reachable[e[1]] or {}
@@ -28,7 +29,11 @@ local function picker(stations, edges, startTile, entries, exitTile, seed)
 		shortcut = "TEST", index = index,
 		doesPathExist = function(_, tiles) return reachable[tiles[1]] ~= nil and reachable[tiles[1]][tiles[2]] == true end,
 	}
-	return StationTrackPicker(schematic, startTile, entries, exitTile, require("lua.core.Random")(seed or 1)):pick()
+	local p = StationTrackPicker(schematic, startTile, entries, exitTile, require("lua.core.Random")(seed or 1))
+	if runAround then
+		p:setRunAround(runAround[1], runAround[2])
+	end
+	return p:pick()
 end
 
 local start, exit = tile("start"), tile("exit")
@@ -87,6 +92,26 @@ T.test("unreachable exit and final station", function()
 	local A, B = tile("A", "1"), tile("B", "2")
 	assert(picker({X = {["1"] = A}}, {{start, A}}, start, {{name = "X"}}, exit)[1] == A)
 	assert(picker({X = {["1"] = A, ["2"] = B}}, {{start, B}}, start, {{name = "X"}}, nil)[1] == B)
+end)
+
+T.test("the tracks where the locomotive cannot be run around the train come last at its station, also the one of the timetable", function()
+	local A, B, C = tile("A", "1"), tile("B", "2"), tile("C", "3")
+	local stations = {X = {["1"] = A, ["2"] = B, ["3"] = C}}
+	local edges = {{start, A}, {A, exit}, {start, B}, {B, exit}, {start, C}, {C, exit}}
+	local asked = {}
+	local function possible(prevTile, stationTile)
+		table.insert(asked, prevTile.name .. ">" .. stationTile.name)
+		return stationTile == B
+	end
+	for seed = 1, 20 do
+		assert(picker(stations, edges, start, {{name = "X", track = "1"}}, exit, seed, {1, possible})[1] == B)
+	end
+	assert(asked[1] == "start>A", table.concat(asked, ","))
+	-- Not at another station, and a run-around which cannot be told counts as a possible one.
+	assert(picker(stations, edges, start, {{name = "X", track = "1"}}, exit, 1, {2, possible})[1] == A)
+	assert(picker(stations, edges, start, {{name = "X", track = "1"}}, exit, 1, {1, function() return nil end})[1] == A)
+	-- Without a track it is possible on, the one of the timetable is taken.
+	assert(picker(stations, edges, start, {{name = "X", track = "1"}}, exit, 1, {1, function() return false end})[1] == A)
 end)
 
 -------------------------------------------------- Schematic with real tiles

@@ -237,6 +237,34 @@ T.test("a multiple unit going back from a station marked with @ changes the cab 
 	restoreObjects()
 end)
 
+T.test("a track where the locomotive can be run around the train is picked where it goes back, or where its timetable has a run-around", function()
+	local a, b, c = entry("A", nil, Time.hm(10, 0)), entry("B", Time.hm(10, 10), Time.hm(10, 20)), entry("C", Time.hm(10, 30), nil)
+	local marked = {}
+	local train = {timetable = {id = "R13", stations = {a, b, c}, hasRunAroundAt = function(_, i) return marked[i] == true end}}
+	local tracker = T.simpleTrainTracker()
+	---@type boolean?
+	local canReverse = false
+	tracker.canReverse = function() return canReverse end
+	_Obj.trainTracker = tracker
+	local exitTile = {warpID = "W"}
+	---@diagnostic disable-next-line: invisible
+	local function index(entries, reverses, tile) return DispatcherTrain.getRunAroundIndex(train, entries, reverses, tile or exitTile) end
+	assert(index({b, c}, true) == 2, "the last station, where it goes back")
+	assert(index({b}, false) == nil, "no run-around")
+	marked[2] = true
+	assert(index({b, c}, false) == 1, "the station with the run-around in the timetable")
+	local mapIndex = _MapIndex
+	_MapIndex = {getStationForTrack = function(_, trackID) return trackID == "B1" and "B" or nil end} --[[@as MapIndex]]
+	assert(index({b, c}, false, {trackID = "B1"}) == nil, "not for the train standing there already, e.g. after its run-around")
+	_MapIndex = mapIndex
+	assert(index({a}, true) == nil, "not where it does not stop")
+	canReverse = nil
+	assert(index({b, c}, true) == nil, "not if it is not known whether a cab leads it the other way")
+	canReverse = true
+	assert(index({b, c}, true) == nil, "not for a train which can be driven from its rear end")
+	restoreObjects()
+end)
+
 T.test("only the stations of the time the train comes through the schematic are its station steps", function()
 	local elsewhere = {shortcut = "ELSE"}
 	local mapIndex = _MapIndex
