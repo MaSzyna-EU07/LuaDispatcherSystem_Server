@@ -1011,6 +1011,10 @@ function DispatcherTrain:dispatchStep()
 		return false
 	end
 	local resumeTile = self:getResumeTile()
+	local skipped = not resumeTile and self:skipStepEnteredWithoutRoute()
+	if skipped then
+		return true
+	end
 	if not self:mayStartStep(resumeTile) then
 		return false
 	end
@@ -1275,11 +1279,7 @@ function DispatcherTrain:dispatchRoute(route, reason)
 	local id = self.timetable.id
 	local step = self.steps[self.step]
 	if not step.resumeSemaphore and self:hasPassedStart(route) then
-		-- The train has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
-		-- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
-		local message = Message("train.passedStart", {train = id, semaphore = tostring(route:getStartSemaphore())})
-		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-		self.step = self.step + 1
+		self:skipPassedStep(route)
 		return true
 	end
 	local part, substitute = self:cutAtSubstitute(route, step)
@@ -1783,6 +1783,35 @@ end
 function DispatcherTrain:hasPassedStart(route)
 	local first = route:getFirstTrack()
 	return first ~= nil and _Obj.trainTracker:hasFrontEnteredSince(self.timetable.id, first, self.plannedChange)
+end
+
+---Makes the first step of this train done (see `:skipPassedStep()`) and returns `true`, if the train, coming into this schematic through an exit,
+---has entered it by a route not set for this plan and passed the semaphore the best route out of that step starts from, e.g. by a route set
+---by hand, or for its plan from before the plans have been made again (see `Dispatcher:forgetTrains()`). Otherwise the train would wait
+---for a route behind it, which cannot be set while it is on its tracks.
+---@private
+---@return boolean
+function DispatcherTrain:skipStepEnteredWithoutRoute()
+	if self.step ~= 1 or not self.approachExit or not self.entered or self.steps[self.step].resumeSemaphore then
+		return false
+	end
+	local best = self:findRoute(nil, self.steps[self.step + 1].tile, true)
+	if not best or not self:hasPassedStart(best) then
+		return false
+	end
+	self:skipPassedStep(best)
+	return true
+end
+
+---Makes the current step of this train done, as the train has passed the semaphore the given route out of it starts from
+---(see `:hasPassedStart()`): it has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
+---A route behind it would only stop the other trains: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
+---@private
+---@param route Route The route.
+function DispatcherTrain:skipPassedStep(route)
+	local message = Message("train.passedStart", {train = self.timetable.id, semaphore = tostring(route:getStartSemaphore())})
+	_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
+	self.step = self.step + 1
 end
 
 ---If this train has come onto another track of the station of its current step than the planned one, e.g. by a route set by hand

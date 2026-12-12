@@ -167,4 +167,20 @@ T.test("no route is set behind a train which has passed the semaphore it starts 
 	assert(routes[1] == "exitW->st1" and train.step == 2, tostring(routes[1]))
 end)
 
+T.test("a train which has come into the station by a route set before its plan is not held on its first step", function()
+	-- E.g. the plans have been made again when a track has been closed, while the train was on its way on the route set for its plan before.
+	local train = newTrain(1)
+	train.approachExit, train.entered = "W", true
+	entered.inW, head, occupant.st1 = 5, {track = "st1"}, "R1"
+	train:dispatch()
+	assert(train.step == 2 and #routes == 0, table.concat(routes, ","))
+	assert(#notifications == 1 and notifications[1]:find("passed semaphore S_exitW", 1, true), notifications[1])
+	-- It departs from there. No other train leaves first, see `test_leaving_first.lua`.
+	---@diagnostic disable-next-line: invisible
+	train.getTrainLeavingFirst = function() return nil end
+	_CurrentTime = Time.hm(10, 15)
+	train:dispatch()
+	assert(routes[1] == "st1->exitE", tostring(routes[1]))
+end)
+
 T.finish()
