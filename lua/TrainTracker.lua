@@ -24,9 +24,6 @@ local TrainTracker = Class:derive("TrainTracker")
 
 ---Where the front of a train is: the track it has entered last, and the track it came from, if known.
 ---@alias TrainHeadData {track: string, from: string?}
----Where the front of a train is: the track it has entered last, the track it came from (if known), and if the direction is known,
----the boundary it has entered that track through (`tile`, the first tile of the track, entered by moving in the direction `dir`).
----@alias TrainHead {track: string, from: string?, tile: Tile?, dir: integer?}
 ---A track entered by a vehicle, the value of `_Ticks` at that moment, and the number of that change (see `TrainTracker.changes`).
 ---@alias TrainTrackerEntry {track: string, tick: integer, change: integer}
 

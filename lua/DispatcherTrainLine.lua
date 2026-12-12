@@ -1,4 +1,4 @@
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local ServerTimetable = require("lua.ServerTimetable")
 local PathMode = require("lua.core.Enums.PathMode")

@@ -2,7 +2,7 @@ local Class = require("lua.core.class")
 local Message = require("lua.core.Message")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local TrainCommands = require("lua.TrainCommands")
 
 ---The trains which stand the wrong way: their way leads on only the other way than they go. Their drivers are told to change the cab,

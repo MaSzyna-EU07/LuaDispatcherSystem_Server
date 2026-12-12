@@ -1,4 +1,4 @@
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local SchematicIndex = require("lua.core.SchematicIndex")
 local Severity = require("lua.core.Utils.LogSeverity")
 

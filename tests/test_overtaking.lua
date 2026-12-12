@@ -20,7 +20,7 @@ function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
 local Overtaking = require("lua.Overtaking")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE (5 block sections), and the final station FIN.
 -- The line LV leads to the exit W2 of the station, whose trains go through track 2.

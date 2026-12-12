@@ -10,20 +10,6 @@ function _ResolveSemaphore(semaphore)
 	return semaphore
 end
 
----Returns the given list as a string, with its items converted by the given function and separated by commas.
----If the list is empty, returns `"none"`.
----@generic T
----@param list T[] The list.
----@param toStr fun(item: T): string The function which converts an item.
----@return string
-local function strList(list, toStr)
-	local strs = {}
-	for i, item in ipairs(list) do
-		strs[i] = toStr(item)
-	end
-	return #strs > 0 and table.concat(strs, ", ") or "none"
-end
-
 ---Returns how the given vehicle is written in the log: its name in the scenery and its ID, e.g. `754_028-9'17 (userdata: 0x7f...)`,
 ---or only its ID if the simulator does not give the name (see `API:vehicleGetSceneryName()`).
 ---@param vehicle TDynamicObject* The vehicle.
@@ -31,14 +17,6 @@ end
 function _VehicleLabel(vehicle)
 	local name = _API:vehicleGetSceneryName(vehicle)
 	return name and string.format("%s (%s)", name, tostring(vehicle)) or tostring(vehicle)
-end
-
----Returns a string list of tile locations from the given tile list.
----If no tiles are in the list, returns `"none"`.
----@param tiles Tile[] The list of tiles to fetch the locations from.
----@return string
-function _StrTileList(tiles)
-	return strList(tiles, function(tile) return tile:getLocation() end)
 end
 
 local asciiInput = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"

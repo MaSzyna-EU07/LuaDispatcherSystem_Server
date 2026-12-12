@@ -24,7 +24,7 @@ function _CreateCallback() end
 local Objects = require("lua.Objects")
 local Circulations = require("lua.Circulations")
 local ReturnTimetables = require("lua.ReturnTimetables")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 -- The stations are on no map here: each timetable is taken to have its way, unless a test says otherwise.
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainWays.getTarget = function() return {} end

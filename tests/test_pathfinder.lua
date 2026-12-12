@@ -4,7 +4,7 @@ local T = dofile("tests/helper.lua")
 ---@diagnostic disable: invisible
 _TileDB = require("lua.core.TileDatabase")()
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
-local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
+local MapPathfinder = require("lua.core.Pathfinder.MapPathfinder")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local Tile = require("lua.core.Tile")
 ---Returns the given fake exit tile with the methods of `Tile` it has not got, e.g. `Tile:leadsToSuburbanTracks()`.
@@ -287,7 +287,7 @@ T.test("MapPathfinder: a way does not lead onto a blockade which leads only the 
 		return assert(pathfinder:findPath())[1].exitOut
 	end
 	local obj, closed = _Obj, false
-	_Obj = {lineTraffic = {isClosed = function() return closed end, isAdmitted = function(_, _, id) return id == "WRK1" end}}
+	_Obj = {isLineClosedFor = function(_, _, id) return closed and id ~= "WRK1" end}
 	local getBlockadeEntry = _MapIndex.getBlockadeEntry
 	-- The train enters the blockade from the track of the exit W going backward (1).
 	_MapIndex.getBlockadeEntry = function(_, trackID) if trackID == "s_w" then return blockade, 1 end end
@@ -395,7 +395,7 @@ T.test("MapPathfinder: a regional train takes the suburban tracks, and the other
 	local function exitFor(markOn, regional)
 		local start, target = suburbanSetup(markOn)
 		local mp = MapPathfinder(start, target)
-		_Obj = {trainTracker = {isElectric = function() return false end}}
+		_Obj = {isTrainElectric = function() return false end}
 		mp:setTrain({id = "R1", getMaxSpeed = function() return 160 end, isRegional = function() return regional end})
 		return assert(mp:findPath())[1].exitOut
 	end
@@ -425,7 +425,7 @@ end)
 
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	_Obj = {trainTracker = {getHead = function() return nil end, isElectric = function() return nil end}}
+	_Obj = {trainTracker = {getHead = function() return nil end}, isTrainElectric = function() return nil end}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}
@@ -436,7 +436,7 @@ end)
 
 T.test("DispatcherTrain: the way leads to another track of the final station, or to its schematic, if its track cannot be reached", function()
 	local DispatcherTrain = require("lua.DispatcherTrain")
-	_Obj = {trainTracker = {getHead = function() return nil end, isElectric = function() return nil end}}
+	_Obj = {trainTracker = {getHead = function() return nil end}, isTrainElectric = function() return nil end}
 	-- The final station has tracks 1 and 2. `reachable` tells which tracks can be reached from which exit of the target schematic.
 	local function setup(reachable)
 		local start, target, exits = mapSetup({W = true, E = true})

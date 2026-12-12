@@ -21,7 +21,7 @@ function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 
 -- The trains go east: line LW, then station ST, which ends the scenery on the east, the tracks behind it ending with portals.

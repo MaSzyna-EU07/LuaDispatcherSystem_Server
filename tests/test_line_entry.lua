@@ -4,7 +4,7 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local DispatcherTrain = require("lua.DispatcherTrain")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 
 -- Station X with track 1 (st1), the way out to the exit E going through the exit semaphore X_E, onto the blockade B behind the exit.
 local routes, letIn, asked, noted, wayTaken

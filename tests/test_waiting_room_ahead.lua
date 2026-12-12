@@ -8,7 +8,7 @@ local Time = require("lua.core.Time")
 _CurrentTime = Time.hm(10, 0)
 _Log = {write = function() end}
 local DispatcherTrain = require("lua.DispatcherTrain")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
 
 -- Station Y on the schematic NEXT, entered through its exit W, left through its exit E onto the blockade L: track 1 at a platform, track 2

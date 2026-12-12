@@ -1,8 +1,8 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
-local MapPathfinder = require("lua.MapPathfinder.MapPathfinder")
-local TrainWays = require("lua.TrainWays")
+local MapPathfinder = require("lua.core.Pathfinder.MapPathfinder")
+local TrainWays = require("lua.core.TrainWays")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.TrainCommands")
 

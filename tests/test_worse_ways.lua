@@ -17,7 +17,7 @@ function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE.
 -- LW:  [W]  L1  L1  L_1>  L2  L_2>  L3  [E]

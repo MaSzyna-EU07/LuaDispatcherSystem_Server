@@ -10,7 +10,7 @@ local Time = require("lua.core.Time")
 _CurrentTime = Time.hm(10, 0)
 _Log = {write = function() end}
 local DispatcherTrain = require("lua.DispatcherTrain")
-local TrainWays = require("lua.TrainWays")
+local TrainWays = require("lua.core.TrainWays")
 local LineTraffic = require("lua.LineTraffic")
 local ReturnTimetables = require("lua.ReturnTimetables")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")

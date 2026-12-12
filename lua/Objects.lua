@@ -280,6 +280,54 @@ function Objects:getTrackTrain(track)
 	return track:getTimetables()[1]
 end
 
+---Returns where the front of the given train is, see `ObjectsBase:getTrainHead()` and `TrainTracker:getHead()`.
+---@param timetableID string The timetable ID of the train.
+---@return TrainHead?
+function Objects:getTrainHead(timetableID)
+	return self.trainTracker:getHead(timetableID)
+end
+
+---Returns the IDs of the tracks the given train is on, in alphabetical order, see `ObjectsBase:getTrainTrackIDs()`: the tracks with a vehicle
+---of that train (see `Track:getTimetables()`).
+---@param timetableID string The timetable ID of the train.
+---@return string[]
+function Objects:getTrainTrackIDs(timetableID)
+	-- The simulator is asked about the vehicles of the tracks in the same order each time, so that a session can be replayed:
+	-- the tracks with any vehicle are found in no order first, without asking it, and sorted, which is quicker than sorting all tracks.
+	local occupied = {}
+	for key, track in pairs(self.tracks:getItems()) do
+		if not _Utils.tableIsEmpty(track.vehicles) then
+			table.insert(occupied, track)
+		end
+	end
+	table.sort(occupied, function(a, b) return a.id < b.id end)
+	local trackIDs = {}
+	for i, track in ipairs(occupied) do
+		for j, id in ipairs(track:getTimetables()) do
+			if id == timetableID then
+				table.insert(trackIDs, track.id)
+			end
+		end
+	end
+	return trackIDs
+end
+
+---Returns whether the given train takes its power from the overhead line, see `ObjectsBase:isTrainElectric()` and `TrainTracker:isElectric()`.
+---@param timetableID string The timetable ID of the train.
+---@return boolean?
+function Objects:isTrainElectric(timetableID)
+	return self.trainTracker:isElectric(timetableID)
+end
+
+---Returns whether the given blockade is closed for the given train, see `ObjectsBase:isLineClosedFor()`: closed (see `LineTraffic:setClosed()`),
+---with the train not admitted onto it (see `LineTraffic:isAdmitted()`).
+---@param blockade Blockade The blockade.
+---@param timetableID string? The timetable ID of the train, if it is known.
+---@return boolean
+function Objects:isLineClosedFor(blockade, timetableID)
+	return self.lineTraffic:isClosed(blockade) and not (timetableID and self.lineTraffic:isAdmitted(blockade, timetableID))
+end
+
 ---Returns the run-around in progress of the train with the given timetable, if any.
 ---@param timetableID string The timetable ID of the train.
 ---@return RunAround?
