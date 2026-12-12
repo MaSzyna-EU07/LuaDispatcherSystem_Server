@@ -50,6 +50,7 @@ _Obj = {
 	getSemaphore = function(_, id) return semaphores[id] end,
 	trainTracker = T.simpleTrainTracker(),
 	getRunAround = function() return nil end, getParking = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	isShuntingTarget = function() return false end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end, setTrainStatus = function() end}

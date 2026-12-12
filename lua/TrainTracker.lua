@@ -976,8 +976,8 @@ end
 ---Looks for the direction of the given train, whose front or direction is not known, e.g. a train standing where it has been placed,
 ---by the cab its driver sits in (see `:orderByDirection()`): the train goes towards the first vehicle of its consist, so its front is on
 ---the track of that vehicle, and it has come from the track next to it which holds the rest of the train. A train within one track
----(one isolated circuit) is told its direction by the circuits past the ends of its consist, if the simulator tells them
----(see `:inferDirectionByIsolated()`). Sets the front so found (see `:setHead()`). Nothing is found if the simulator does not tell the cabs.
+---(one isolated circuit), also a vehicle alone, e.g. a shunting locomotive, is told its direction by the circuits past the ends of its consist,
+---if the simulator tells them (see `:inferDirectionByIsolated()`). Sets the front so found (see `:setHead()`). Nothing is found if the simulator does not tell the cabs.
 ---The direction is looked for once until a vehicle enters a track or a track is freed.
 ---@private
 ---@param timetableID string The timetable ID of the train.
@@ -987,20 +987,26 @@ function TrainTracker:inferDirection(timetableID)
 	end
 	self.directionLookedFor[timetableID] = self.changes
 	local consist = self:getConsist(timetableID)
-	if not consist or #consist < 2 then
+	if not consist or #consist == 0 then
 		return
 	end
 	local set = self.consistCache[timetableID].set or {}
 	local leading = consist[1].vehicle
-	local frontTrack = nil
+	local frontTrack, count = nil, 0
 	for i, trackID in ipairs(_MapIndex:getTrackIDs()) do
 		local track = _Obj:getTrack(trackID)
 		if track and track.vehicles[leading] then
-			frontTrack = track
-			break
+			frontTrack = frontTrack or track
+			count = count + 1
 		end
 	end
 	if not frontTrack then
+		return
+	elseif #consist == 1 then
+		-- A vehicle alone, e.g. a shunting locomotive: on two tracks, which of them its front is on is not known.
+		if count == 1 then
+			self:inferDirectionByIsolated(timetableID, consist, frontTrack)
+		end
 		return
 	end
 	for i, neighborID in ipairs(_MapIndex:getTrackNeighbors(frontTrack.id)) do

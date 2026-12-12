@@ -1,5 +1,6 @@
 local Class = require("lua.core.class")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
+local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
@@ -21,14 +22,27 @@ ShuntingJob.ROUTE_DELAY = 20
 ---The key of the message telling that a command has not been sent to the driver, with `command` and `problem`.
 ShuntingJob.CANNOT_SEND = "runAround.cannotSend"
 
----A shunting move: the semaphore its route starts on (`start`), the track it goes to (`target`), the tracks of the dispatched part of its route
----(`tracks`), the ones of them which have been occupied since (`passed`), whether the whole route has been set (`routeSet`), and whether the train
----has cleared it (`done`).
----@alias ShuntingMove {start: string, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean}
+---A shunting move: the semaphore its route starts on (`start`), or the way without a semaphore it goes (`way`), the track it goes to (`target`),
+---the tracks of the dispatched part of its route (`tracks`), the ones of them which have been occupied since (`passed`), whether the whole route
+---has been set (`routeSet`), and whether the train has cleared it (`done`).
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean}
+
+---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
+---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
+---whether it leaves the track through the end in front of the train (`ahead`), and where the front of the train arrives on the track it goes to
+---(`arrival`).
+---@alias ShuntingWay {path: Path, tracks: string[], ahead: boolean, arrival: TrainHead}
+
+---The speed the driver is told to go a way without a semaphore at, in km/h, see `ShuntingJob:setWay()`.
+ShuntingJob.WAY_SPEED = 20
 
 ---A semaphore on a track a train can start a move from: whether it is the one in front of the train (`ahead`), which the train goes on to,
----or one behind it, which the train goes back to.
----@alias ShuntingStart {tile: Tile, ahead: boolean}
+---or one behind it, which the train goes back to. A semaphore past a switch zone (see `ShuntingJob.isZone()`) tells the first track of the zone
+---(`via`).
+---@alias ShuntingStart {tile: Tile, ahead: boolean, via: string?}
+
+---How many tiles the way through a switch zone can have at most, see `ShuntingJob.getZoneExits()`.
+local ZONE_LIMIT = 200
 
 ---Creates the shunting moves of the train standing on the given track.
 ---@param schematic Schematic The schematic the train is on.
@@ -46,14 +60,18 @@ function ShuntingJob:new(schematic, trackID, timetableID)
 	---When the route of the current move can be set, as `_Ticks`.
 	---@type integer?
 	self.routeAllowedAt = nil
+	---The tracks of a way without a semaphore which have been reserved for it, see `:setWay()`.
+	---@type string[]?
+	self.wayTracks = nil
 end
 
----Returns a new move from the given semaphore to the given track.
----@param start string The semaphore the route starts on.
+---Returns a new move from the given semaphore, or the given way without a semaphore, to the given track.
+---@param start string? The semaphore the route starts on, if it has one.
 ---@param target string The track the move goes to.
+---@param way ShuntingWay? The way without a semaphore, if it goes one.
 ---@return ShuntingMove
-function ShuntingJob.newMove(start, target)
-	return {start = start, target = target, tracks = {}, passed = {}, routeSet = false, done = false}
+function ShuntingJob.newMove(start, target, way)
+	return {start = start, way = way, target = target, tracks = {}, passed = {}, routeSet = false, done = false}
 end
 
 ---Returns the message about these moves which tells the given one, to the log and to the client.
@@ -75,6 +93,14 @@ end
 ---@protected
 ---@param move ShuntingMove The move.
 function ShuntingJob:onRouteSet(move)
+end
+
+---Returns whether the given route of a move may be set now. A class derived may hold it, e.g. for the trains, which go first.
+---@protected
+---@param route Route The route.
+---@return boolean
+function ShuntingJob:mayUseRoute(route)
+	return true
 end
 
 ---Writes a message about these moves to the log, and optionally to the client.
@@ -103,6 +129,48 @@ function ShuntingJob.findPath(startTile, targetTile, ignoreOccupied)
 	return pathfinder:findPath()
 end
 
+---Returns the IDs of the tracks of the given schematic which have a shunting target, except the given ones, sorted.
+---@param schematic Schematic The schematic.
+---@param except table<string, true> The tracks to be skipped.
+---@return string[]
+function ShuntingJob.getShuntingTracks(schematic, except)
+	local tracks = {}
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
+		if not except[trackID] and schematic.index:getTrack(trackID).shuntTarget then
+			table.insert(tracks, trackID)
+		end
+	end
+	return tracks
+end
+
+---Returns the shunting path of the train from the given semaphore to the given track, and where its front arrives on that track.
+---Returns `nil` if there is no such path.
+---@param schematic Schematic The schematic.
+---@param start Tile The semaphore tile to start from.
+---@param trackID string The track to go to.
+---@param ignoreOccupied boolean Whether the track occupancy is ignored.
+---@return Path?, TrainHead?
+function ShuntingJob.findMove(schematic, start, trackID, ignoreOccupied)
+	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
+	local path = target and ShuntingJob.findPath(start, target, ignoreOccupied)
+	local arrival = path and ShuntingJob.getArrival(path, trackID)
+	if arrival then
+		return path, arrival
+	end
+end
+
+---Returns the first track of the given path other than the given track, or `nil` if there is none.
+---@param path Path The path.
+---@param trackID string The track the path starts on.
+---@return string?
+function ShuntingJob.getFirstTrackOff(path, trackID)
+	for i, node in ipairs(path) do
+		if node.tile.trackID and node.tile.trackID ~= trackID then
+			return node.tile.trackID
+		end
+	end
+end
+
 ---Returns where the front of the train will be after going along the given path, when it enters the given track.
 ---@param path Path The path.
 ---@param trackID string The track.
@@ -129,7 +197,8 @@ function ShuntingJob.pathGoesThrough(path, trackID)
 end
 
 ---Returns the semaphores of the given track a train standing there as given can start a move from: the one in front of it first, if its tile
----is known, and then the ones behind it. With no tile known, none is in front of it.
+---is known, and then the ones behind it. With no tile known, none is in front of it. Where the track is left through a switch zone, the
+---semaphores past it count (see `ShuntingJob.isZone()`).
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track.
 ---@param head TrainHead Where the front of the train is.
@@ -139,15 +208,22 @@ function ShuntingJob.getStarts(schematic, trackID, head)
 	if not trackInfo then
 		return {}
 	end
-	local ahead = head.tile and schematic:getSemaphoreTileAhead(trackInfo, head)
-	local starts = {}
-	if ahead then
-		table.insert(starts, {tile = ahead, ahead = true})
+	local starts = head.tile and ShuntingJob.getSemaphoresAhead(schematic, trackID, head) or {}
+	local added = {}
+	for i, start in ipairs(starts) do
+		added[start.tile] = true
 	end
 	for i, semaphoreID in ipairs(trackInfo.semaphoreIDs) do
 		local tile = schematic.index:getSemaphore(semaphoreID)
-		if tile and tile ~= ahead then
+		if tile and not added[tile] then
+			added[tile] = true
 			table.insert(starts, {tile = tile, ahead = false})
+		end
+	end
+	for i, start in ipairs(ShuntingJob.getZoneExits(schematic, trackID)) do
+		if not added[start.tile] then
+			added[start.tile] = true
+			table.insert(starts, start)
 		end
 	end
 	return starts
@@ -182,10 +258,200 @@ function ShuntingJob.findReturn(schematic, trackID, arrival, backTrack, through,
 	if not target then
 		return nil
 	end
-	for i, start in ipairs(ShuntingJob.getSemaphoresBehind(schematic, trackID, arrival)) do
-		local path = ShuntingJob.findPath(start, target, ignoreOccupied)
-		if path and (not through or ShuntingJob.pathGoesThrough(path, through)) then
-			return start
+	for i, start in ipairs(ShuntingJob.getStarts(schematic, trackID, arrival)) do
+		local path = not start.ahead and ShuntingJob.findPath(start.tile, target, ignoreOccupied)
+		if path and (not through or start.via == through or ShuntingJob.pathGoesThrough(path, through)) then
+			return start.tile
+		end
+	end
+	return nil
+end
+
+---Returns whether the given track of the given schematic is a part of a switch zone: a track nothing stops on, with neither a train target
+---nor a shunting target. A siding may be left through such a zone without a semaphore of its own, e.g. Rembertów 101 and 102 through Iz100
+---to Tm11: the semaphore past the zone is where the moves from the siding start (see `ShuntingJob.getZoneExits()`), and the switches of
+---the zone are set before the route from it (see `:setZoneSwitches()`).
+---@param schematic Schematic The schematic.
+---@param trackID string? The track.
+---@return boolean
+function ShuntingJob.isZone(schematic, trackID)
+	local info = trackID and schematic.index:getTrack(trackID)
+	return info ~= nil and not info.trainTarget and not info.shuntTarget
+end
+
+---Returns whether the given tile has a semaphore facing the given direction, which a route can start on.
+---@param tile Tile The tile.
+---@param dir integer The direction.
+---@return boolean
+local function isSemaphoreFacing(tile, dir)
+	return tile.semaphoreID ~= nil and tile:isSemaphore() and not tile.semaphoreFake and tile:getSemaphoreDirection() == dir
+end
+
+---Follows the tracks from the given tile, entered going in the given direction, through a switch zone in all directions of its switches,
+---and adds the semaphores facing the way it goes at the ends of the zone to the given list, with the first track of the zone. The semaphore
+---on the tile entered first guards the track left, so it is not added.
+---@param tile Tile The tile.
+---@param dir integer The direction.
+---@param depth integer How many tiles of the zone have been gone through.
+---@param via string The first track of the zone.
+---@param visited table<Tile, true> The tiles of the zone gone through.
+---@param results ShuntingStart[] The list.
+local function followZone(tile, dir, depth, via, visited, results)
+	if isSemaphoreFacing(tile, dir) then
+		if depth > 0 and not visited[tile] then
+			visited[tile] = true
+			table.insert(results, {tile = tile, ahead = false, via = via})
+		end
+		return
+	end
+	if depth >= ZONE_LIMIT or visited[tile] or tile:isExitPoint() or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
+		return
+	end
+	visited[tile] = true
+	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
+		local neighbor = tile:getNeighbor(nextDir)
+		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
+			followZone(neighbor, nextDir, depth + 1, via, visited, results)
+		end
+	end
+end
+
+---Returns the semaphores a train on the given track reaches through a switch zone (see `ShuntingJob.isZone()`), at an end of the track
+---which has no semaphore of its own, with the first track of the zone, behind the train (`ahead` is `false`).
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@return ShuntingStart[]
+function ShuntingJob.getZoneExits(schematic, trackID)
+	local trackInfo = schematic.index:getTrack(trackID)
+	local results, visited = {}, {}
+	for i, tile in ipairs(trackInfo and trackInfo.tiles or {}) do
+		for j, dir in ipairs(tile:getTrackDirections()) do
+			local neighbor = tile:getNeighbor(dir)
+			if neighbor and neighbor.trackID and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir))
+				and not isSemaphoreFacing(tile, dir) and not isSemaphoreFacing(neighbor, dir) then
+				followZone(neighbor, dir, 0, neighbor.trackID, visited, results)
+			end
+		end
+	end
+	return results
+end
+
+---Returns the semaphores a train on the given track standing as given goes on to: the one in front of it, or, if it leaves the track there
+---for a switch zone (see `ShuntingJob.isZone()`), the ones past the zone. The track is followed with the switches as they are now.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param head TrainHead Where the front of the train is. The `tile` and `dir` fields must be present.
+---@return ShuntingStart[]
+function ShuntingJob.getSemaphoresAhead(schematic, trackID, head)
+	local trackInfo = schematic.index:getTrack(trackID)
+	local ahead = trackInfo and schematic:getSemaphoreTileAhead(trackInfo, head)
+	if ahead then
+		return {{tile = ahead, ahead = true}}
+	end
+	local tile, dir = assert(head.tile), assert(head.dir)
+	local follower = TrackFollower(tile, dir)
+	for i = 1, 1000 do
+		if tile.trackID ~= trackID then
+			local results = {}
+			if tile.trackID and not isSemaphoreFacing(tile, dir) then
+				followZone(tile, dir, 0, tile.trackID, {}, results)
+			end
+			for j, start in ipairs(results) do
+				start.ahead = true
+			end
+			return results
+		end
+		if isSemaphoreFacing(tile, dir) or not follower:step() then
+			return {}
+		end
+		tile, dir = follower:getTile(), follower.direction
+	end
+	return {}
+end
+
+---Follows the tracks from the given tile, entered going in the given direction, through a switch zone (see `ShuntingJob.isZone()`) in all
+---directions of its switches, without passing a semaphore facing that way, until the given track. Adds the tiles of the zone with
+---the directions to the given list, and returns where the track is entered, or `nil` if it is not reached.
+---@param tile Tile The tile.
+---@param dir integer The direction.
+---@param targetID string The track.
+---@param path Path The list.
+---@param visited table<Tile, true> The tiles gone through.
+---@return TrainHead?
+local function followWay(tile, dir, targetID, path, visited)
+	if tile.trackID == targetID then
+		return {track = targetID, tile = tile, dir = dir}
+	end
+	if isSemaphoreFacing(tile, dir) or #path >= ZONE_LIMIT or visited[tile] or tile:isExitPoint() or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
+		return nil
+	end
+	visited[tile] = true
+	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
+		local neighbor = tile:getNeighbor(nextDir)
+		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
+			table.insert(path, {tile = tile, dir1 = _Dir.invertDir(dir), dir2 = nextDir})
+			local arrival = followWay(neighbor, nextDir, targetID, path, visited)
+			if arrival then
+				return arrival
+			end
+			table.remove(path)
+		end
+	end
+	return nil
+end
+
+---Returns the first tile off the given track in front of a train standing on it as given, following the track with the switches as they are
+---now, or `nil` if it ends there.
+---@param trackID string The track.
+---@param head TrainHead Where the front of the train is. The `tile` and `dir` fields must be present.
+---@return Tile?
+local function getTileOffAhead(trackID, head)
+	local tile = assert(head.tile)
+	local follower = TrackFollower(tile, assert(head.dir))
+	for i = 1, 1000 do
+		if tile.trackID ~= trackID then
+			return tile
+		end
+		if not follower:step() then
+			return nil
+		end
+		tile = follower:getTile()
+	end
+end
+
+---Returns the way without a semaphore from the given track, where a train stands as given, through a switch zone straight to the given
+---track (see `ShuntingWay`), or `nil` if there is none. Used where no route leads there: some sidings have no shunting signals at all,
+---and the driver is told to go by a command (see `:setWay()`). The way through the end in front of the train is tried first.
+---@param schematic Schematic The schematic.
+---@param trackID string The track the train stands on.
+---@param head TrainHead Where the front of the train is.
+---@param targetID string The track to go to.
+---@return ShuntingWay?
+function ShuntingJob.findSignallessWay(schematic, trackID, head, targetID)
+	local trackInfo = schematic.index:getTrack(trackID)
+	local aheadTile = head.tile and head.dir and getTileOffAhead(trackID, head)
+	local entries = {}
+	for i, tile in ipairs(trackInfo and trackInfo.tiles or {}) do
+		for j, dir in ipairs(tile:getTrackDirections()) do
+			local neighbor = tile:getNeighbor(dir)
+			if neighbor and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) and not isSemaphoreFacing(tile, dir) then
+				table.insert(entries, {tile = neighbor, dir = dir, ahead = neighbor == aheadTile})
+			end
+		end
+	end
+	table.sort(entries, function(a, b) return a.ahead and not b.ahead end)
+	for i, entry in ipairs(entries) do
+		local path = {}
+		local arrival = ShuntingJob.isZone(schematic, entry.tile.trackID) and followWay(entry.tile, entry.dir, targetID, path, {}) or nil
+		if arrival then
+			local tracks, added = {}, {}
+			for j, node in ipairs(path) do
+				if not added[node.tile.trackID] then
+					added[node.tile.trackID] = true
+					table.insert(tracks, node.tile.trackID)
+				end
+			end
+			return {path = path, tracks = tracks, ahead = entry.ahead, arrival = arrival}
 		end
 	end
 	return nil
@@ -202,6 +468,7 @@ function ShuntingJob:stop()
 	if self.current then
 		self:stopWatching(self.current)
 	end
+	self:releaseWay()
 	self.state = "done"
 end
 
@@ -236,11 +503,19 @@ end
 ---@protected
 ---@param move ShuntingMove The move.
 function ShuntingJob:setRoute(move)
-	local startTile = self.schematic.index:getSemaphore(move.start)
+	if move.way then
+		self:setWay(move)
+		return
+	end
+	local startTile = move.start and self.schematic.index:getSemaphore(move.start)
 	local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
 	local electric = _Obj.trainTracker:isElectric(self:getTrainID()) == true
 	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric)
-	if not route then
+	if not route or not self:mayUseRoute(route) then
+		return
+	end
+	local zoneSet = self:setZoneSwitches(assert(startTile))
+	if not zoneSet then
 		return
 	end
 	local success, dispatched = self.schematic:setRoute(route)
@@ -256,6 +531,138 @@ function ShuntingJob:setRoute(move)
 		-- Continue from the semaphore where the dispatched part ends.
 		move.start = route.itineraries[dispatched + 1].semaphore
 	end
+end
+
+---Finds the way from a track the train is on back to the given semaphore tile through a switch zone (see `ShuntingJob.isZone()`), and adds
+---the tiles of the zone on it to the given list. Returns whether there is one.
+---@param trainID string The train.
+---@param tile Tile The tile entered.
+---@param dir integer The direction it is entered in, going back from the semaphore.
+---@param path Path The tiles of the zone gone through, with the directions.
+---@return boolean
+local function findZoneWay(trainID, tile, dir, path)
+	local track = tile.trackID and _Obj:getTrack(tile.trackID)
+	if track and _Obj.trainTracker:isOnTrack(trainID, track) then
+		return true
+	end
+	if #path >= ZONE_LIMIT or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
+		return false
+	end
+	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
+		local neighbor = tile:getNeighbor(nextDir)
+		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
+			table.insert(path, {tile = tile, dir1 = _Dir.invertDir(dir), dir2 = nextDir})
+			local found = findZoneWay(trainID, neighbor, nextDir, path)
+			if found then
+				return true
+			end
+			table.remove(path)
+		end
+	end
+	return false
+end
+
+---Sets the switches of the switch zone between the track the train is on and the given semaphore (see `ShuntingJob.isZone()`) on the way
+---from that track, if the track is left through one. Returns `false` if they cannot be set now: the zone is occupied by something else than
+---the train, a part of another route, or a switch is forced; they are tried again on the next update.
+---@private
+---@param startTile Tile The semaphore tile the route starts on.
+---@return boolean
+function ShuntingJob:setZoneSwitches(startTile)
+	local dir = _Dir.invertDir(assert(startTile:getSemaphoreDirection()))
+	local first = startTile:getNeighbor(dir)
+	local path = {}
+	if not first or not ShuntingJob.isZone(self.schematic, first.trackID) or not findZoneWay(self:getTrainID(), first, dir, path) then
+		return true
+	end
+	return self:setSwitches(path)
+end
+
+---Sets the switches on the given tiles of a switch zone (see `ShuntingJob.isZone()`) as the directions tell. Returns `false` if they cannot be
+---set now: a track of the zone is occupied by something else than the train, a part of a route, or a switch is forced.
+---@private
+---@param path Path The tiles, with the directions.
+---@return boolean
+function ShuntingJob:setSwitches(path)
+	for i, node in ipairs(path) do
+		local track = assert(_Obj:getTrack(node.tile.trackID))
+		if track.reserved or (track.occupied and not _Obj.trainTracker:isOnTrack(self:getTrainID(), track)) then
+			return false
+		end
+	end
+	for i, node in ipairs(path) do
+		for suffix, state in pairs(node.tile:getSwitchStatesForDirections(node.dir1, node.dir2)) do
+			local switch = node.tile.switchID and _Obj:getSwitch(node.tile.switchID .. suffix)
+			if switch and switch.state ~= state then
+				local switched = switch:setState(state)
+				if not switched then
+					return false
+				end
+			end
+		end
+	end
+	return true
+end
+
+---Returns whether the given way without a semaphore can be gone now, as e.g. no train needs its tracks soon (see `:mayUseRoute()`).
+---@protected
+---@param way ShuntingWay The way.
+---@param target string The track it goes to.
+---@return boolean
+function ShuntingJob:mayUseWay(way, target)
+	return true
+end
+
+---Starts the given move along its way without a semaphore (see `ShuntingWay`), if it can be gone now: sets the switches of the zone, reserves
+---its tracks, so that no route is set through them, and tells the driver to go (`ShuntVelocity`), as a shunting signal would. The driver
+---is told to stop once the move is done, see `:stopOnWay()`. The tracks are released as the train enters them, or when the moves stop.
+---@private
+---@param move ShuntingMove The move.
+function ShuntingJob:setWay(move)
+	local way = assert(move.way)
+	local allowed = self:mayUseWay(way, move.target)
+	if not allowed then
+		return
+	end
+	local set = self:setSwitches(way.path)
+	if not set then
+		return
+	end
+	local sent = self:sendCommand(self.trackID, "ShuntVelocity", ShuntingJob.WAY_SPEED, 0)
+	if not sent then
+		return
+	end
+	self.wayTracks = {}
+	for i, trackID in ipairs(way.tracks) do
+		local track = assert(_Obj:getTrack(trackID))
+		if not track.occupied then
+			track:reserve()
+			table.insert(self.wayTracks, trackID)
+		end
+		self:watch(move, trackID)
+	end
+	move.routeSet = true
+	self:onRouteSet(move)
+end
+
+---Tells the driver to stop, once the given move along a way without a semaphore is done (see `:setWay()`), and releases its tracks.
+---@protected
+---@param move ShuntingMove The move.
+function ShuntingJob:stopOnWay(move)
+	self:releaseWay()
+	self:sendCommand(self.trackID, "ShuntVelocity", 0, 0)
+end
+
+---Releases the tracks reserved for a way without a semaphore (see `:setWay()`) which the train has not entered.
+---@private
+function ShuntingJob:releaseWay()
+	for i, trackID in ipairs(self.wayTracks or {}) do
+		local track = _Obj:getTrack(trackID)
+		if track and track.reserved and not track.occupied then
+			track:unreserve()
+		end
+	end
+	self.wayTracks = nil
 end
 
 ---Starts watching the given track of the route of the given move, to know when the train has gone over it.

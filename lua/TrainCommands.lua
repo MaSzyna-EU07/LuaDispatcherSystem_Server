@@ -78,7 +78,6 @@ TrainCommands.SHUNTING_WAIT = {str = "Shunt", num1 = -2, num2 = 0}
 
 ---Sends the given timetable to the given driver: as text if the simulator takes it so, otherwise as a file and the command `Timetable`
 ---(see `API:canSetTimetableText()`). Returns whether it has been taken, and the reason if not.
----@private
 ---@param track Track The track the driver is on, for the log.
 ---@param driver TDynamicObject* The vehicle with the driver.
 ---@param timetable ServerTimetable The timetable.

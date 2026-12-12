@@ -178,6 +178,32 @@ local COM_COMMANDS = {
 			_Obj:stopRunAround(track)
 		end
 	},
+	mn = {
+		description = "Makes the shunting locomotive standing on the first track take the cars from the second track to the third one, and go back: `t` - freight cars, `o` - passenger cars.",
+		parameters = {
+			{name = "locomotive track", type = "track"},
+			{name = "cars track", type = "track"},
+			{name = "target track", type = "track"},
+			{name = "t|o", type = "enum", values = {t = false, o = true}, optional = true, default = false}
+		},
+		---@param track Track The track the locomotive stands on.
+		---@param from Track The track the cars stand on.
+		---@param to Track The track the cars are taken to.
+		---@param passenger boolean Whether the cars are passenger cars.
+		execute = function(com, track, from, to, passenger)
+			_Obj:startShunting(track, from, to, passenger)
+		end
+	},
+	mnx = {
+		description = "Stops the shunting of the locomotive on a track, or which takes cars from or to it. The routes set for it stay.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track.
+		execute = function(com, track)
+			_Obj:stopShunting(track)
+		end
+	},
 	b = {
 		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
 		parameters = {

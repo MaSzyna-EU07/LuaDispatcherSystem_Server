@@ -144,6 +144,32 @@ T.test("the direction found again by the cab replaces the one known, which stays
 	assert(not tracker:findDirectionByCab("R5") and head("R5") == "B 6 7", head("R5"))
 end)
 
+T.test("a vehicle alone within one track is told its direction by its cab and the isolated circuits, but not on two tracks", function()
+	reset()
+	local loco = {timetable = "SM42"}
+	enter("B", loco)
+	local api, getTrack, mapIndex = _API, _Obj.getTrack, _MapIndex
+	-- The driver sits in the front cab, and the circuit past the rear end is A: the locomotive goes to the right.
+	_API = setmetatable({
+		canReadCabs = function() return true end,
+		canReadConsists = function() return true end,
+		canReadIsolated = function() return true end,
+		vehicleGetCoupler = function() return nil end,
+		vehicleGetData = function() return nil end,
+		vehicleGetCabs = function() return true, true, 0 end,
+		vehicleGetNextIsolated = function(_, _, vehicleEnd) return vehicleEnd == 1 and "A" or "C" end,
+	}, {__index = api})
+	_Obj.getTrack = function(_, id) return trackObjects[id] end
+	_MapIndex = {getTrackIDs = function() return {"A", "B", "C"} end, getTrackNeighbors = function() return {} end}
+	assert(head("SM42") == "B 4 3", head("SM42"))
+	reset()
+	enter("A", loco)
+	enter("B", loco)
+	assert(head("SM42") == "B - -", head("SM42"))
+	_API, _Obj.getTrack, _MapIndex = api, getTrack, mapIndex
+	for _, track in pairs(trackObjects) do track.vehicles = {} end
+end)
+
 T.test("a train changing direction: the front moves to the other end", function()
 	reset()
 	local front, rear = {timetable = "R4"}, {timetable = "R4"}

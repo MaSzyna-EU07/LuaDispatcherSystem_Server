@@ -6,7 +6,7 @@ local TrainWays = require("lua.core.TrainWays")
 ---The server side of a timetable. Builds itself from the timetable data, tracks the train through its stations,
 ---exports itself to the simulator and keeps the client up to date.
 ---@class ServerTimetable : Timetable
----@overload fun(id: string, data: table, startTime: string|Time): ServerTimetable
+---@overload fun(id: string, data: table, startTime: string|Time, technical: boolean?): ServerTimetable
 local ServerTimetable = Timetable:derive("ServerTimetable")
 
 ---Creates a new Timetable from the timetable data and sends it to the client.
@@ -14,7 +14,9 @@ local ServerTimetable = Timetable:derive("ServerTimetable")
 ---@param data table Timetable data.
 ---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, on the day nearest to the current time (see `TimetableFile.getStartTimeForDay()`).
 ---Fractions are allowed, like `"10:30.5"`. A time with its day, e.g. of a timetable of a circulation (see `Circulations`), is taken as it is.
-function ServerTimetable:new(id, data, startTime)
+---@param technical boolean? Whether it is no timetable of a train, which is not sent to the client, but only given to a driver to name it,
+---e.g. a shunting locomotive (see `ShuntingTask`).
+function ServerTimetable:new(id, data, startTime, technical)
 	Timetable.new(self, id)
 	---The track of the current station the front of the train has last been on.
 	---@type string?
@@ -72,7 +74,9 @@ function ServerTimetable:new(id, data, startTime)
 
 	_Log.write("- Stations:", Severity.DEBUG)
 	self:examine()
-	self:sendToClient()
+	if not technical then
+		self:sendToClient()
+	end
 
 	_Log.write(string.format("Created timetable `%s`!", id), Severity.DEBUG)
 end

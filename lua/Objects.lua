@@ -9,6 +9,7 @@ local Semaphore = require("lua.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local Parking = require("lua.Parking")
+local ShuntingTask = require("lua.ShuntingTask")
 local LineTraffic = require("lua.LineTraffic")
 local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
@@ -41,6 +42,9 @@ function Objects:new()
 	---The trains of the circulations parked during their long layovers, or going there or back, keyed by their timetable IDs, see `Parking`.
 	---@type table<string, Parking>
 	self.parkings = {}
+	---The shunting in progress, keyed by the names of the locomotives in the scenery, see `ShuntingTask`.
+	---@type table<string, ShuntingTask>
+	self.shuntingTasks = {}
 	---The trains which stand the wrong way, turned around, see `WrongWayTrains`.
 	self.wrongWayTrains = WrongWayTrains()
 	---The routes the dispatchers have set for their trains, see `SetRoutes`.
@@ -422,13 +426,79 @@ function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
 	end
 end
 
----Advances what goes on by itself, in this order: the run-arounds and the parkings, the trains standing the wrong way (see `WrongWayTrains`),
+---Starts the shunting of the locomotive standing on the given track: it takes the cars from the first given track to the second one,
+---and goes back, see `ShuntingTask`. Problems are reported to the client.
+---@param track Track The track the locomotive stands on.
+---@param from Track The track the cars stand on.
+---@param to Track The track the cars are taken to.
+---@param passenger boolean Whether the cars are passenger cars, which the locomotive couples to with the air pipe and the heating too.
+function Objects:startShunting(track, from, to, passenger)
+	local start, problem = ShuntingTask.check(track, from.id, to.id, self.shuntingTasks)
+	if not start then
+		_Com:notify(Message("shunting.notStarted", {track = track.id, problem = problem}), NotificationColor.RED)
+		return
+	end
+	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
+	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from.id, to.id, couplers)
+	local started, reason = task:start(start.driver)
+	if not started then
+		_Com:notify(Message("shunting.notStarted", {track = track.id, problem = reason}), NotificationColor.RED)
+		return
+	end
+	self.shuntingTasks[start.locomotive] = task
+end
+
+---Stops the shunting of the locomotive which is on the given track, or which has started there, or takes the cars from or to it.
+---The routes set for it stay.
+---@param track Track The track.
+function Objects:stopShunting(track)
+	local stopped = false
+	for i, locomotive in ipairs(_Utils.tableGetSortedKeys(self.shuntingTasks)) do
+		local task = self.shuntingTasks[locomotive]
+		if task.trackID == track.id or task.from == track.id or task.to == track.id or self.trainTracker:isOnTrack(locomotive, track) then
+			task:stop()
+			self.shuntingTasks[locomotive] = nil
+			stopped = true
+			_Com:notify(Message("shunting.stopped", {locomotive = locomotive}), NotificationColor.ORANGE)
+		end
+	end
+	if not stopped then
+		_Com:notify(Message("shunting.notStopped", {track = track.id}), NotificationColor.ORANGE)
+	end
+end
+
+---Returns whether the given track is the one a shunting locomotive takes cars to, so that no train is sent there meanwhile
+---(see `ShuntingTask:getTarget()`).
+---@param trackID string The track.
+---@return boolean
+function Objects:isShuntingTarget(trackID)
+	for locomotive, task in pairs(self.shuntingTasks) do
+		if task:getTarget() == trackID then
+			return true
+		end
+	end
+	return false
+end
+
+---Advances the shunting in progress, and forgets the finished one.
+function Objects:updateShuntingTasks()
+	for i, locomotive in ipairs(_Utils.tableGetSortedKeys(self.shuntingTasks)) do
+		local task = self.shuntingTasks[locomotive]
+		task:update()
+		if task:isDone() then
+			self.shuntingTasks[locomotive] = nil
+		end
+	end
+end
+
+---Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the trains standing the wrong way (see `WrongWayTrains`),
 ---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
 ---(see `ReturnTimetables:update()`). Called every second.
 function Objects:update()
 	self:updateRunArounds()
 	self:updateParkings()
+	self:updateShuntingTasks()
 	self.wrongWayTrains:update()
 	self.lineTraffic:update()
 	self.entrySchedule:update()

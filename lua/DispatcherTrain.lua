@@ -622,10 +622,20 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train, e.g. of the station ahead (see `:findWaitingRoomAhead()`).
 ---@return string?
 function DispatcherTrain:getTrainNeedingTrack(trackID, schematic)
-	schematic = schematic or self.schematic
+	return DispatcherTrain.findTrainNeedingTrack(trackID, schematic or self.schematic, self.timetable.id)
+end
+
+---Returns the timetable ID of a train other than the given one which will need the given track of the given schematic within
+---`MAIN_TRACK_FREE_TIME` seconds, or `nil` if there is none, see `:getTrainNeedingTrack()`. Also for the shunting moves, which give way
+---to the trains (see `ShuntingTask`).
+---@param trackID string The track ID.
+---@param schematic Schematic The schematic of the track.
+---@param exceptID string? The timetable ID of the train which does not count.
+---@return string?
+function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID)
 	local dispatcher = schematic.dispatcher
 	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
-		if id ~= self.timetable.id and dispatcher.trains[id]:willGoOver(trackID) then
+		if id ~= exceptID and dispatcher.trains[id]:willGoOver(trackID) then
 			return id
 		end
 	end
@@ -636,7 +646,7 @@ function DispatcherTrain:getTrainNeedingTrack(trackID, schematic)
 		return nil
 	end
 	for i, id in ipairs(_Obj:getTimetableList()) do
-		if id ~= self.timetable.id then
+		if id ~= exceptID then
 			local other = _Obj:assertGetTimetable(id)
 			for j, way in ipairs(TrainWays.getWaysThrough(other, schematic)) do
 				local info = way.exitIn and way.exitIn ~= way.exitOut and index:getRoutingInfo(way.exitIn, way.exitOut)
@@ -1697,7 +1707,8 @@ function DispatcherTrain:getPassingTrain(route)
 	return passing
 end
 
----Returns whether the track of the given tile is taken by something else than this train: occupied, or reserved for another route.
+---Returns whether the track of the given tile is taken by something else than this train: occupied, reserved for another route,
+---or the track cars are taken to by a shunting locomotive (see `Objects:isShuntingTarget()`).
 ---@private
 ---@param tile Tile The tile of the track.
 ---@return boolean
@@ -1706,7 +1717,7 @@ function DispatcherTrain:isTrackTaken(tile)
 	if not track then
 		return false
 	end
-	if track.reserved then
+	if track.reserved or _Obj:isShuntingTarget(track.id) then
 		return true
 	end
 	if not track.occupied then

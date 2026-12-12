@@ -139,48 +139,6 @@ end
 ---to the train. `farEnd` is the track next to the track of the train at the end the locomotive leaves from.
 ---@alias RunAroundMoves {start1: Tile, x: string, start2: Tile, y: string, start3: Tile, farEnd: string?}
 
----Returns the IDs of the tracks of the given schematic which have a shunting target, except the given ones, sorted.
----@param schematic Schematic The schematic.
----@param except table<string, true> The tracks to be skipped.
----@return string[]
-local function getShuntingTracks(schematic, except)
-	local tracks = {}
-	for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
-		if not except[trackID] and schematic.index:getTrack(trackID).shuntTarget then
-			table.insert(tracks, trackID)
-		end
-	end
-	return tracks
-end
-
----Returns the shunting path of the locomotive from the given semaphore to the given track, and where the locomotive arrives on that track.
----Returns `nil` if there is no such path.
----@param schematic Schematic The schematic.
----@param start Tile The semaphore tile to start from.
----@param trackID string The track to go to.
----@param ignoreOccupied boolean Whether the track occupancy is ignored.
----@return Path?, TrainHead?
-local function findMove(schematic, start, trackID, ignoreOccupied)
-	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
-	local path = target and ShuntingJob.findPath(start, target, ignoreOccupied)
-	local arrival = path and ShuntingJob.getArrival(path, trackID)
-	if arrival then
-		return path, arrival
-	end
-end
-
----Returns the first track of the given path other than the given track, or `nil` if there is none.
----@param path Path The path.
----@param trackID string The track of the train.
----@return string?
-local function getFirstTrackOff(path, trackID)
-	for i, node in ipairs(path) do
-		if node.tile.trackID and node.tile.trackID ~= trackID then
-			return node.tile.trackID
-		end
-	end
-end
-
 ---Finds the three moves of the locomotive of the train standing on the given track of the given schematic as given (see `RunAroundMoves`):
 ---forward to a track X, back through another track to a track Y, and back from Y to the train, coming to it from the side it has arrived from,
 ---through the track it has come from (`head.from`). Returns `nil` and why if there are no such moves.
@@ -201,16 +159,16 @@ function RunAround.findMoves(schematic, trackID, head, ignoreOccupied)
 	if not start1 then
 		return nil, Message("runAround.noSemaphore")
 	end
-	for i, x in ipairs(getShuntingTracks(schematic, {[trackID] = true})) do
-		local path1, arrivalX = findMove(schematic, start1, x, ignoreOccupied)
+	for i, x in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true})) do
+		local path1, arrivalX = ShuntingJob.findMove(schematic, start1, x, ignoreOccupied)
 		if path1 and arrivalX then
 			-- Back from X to a track Y, and from Y to the train, coming from the side it has arrived from.
-			for j, y in ipairs(getShuntingTracks(schematic, {[trackID] = true, [x] = true})) do
+			for j, y in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true, [x] = true})) do
 				for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, x, arrivalX)) do
-					local _, arrivalY = findMove(schematic, start2, y, ignoreOccupied)
+					local _, arrivalY = ShuntingJob.findMove(schematic, start2, y, ignoreOccupied)
 					local start3 = arrivalY and ShuntingJob.findReturn(schematic, y, arrivalY, trackID, head.from, ignoreOccupied)
 					if start3 then
-						return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = getFirstTrackOff(path1, trackID)}
+						return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = ShuntingJob.getFirstTrackOff(path1, trackID)}
 					end
 				end
 			end
