@@ -81,134 +81,134 @@ local MAIN_TRACK_FREE_TIME = 15 * 60
 ---@param schematic Schematic The schematic the train is dispatched through.
 ---@param timetable ServerTimetable The timetable of the train. The plan is made for this timetable.
 function DispatcherTrain:new(schematic, timetable)
-    self.schematic = schematic
-    ---@type ServerTimetable
-    self.timetable = timetable
-    ---The places the train is dispatched through, the first one being where the plan has started.
-    ---@type TrainStep[]
-    self.steps = {}
-    ---The step the train is at: the route leading out of it is the next one to be set. Starts from 1.
-    self.step = 1
-    ---Whether the train has been on the schematic.
-    self.entered = false
-    ---The exit the train has been seen approaching when it was registered, if any.
-    ---@type string?
-    self.approachExit = nil
-    ---When the train has been last seen approaching that exit, as `Time:getInt()`.
-    ---@type integer?
-    self.lastSeenApproaching = nil
-    ---Whether the scan of that exit has seen this train at the last tick, i.e. it is the first train coming through it.
-    self.seenApproaching = false
-    ---What this dispatcher does with the train, or why the train does not get its next route, for the client (see `:setStatus()`).
-    ---@type TrainStatus?
-    self.status = nil
-    ---Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
-    ---@type Message?
-    self.cannotGoOn = nil
-    ---Whether any route has been set for the train, so that a train removed before it has gone through its plan is removed early,
-    ---see `:getRemovalReason()`. The routes set and still to be passed are in `SetRoutes`.
-    self.routesSet = false
-    ---The exit this train leaves through on its return timetable, if its timetable ends here, once found (`false` if there is none),
-    ---see `:getReturnExit()`.
-    ---@type string|false|nil
-    self.returnExit = nil
-    ---Whether it has been decided if the train waits on the station to let a faster train pass, see `:decideOvertaking()`.
-    self.overtakingDecided = false
-    ---The semaphores whose substitute signal has gone out before this train has passed them, to be lit again, keyed by their IDs,
-    ---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
-    ---@type table<string, integer>
-    self.pendingRelights = {}
-    ---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
-    ---of the train has entered since, see `:hasPassedStart()`.
-    self.plannedChange = 0
+	self.schematic = schematic
+	---@type ServerTimetable
+	self.timetable = timetable
+	---The places the train is dispatched through, the first one being where the plan has started.
+	---@type TrainStep[]
+	self.steps = {}
+	---The step the train is at: the route leading out of it is the next one to be set. Starts from 1.
+	self.step = 1
+	---Whether the train has been on the schematic.
+	self.entered = false
+	---The exit the train has been seen approaching when it was registered, if any.
+	---@type string?
+	self.approachExit = nil
+	---When the train has been last seen approaching that exit, as `Time:getInt()`.
+	---@type integer?
+	self.lastSeenApproaching = nil
+	---Whether the scan of that exit has seen this train at the last tick, i.e. it is the first train coming through it.
+	self.seenApproaching = false
+	---What this dispatcher does with the train, or why the train does not get its next route, for the client (see `:setStatus()`).
+	---@type TrainStatus?
+	self.status = nil
+	---Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
+	---@type Message?
+	self.cannotGoOn = nil
+	---Whether any route has been set for the train, so that a train removed before it has gone through its plan is removed early,
+	---see `:getRemovalReason()`. The routes set and still to be passed are in `SetRoutes`.
+	self.routesSet = false
+	---The exit this train leaves through on its return timetable, if its timetable ends here, once found (`false` if there is none),
+	---see `:getReturnExit()`.
+	---@type string|false|nil
+	self.returnExit = nil
+	---Whether it has been decided if the train waits on the station to let a faster train pass, see `:decideOvertaking()`.
+	self.overtakingDecided = false
+	---The semaphores whose substitute signal has gone out before this train has passed them, to be lit again, keyed by their IDs,
+	---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
+	---@type table<string, integer>
+	self.pendingRelights = {}
+	---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
+	---of the train has entered since, see `:hasPassedStart()`.
+	self.plannedChange = 0
 end
 
 ---Makes the plan of this train: the list of steps for it to be dispatched through the schematic.
 ---@param tile Tile The tile the train is coming from (an exit) or currently at.
 function DispatcherTrain:plan(tile)
-    local timetable = self.timetable
-    _Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
-    self.approachExit = tile.warpID
-    self.lastSeenApproaching = tile.warpID and _CurrentTime:getInt() or nil
-    self.seenApproaching = tile.warpID ~= nil
-    -- The first step is always at the train.
-    self.steps = {{tile = tile}}
-    self.step = 1
-    self.plannedChange = _Obj.trainTracker:getChange()
-    -- Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
-    local problem = nil
-    -- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
-    local exitTile, finalHere = self:getExitTile(tile)
-    if not exitTile and not finalHere then
-        local target = TrainWays.getTarget(timetable)
-        if self:wouldGoOnReversed(tile) then
-            problem = Message("plan.runAroundNeeded", {track = tostring(tile.trackID)})
-        elseif timetable:hasStations() and not target then
-            problem = Message("plan.finalNotOnMap", {station = timetable:getFinalStationName()})
-        elseif target and target.exits then
-            -- The way through the schematics is broken somewhere, most often by an exit without a track ID, which the log tells.
-            problem = Message("plan.noWayToSceneryEnd", {schematic = target.schematic.shortcut})
-        else
-            problem = Message("plan.noWayOut")
-        end
-    end
-    -- Add any stations in between that are there on this schematic.
-    -- TODO: What about passing through the schematic multiple times?
-    local entries = self:getStationEntries()
-    local random = _Random:derive("station_track", timetable.id, self.schematic.shortcut)
-    local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
-    picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
-    picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
-    picker:setElectrified(self:isElectric())
-    local stationTiles = picker:pick()
-    if exitTile and not picker.exitReachable then
-        -- A step which can never be dispatched would hold the train on its last station forever.
-        _Log.write(string.format("Exit %s cannot be reached through the picked station tracks, the train %s will not be dispatched out of this schematic", exitTile:getLocation(), timetable.id), Severity.ERROR)
-        problem = Message("plan.exitUnreachable", {exit = exitTile:getLocation()})
-        exitTile = nil
-    end
-    for i, entry in ipairs(entries) do
-        local stationTile = stationTiles[i]
-        if not stationTile then
-            _Log.write(string.format("No reachable track for station %s on schematic %s, station skipped", entry.name, self.schematic.shortcut), Severity.ERROR)
-            if finalHere and i == #entries then
-                problem = Message("plan.finalTrackUnreachable", {station = entry.name})
-            end
-        else
-            if entry.track and stationTile.stationTrack ~= entry.track then
-                _Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
-            end
-            self:reportTrackLength(entry, stationTile)
-            if not _IsSameTrack(stationTile, self.steps[#self.steps].tile) then
-                table.insert(self.steps, {tile = stationTile, entry = entry})
-            else
-                -- The train is already standing on that track, so it departs from where it is now.
-                self.steps[#self.steps].entry = entry
-            end
-        end
-    end
-    if exitTile then
-        table.insert(self.steps, {tile = exitTile})
-    end
-    -- Routes are set between tracks, so the train is dispatched only up to the step before the first one without a track.
-    -- The first step, where the train is, always stays: a plan of one step has nothing to be dispatched.
-    for i, step in ipairs(self.steps) do
-        if not step.tile.trackID then
-            _Log.write(string.format("Tile %s has no track ID, the train %s will not be dispatched %s", step.tile:getLocation(), timetable.id, i == 1 and "from there" or "there"), Severity.ERROR)
-            problem = Message("plan.noTrackID", {place = step.tile:getLocation()})
-            for j = #self.steps, math.max(i, 2), -1 do
-                table.remove(self.steps, j)
-            end
-            break
-        end
-    end
-    if problem then
-        self:planParking(problem)
-    end
-    -- Whether the train waits to let a faster train pass is decided when its route into the station is to be set, see `:decideOvertaking()`.
-    self.overtakingDecided = false
-    _Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
-    self:examineSteps()
+	local timetable = self.timetable
+	_Log.write(string.format("Generating step list for train %s at %s", timetable.id, tile:getLocation()), Severity.INFO)
+	self.approachExit = tile.warpID
+	self.lastSeenApproaching = tile.warpID and _CurrentTime:getInt() or nil
+	self.seenApproaching = tile.warpID ~= nil
+	-- The first step is always at the train.
+	self.steps = {{tile = tile}}
+	self.step = 1
+	self.plannedChange = _Obj.trainTracker:getChange()
+	-- Why the train cannot go on from this schematic, if it cannot, see `:planParking()`.
+	local problem = nil
+	-- Find out the correct exit tile first, so that the station tracks can be picked to lead towards it.
+	local exitTile, finalHere = self:getExitTile(tile)
+	if not exitTile and not finalHere then
+		local target = TrainWays.getTarget(timetable)
+		if self:wouldGoOnReversed(tile) then
+			problem = Message("plan.runAroundNeeded", {track = tostring(tile.trackID)})
+		elseif timetable:hasStations() and not target then
+			problem = Message("plan.finalNotOnMap", {station = timetable:getFinalStationName()})
+		elseif target and target.exits then
+			-- The way through the schematics is broken somewhere, most often by an exit without a track ID, which the log tells.
+			problem = Message("plan.noWayToSceneryEnd", {schematic = target.schematic.shortcut})
+		else
+			problem = Message("plan.noWayOut")
+		end
+	end
+	-- Add any stations in between that are there on this schematic.
+	-- TODO: What about passing through the schematic multiple times?
+	local entries = self:getStationEntries()
+	local random = _Random:derive("station_track", timetable.id, self.schematic.shortcut)
+	local picker = StationTrackPicker(self.schematic, tile, entries, exitTile, random)
+	picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
+	picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
+	picker:setElectrified(self:isElectric())
+	local stationTiles = picker:pick()
+	if exitTile and not picker.exitReachable then
+		-- A step which can never be dispatched would hold the train on its last station forever.
+		_Log.write(string.format("Exit %s cannot be reached through the picked station tracks, the train %s will not be dispatched out of this schematic", exitTile:getLocation(), timetable.id), Severity.ERROR)
+		problem = Message("plan.exitUnreachable", {exit = exitTile:getLocation()})
+		exitTile = nil
+	end
+	for i, entry in ipairs(entries) do
+		local stationTile = stationTiles[i]
+		if not stationTile then
+			_Log.write(string.format("No reachable track for station %s on schematic %s, station skipped", entry.name, self.schematic.shortcut), Severity.ERROR)
+			if finalHere and i == #entries then
+				problem = Message("plan.finalTrackUnreachable", {station = entry.name})
+			end
+		else
+			if entry.track and stationTile.stationTrack ~= entry.track then
+				_Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
+			end
+			self:reportTrackLength(entry, stationTile)
+			if not _IsSameTrack(stationTile, self.steps[#self.steps].tile) then
+				table.insert(self.steps, {tile = stationTile, entry = entry})
+			else
+				-- The train is already standing on that track, so it departs from where it is now.
+				self.steps[#self.steps].entry = entry
+			end
+		end
+	end
+	if exitTile then
+		table.insert(self.steps, {tile = exitTile})
+	end
+	-- Routes are set between tracks, so the train is dispatched only up to the step before the first one without a track.
+	-- The first step, where the train is, always stays: a plan of one step has nothing to be dispatched.
+	for i, step in ipairs(self.steps) do
+		if not step.tile.trackID then
+			_Log.write(string.format("Tile %s has no track ID, the train %s will not be dispatched %s", step.tile:getLocation(), timetable.id, i == 1 and "from there" or "there"), Severity.ERROR)
+			problem = Message("plan.noTrackID", {place = step.tile:getLocation()})
+			for j = #self.steps, math.max(i, 2), -1 do
+				table.remove(self.steps, j)
+			end
+			break
+		end
+	end
+	if problem then
+		self:planParking(problem)
+	end
+	-- Whether the train waits to let a faster train pass is decided when its route into the station is to be set, see `:decideOvertaking()`.
+	self.overtakingDecided = false
+	_Log.write(string.format("Generated step list for train %s at %s:", timetable.id, tile:getLocation()), Severity.INFO)
+	self:examineSteps()
 end
 
 ---Makes this train, which cannot go on from this schematic, stay on a side track of a station instead of where its plan ends,
@@ -219,25 +219,25 @@ end
 ---@private
 ---@param problem Message Why the train cannot go on.
 function DispatcherTrain:planParking(problem)
-    local last = self.steps[#self.steps]
-    local throughTracks = self.schematic.index:getThroughTracks()
-    local onSideTrack = not last.tile.warpID and not throughTracks[last.tile.trackID or ""]
-    local sideTile = not onSideTrack and last.tile.trackID and self:getSideTrackTile(last.tile, nil)
-    local where
-    if onSideTrack then
-        where = Message("parking.staysWhereItIs")
-    elseif sideTile then
-        table.insert(self.steps, {tile = sideTile, park = true})
-        local station = self.schematic.index.stations[sideTile.stationName]
-        local platform = station and station.platforms[sideTile.stationTrack]
-        local key = platform and "parking.waitsAtPlatform" or "parking.waitsOnTrack"
-        where = Message(key, {track = tostring(sideTile.stationTrack), platform = platform})
-    else
-        where = Message("parking.noSideTrack", {place = last.tile:getLocation()})
-    end
-    local message = Message("train.cannotGoOn", {train = self.timetable.id, schematic = self.schematic.shortcut, problem = problem, where = where})
-    self.cannotGoOn = problem
-    _Com:notify(message, NotificationColor.RED)
+	local last = self.steps[#self.steps]
+	local throughTracks = self.schematic.index:getThroughTracks()
+	local onSideTrack = not last.tile.warpID and not throughTracks[last.tile.trackID or ""]
+	local sideTile = not onSideTrack and last.tile.trackID and self:getSideTrackTile(last.tile, nil)
+	local where
+	if onSideTrack then
+		where = Message("parking.staysWhereItIs")
+	elseif sideTile then
+		table.insert(self.steps, {tile = sideTile, park = true})
+		local station = self.schematic.index.stations[sideTile.stationName]
+		local platform = station and station.platforms[sideTile.stationTrack]
+		local key = platform and "parking.waitsAtPlatform" or "parking.waitsOnTrack"
+		where = Message(key, {track = tostring(sideTile.stationTrack), platform = platform})
+	else
+		where = Message("parking.noSideTrack", {place = last.tile:getLocation()})
+	end
+	local message = Message("train.cannotGoOn", {train = self.timetable.id, schematic = self.schematic.shortcut, problem = problem, where = where})
+	self.cannotGoOn = problem
+	_Com:notify(message, NotificationColor.RED)
 end
 
 ---Returns the IDs of the tracks of the best route between the given tracks of this schematic, with the occupancy ignored,
@@ -247,8 +247,8 @@ end
 ---@param toID string The track the route leads to.
 ---@return table<string, true>
 function DispatcherTrain:getRouteTracks(fromID, toID)
-    local route = self.schematic:pathfind(fromID, toID, PathMode.TRAIN, true)
-    return route and route:getTracks() or {}
+	local route = self.schematic:pathfind(fromID, toID, PathMode.TRAIN, true)
+	return route and route:getTracks() or {}
 end
 
 ---Returns the tracks of this schematic which this train will go over by its plan: the tracks of the steps of the rest of its plan,
@@ -256,33 +256,33 @@ end
 ---and the one it leaves through.
 ---@return table<string, true>
 function DispatcherTrain:getTracksAhead()
-    ---@type table<string, true>
-    local tracks = {}
-    for i = self.step, #self.steps do
-        local tile = self.steps[i].tile
-        if tile.trackID then
-            tracks[tile.trackID] = true
-        end
-        local nextTile = self.steps[i + 1] and self.steps[i + 1].tile
-        if tile.trackID and nextTile and nextTile.trackID then
-            for trackID, _ in pairs(self:getRouteTracks(tile.trackID, nextTile.trackID)) do
-                tracks[trackID] = true
-            end
-        end
-    end
-    local exitOut = self.steps[#self.steps].tile.warpID
-    local info = self.step == 1 and self.approachExit and exitOut and self.schematic.index:getRoutingInfo(self.approachExit, exitOut)
-    for trackID, _ in pairs(info and info.tracks or {}) do
-        tracks[trackID] = true
-    end
-    return tracks
+	---@type table<string, true>
+	local tracks = {}
+	for i = self.step, #self.steps do
+		local tile = self.steps[i].tile
+		if tile.trackID then
+			tracks[tile.trackID] = true
+		end
+		local nextTile = self.steps[i + 1] and self.steps[i + 1].tile
+		if tile.trackID and nextTile and nextTile.trackID then
+			for trackID, _ in pairs(self:getRouteTracks(tile.trackID, nextTile.trackID)) do
+				tracks[trackID] = true
+			end
+		end
+	end
+	local exitOut = self.steps[#self.steps].tile.warpID
+	local info = self.step == 1 and self.approachExit and exitOut and self.schematic.index:getRoutingInfo(self.approachExit, exitOut)
+	for trackID, _ in pairs(info and info.tracks or {}) do
+		tracks[trackID] = true
+	end
+	return tracks
 end
 
 ---Returns whether this train will go over the given track of this schematic by its plan, see `:getTracksAhead()`.
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain:willGoOver(trackID)
-    return self:getTracksAhead()[trackID] == true
+	return self:getTracksAhead()[trackID] == true
 end
 
 ---Returns the number of semaphores this train has to pass to leave this schematic by the rest of its plan, from the track of its
@@ -291,24 +291,24 @@ end
 ---Returns 1 if a route cannot be found, e.g. as the plan has a step without a track: the train is taken to be a semaphore away from leaving.
 ---@return integer
 function DispatcherTrain:countSemaphoresAhead()
-    local count = 0
-    for i = self.step, #self.steps - 1 do
-        local tile, nextTile = self.steps[i].tile, self.steps[i + 1].tile
-        if not tile.trackID or not nextTile.trackID then
-            return 1
-        end
-        -- From the current step, the semaphore in front of the train is preferred, as when the route is set.
-        local route = i == self.step and self:findRoute(nil, nextTile, true) or self.schematic:pathfind(tile.trackID, nextTile.trackID, PathMode.TRAIN, true)
-        if not route then
-            return 1
-        end
-        for j, itinerary in ipairs(route.itineraries) do
-            if self.schematic.index:getSemaphore(itinerary.semaphore) then
-                count = count + 1
-            end
-        end
-    end
-    return math.max(count, 1)
+	local count = 0
+	for i = self.step, #self.steps - 1 do
+		local tile, nextTile = self.steps[i].tile, self.steps[i + 1].tile
+		if not tile.trackID or not nextTile.trackID then
+			return 1
+		end
+		-- From the current step, the semaphore in front of the train is preferred, as when the route is set.
+		local route = i == self.step and self:findRoute(nil, nextTile, true) or self.schematic:pathfind(tile.trackID, nextTile.trackID, PathMode.TRAIN, true)
+		if not route then
+			return 1
+		end
+		for j, itinerary in ipairs(route.itineraries) do
+			if self.schematic.index:getSemaphore(itinerary.semaphore) then
+				count = count + 1
+			end
+		end
+	end
+	return math.max(count, 1)
 end
 
 ---Returns how many kilometers this train has to go to leave this schematic through the given exit by the rest of its plan:
@@ -317,7 +317,7 @@ end
 ---@param exitOut string The exit.
 ---@return number
 function DispatcherTrain:getKmAhead(exitOut)
-    return self:countSemaphoresAhead() * self.schematic.index:getExitSectionLength(exitOut)
+	return self:countSemaphoresAhead() * self.schematic.index:getExitSectionLength(exitOut)
 end
 
 ---Returns the way of this train out of this schematic, if it is on the schematic, e.g. standing on a station, and leaves it through
@@ -328,16 +328,16 @@ end
 ---@param exitOut string The exit.
 ---@return TrainWay?
 function DispatcherTrain:getWayOut(exitOut)
-    local exitTile = self.steps[#self.steps].tile
-    if exitTile.warpID ~= exitOut or self.step >= #self.steps or not self:isOnSchematic() then
-        return nil
-    end
-    local destination = exitTile:getWarpDestination()
-    local after = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
-    if not after then
-        return nil
-    end
-    return {km = self:getKmAhead(exitOut), schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
+	local exitTile = self.steps[#self.steps].tile
+	if exitTile.warpID ~= exitOut or self.step >= #self.steps or not self:isOnSchematic() then
+		return nil
+	end
+	local destination = exitTile:getWarpDestination()
+	local after = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
+	if not after then
+		return nil
+	end
+	return {km = self:getKmAhead(exitOut), schematics = {self.schematic}, after = after, tracks = self:getTracksAhead()}
 end
 
 ---Decides once whether this train waits on this station to let a faster train behind it pass, before its first route here is set
@@ -349,25 +349,25 @@ end
 ---@private
 ---@return boolean, string?
 function DispatcherTrain:decideOvertaking()
-    if self.overtakingDecided then
-        return true
-    end
-    local exitOut = self.steps[#self.steps].tile.warpID
-    if #self.steps < 2 or not exitOut or not Overtaking.hasSideTrack(self.schematic) then
-        self.overtakingDecided = true
-        return true
-    end
-    local exitIn = self.approachExit
-    local way = exitIn and TrainWays.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
-    local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
-    local distance = way and way.km or (info and info.km) or Overtaking.KM_PER_SEMAPHORE
-    local near, reason = self:isNear()
-    if not near and Overtaking.mayWait(self.timetable, self.schematic, exitOut, distance) then
-        return false, string.format("whether it lets a faster train pass is decided when it is near, and %s", reason)
-    end
-    self.overtakingDecided = true
-    self:planOvertaking(exitIn, exitOut, distance)
-    return true
+	if self.overtakingDecided then
+		return true
+	end
+	local exitOut = self.steps[#self.steps].tile.warpID
+	if #self.steps < 2 or not exitOut or not Overtaking.hasSideTrack(self.schematic) then
+		self.overtakingDecided = true
+		return true
+	end
+	local exitIn = self.approachExit
+	local way = exitIn and TrainWays.getWayThrough(self.timetable, self.schematic, exitIn, exitOut)
+	local info = exitIn and self.schematic.index:getRoutingInfo(exitIn, exitOut)
+	local distance = way and way.km or (info and info.km) or Overtaking.KM_PER_SEMAPHORE
+	local near, reason = self:isNear()
+	if not near and Overtaking.mayWait(self.timetable, self.schematic, exitOut, distance) then
+		return false, string.format("whether it lets a faster train pass is decided when it is near, and %s", reason)
+	end
+	self.overtakingDecided = true
+	self:planOvertaking(exitIn, exitOut, distance)
+	return true
 end
 
 ---Decides whether this train waits on this station to let a faster train behind it pass, and if so, makes it wait in its plan.
@@ -382,34 +382,34 @@ end
 ---@param exitOut string The exit the train leaves the station through.
 ---@param distance number How many kilometers the train has to go to leave the station.
 function DispatcherTrain:planOvertaking(exitIn, exitOut, distance)
-    local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance, self:getTrainsWaitingForThis())
-    if not decision.by then
-        return
-    end
-    -- The tracks of the way of the faster train through the station, if it is not behind this one.
-    local fastWay = exitIn and decision.way
-    ---@type table<string, true>?
-    local fastTracks = nil
-    if fastWay and fastWay.tracks then
-        fastTracks = fastWay.tracks
-    elseif fastWay and fastWay.exitIn and fastWay.exitIn ~= exitIn then
-        local info = self.schematic.index:getRoutingInfo(fastWay.exitIn, exitOut)
-        fastTracks = info and info.tracks or {}
-    end
-    local hold = {exitOut = exitOut, by = decision.by.id, expected = decision.expected, done = {}, fastTracks = fastTracks}
-    self:placeHold(hold, exitIn)
+	local decision = Overtaking.decide(self.timetable, self.schematic, exitOut, distance, self:getTrainsWaitingForThis())
+	if not decision.by then
+		return
+	end
+	-- The tracks of the way of the faster train through the station, if it is not behind this one.
+	local fastWay = exitIn and decision.way
+	---@type table<string, true>?
+	local fastTracks = nil
+	if fastWay and fastWay.tracks then
+		fastTracks = fastWay.tracks
+	elseif fastWay and fastWay.exitIn and fastWay.exitIn ~= exitIn then
+		local info = self.schematic.index:getRoutingInfo(fastWay.exitIn, exitOut)
+		fastTracks = info and info.tracks or {}
+	end
+	local hold = {exitOut = exitOut, by = decision.by.id, expected = decision.expected, done = {}, fastTracks = fastTracks}
+	self:placeHold(hold, exitIn)
 end
 
 ---Returns whether this train waits to let a faster train pass on any step of its plan, see `TrainStep.hold`.
 ---@private
 ---@return boolean
 function DispatcherTrain:isWaitingForOthers()
-    for i, step in ipairs(self.steps) do
-        if step.hold then
-            return true
-        end
-    end
-    return false
+	for i, step in ipairs(self.steps) do
+		if step.hold then
+			return true
+		end
+	end
+	return false
 end
 
 ---Returns the trains of this schematic which wait to let this one pass, keyed by their timetable IDs, so that this one does not wait
@@ -417,15 +417,15 @@ end
 ---@private
 ---@return table<string, true>
 function DispatcherTrain:getTrainsWaitingForThis()
-    local waiting = {}
-    for id, train in pairs(self.schematic.dispatcher.trains) do
-        for i, step in ipairs(train.steps) do
-            if step.hold and step.hold.by == self.timetable.id then
-                waiting[id] = true
-            end
-        end
-    end
-    return waiting
+	local waiting = {}
+	for id, train in pairs(self.schematic.dispatcher.trains) do
+		for i, step in ipairs(train.steps) do
+			if step.hold and step.hold.by == self.timetable.id then
+				waiting[id] = true
+			end
+		end
+	end
+	return waiting
 end
 
 ---Makes this train wait in its plan to let a faster train pass, see `:planOvertaking()`: on its last stop on this station,
@@ -436,35 +436,35 @@ end
 ---@param exitIn string? The exit the train enters the station through, or `nil` if it is on the station already.
 ---@return boolean
 function DispatcherTrain:placeHold(hold, exitIn)
-    local exitStep = self.steps[#self.steps]
-    local stepIndex = #self.steps - 1
-    local step = self.steps[stepIndex]
-    -- Waiting in front of the entrance is considered for the way to the first track of the plan on this station only.
-    local mayWaitOutside = hold.fastTracks ~= nil and stepIndex <= 2
-    local sideTile = nil
-    if stepIndex == 1 and exitIn then
-        -- The train does not stop here: it waits on a side track.
-        sideTile = self:getSideTrackTile(step.tile, exitStep.tile)
-        if not sideTile and not mayWaitOutside then
-            _Log.write(string.format("Train %s could let %s pass at %s, but no side track is free", self.timetable.id, hold.by, self.schematic.shortcut), Severity.INFO)
-            return false
-        end
-    end
-    local waitTile = sideTile or (stepIndex > 1 and step.tile) or nil
-    if mayWaitOutside and (not waitTile or self:crossesWayOf(waitTile, hold.fastTracks)) then
-        self.steps[1].hold = hold
-        local message = Message("train.waitsInFront", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
-        _Com:notify(message)
-        return true
-    end
-    if sideTile then
-        step = {tile = sideTile}
-        table.insert(self.steps, #self.steps, step)
-    end
-    step.hold = hold
-    local message = Message("train.waitsOnTrack", {train = self.timetable.id, track = tostring(step.tile.stationTrack or step.tile.trackID), station = self.schematic.name, other = hold.by})
-    _Com:notify(message)
-    return true
+	local exitStep = self.steps[#self.steps]
+	local stepIndex = #self.steps - 1
+	local step = self.steps[stepIndex]
+	-- Waiting in front of the entrance is considered for the way to the first track of the plan on this station only.
+	local mayWaitOutside = hold.fastTracks ~= nil and stepIndex <= 2
+	local sideTile = nil
+	if stepIndex == 1 and exitIn then
+		-- The train does not stop here: it waits on a side track.
+		sideTile = self:getSideTrackTile(step.tile, exitStep.tile)
+		if not sideTile and not mayWaitOutside then
+			_Log.write(string.format("Train %s could let %s pass at %s, but no side track is free", self.timetable.id, hold.by, self.schematic.shortcut), Severity.INFO)
+			return false
+		end
+	end
+	local waitTile = sideTile or (stepIndex > 1 and step.tile) or nil
+	if mayWaitOutside and (not waitTile or self:crossesWayOf(waitTile, hold.fastTracks)) then
+		self.steps[1].hold = hold
+		local message = Message("train.waitsInFront", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
+		_Com:notify(message)
+		return true
+	end
+	if sideTile then
+		step = {tile = sideTile}
+		table.insert(self.steps, #self.steps, step)
+	end
+	step.hold = hold
+	local message = Message("train.waitsOnTrack", {train = self.timetable.id, track = tostring(step.tile.stationTrack or step.tile.trackID), station = self.schematic.name, other = hold.by})
+	_Com:notify(message)
+	return true
 end
 
 ---Picks another side track for this train to wait on to let a faster train pass, as the one picked has been taken since,
@@ -472,14 +472,14 @@ end
 ---so the train waits on another side track, in front of its entrance semaphore, or not at all.
 ---@private
 function DispatcherTrain:replaceTakenSideTrack()
-    local sideStep = table.remove(self.steps, self.step + 1)
-    local hold = assert(sideStep.hold, "The side track step has no hold")
-    _Log.write(string.format("Train %s does not wait on track %s of %s to let %s pass: it has been taken", self.timetable.id, tostring(sideStep.tile.stationTrack or sideStep.tile.trackID), self.schematic.name, tostring(hold.by)), Severity.INFO)
-    local waits = self:placeHold(hold, self.approachExit)
-    if not waits then
-        local message = Message("train.noSideTrackToWait", {train = self.timetable.id, other = tostring(hold.by), station = self.schematic.name})
-        _Com:notify(message, NotificationColor.ORANGE)
-    end
+	local sideStep = table.remove(self.steps, self.step + 1)
+	local hold = assert(sideStep.hold, "The side track step has no hold")
+	_Log.write(string.format("Train %s does not wait on track %s of %s to let %s pass: it has been taken", self.timetable.id, tostring(sideStep.tile.stationTrack or sideStep.tile.trackID), self.schematic.name, tostring(hold.by)), Severity.INFO)
+	local waits = self:placeHold(hold, self.approachExit)
+	if not waits then
+		local message = Message("train.noSideTrackToWait", {train = self.timetable.id, other = tostring(hold.by), station = self.schematic.name})
+		_Com:notify(message, NotificationColor.ORANGE)
+	end
 end
 
 ---Returns whether the way of this train from where its plan starts to the given track would cross the way of another train
@@ -490,16 +490,16 @@ end
 ---@param tracks table<string, true> The IDs of the tracks of the way of the other train.
 ---@return boolean
 function DispatcherTrain:crossesWayOf(tile, tracks)
-    local fromID = self.steps[1].tile.trackID
-    if not fromID then
-        return false
-    end
-    for trackID, _ in pairs(self:getRouteTracks(fromID, tile.trackID)) do
-        if tracks[trackID] then
-            return true
-        end
-    end
-    return false
+	local fromID = self.steps[1].tile.trackID
+	if not fromID then
+		return false
+	end
+	for trackID, _ in pairs(self:getRouteTracks(fromID, tile.trackID)) do
+		if tracks[trackID] then
+			return true
+		end
+	end
+	return false
 end
 
 ---Returns a free track of a station on this schematic, other than the tracks of the way between the given tiles,
@@ -514,52 +514,52 @@ end
 ---@param toTile Tile? The tile the train goes to afterwards, or `nil` if it stays on the track.
 ---@return Tile?
 function DispatcherTrain:getSideTrackTile(fromTile, toTile)
-    local index = self.schematic.index
-    local mainTracks = toTile and self:getRouteTracks(fromTile.trackID, toTile.trackID) or {}
-    if not next(mainTracks) then
-        mainTracks[fromTile.trackID] = true
-    end
-    local throughTracks = index:getThroughTracks()
-    -- The tracks which the trains going through the station use are checked only if no other track is free.
-    local candidates, throughCandidates, distances, platforms = {}, {}, {}, {}
-    for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
-        for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
-            local tile = index.stations[station].tracks[trackName]
-            if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
-                and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
-                local distance = math.huge
-                for trackID, _ in pairs(mainTracks) do
-                    distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
-                end
-                table.insert(throughTracks[tile.trackID] and throughCandidates or candidates, tile)
-                distances[tile] = distance
-                platforms[tile] = index.stations[station].platforms[trackName] ~= nil
-            end
-        end
-    end
-    local function nearestFirst(a, b)
-        if platforms[a] ~= platforms[b] then
-            return platforms[b]
-        end
-        if distances[a] ~= distances[b] then
-            return distances[a] < distances[b]
-        end
-        return a.stationTrack < b.stationTrack
-    end
-    table.sort(candidates, nearestFirst)
-    if candidates[1] or not toTile then
-        -- A train which stays there for good never takes a track which the other trains go through.
-        return candidates[1]
-    end
-    table.sort(throughCandidates, nearestFirst)
-    for i, tile in ipairs(throughCandidates) do
-        local other = self:getTrainNeedingTrack(tile.trackID)
-        if not other then
-            return tile
-        end
-        _Log.write(string.format("Train %s does not wait on track %s of %s: %s needs it soon", self.timetable.id, tostring(tile.stationTrack), self.schematic.name, other), Severity.INFO)
-    end
-    return nil
+	local index = self.schematic.index
+	local mainTracks = toTile and self:getRouteTracks(fromTile.trackID, toTile.trackID) or {}
+	if not next(mainTracks) then
+		mainTracks[fromTile.trackID] = true
+	end
+	local throughTracks = index:getThroughTracks()
+	-- The tracks which the trains going through the station use are checked only if no other track is free.
+	local candidates, throughCandidates, distances, platforms = {}, {}, {}, {}
+	for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
+		for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
+			local tile = index.stations[station].tracks[trackName]
+			if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
+				and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
+				local distance = math.huge
+				for trackID, _ in pairs(mainTracks) do
+					distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
+				end
+				table.insert(throughTracks[tile.trackID] and throughCandidates or candidates, tile)
+				distances[tile] = distance
+				platforms[tile] = index.stations[station].platforms[trackName] ~= nil
+			end
+		end
+	end
+	local function nearestFirst(a, b)
+		if platforms[a] ~= platforms[b] then
+			return platforms[b]
+		end
+		if distances[a] ~= distances[b] then
+			return distances[a] < distances[b]
+		end
+		return a.stationTrack < b.stationTrack
+	end
+	table.sort(candidates, nearestFirst)
+	if candidates[1] or not toTile then
+		-- A train which stays there for good never takes a track which the other trains go through.
+		return candidates[1]
+	end
+	table.sort(throughCandidates, nearestFirst)
+	for i, tile in ipairs(throughCandidates) do
+		local other = self:getTrainNeedingTrack(tile.trackID)
+		if not other then
+			return tile
+		end
+		_Log.write(string.format("Train %s does not wait on track %s of %s: %s needs it soon", self.timetable.id, tostring(tile.stationTrack), self.schematic.name, other), Severity.INFO)
+	end
+	return nil
 end
 
 ---Returns whether this train, coming from the first given tile to the second one, can go on from there to the third one without
@@ -572,21 +572,21 @@ end
 ---@param toTile Tile The tile it goes to afterwards.
 ---@return boolean
 function DispatcherTrain:canGoOnForward(fromTile, tile, toTile)
-    -- The tracks of the route in their order, up to the one before the track of the tile: the track it comes from if it is the first one.
-    local prevID, reached = fromTile.trackID, false
-    local route = self.schematic:pathfind(fromTile.trackID, tile.trackID, PathMode.TRAIN, true)
-    for i, trackID in ipairs(route and route:getTrackList() or {}) do
-        reached = reached or trackID == tile.trackID
-        if not reached then
-            prevID = trackID
-        end
-    end
-    local boundary = prevID and self.schematic.index:getBoundary(prevID, tile.trackID)
-    if not boundary then
-        return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, nil, nil, self:isElectric())
-    end
-    local head = {track = tile.trackID, from = prevID, tile = boundary.tile, dir = boundary.dir}
-    return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, head, false, self:isElectric())
+	-- The tracks of the route in their order, up to the one before the track of the tile: the track it comes from if it is the first one.
+	local prevID, reached = fromTile.trackID, false
+	local route = self.schematic:pathfind(fromTile.trackID, tile.trackID, PathMode.TRAIN, true)
+	for i, trackID in ipairs(route and route:getTrackList() or {}) do
+		reached = reached or trackID == tile.trackID
+		if not reached then
+			prevID = trackID
+		end
+	end
+	local boundary = prevID and self.schematic.index:getBoundary(prevID, tile.trackID)
+	if not boundary then
+		return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, nil, nil, self:isElectric())
+	end
+	local head = {track = tile.trackID, from = prevID, tile = boundary.tile, dir = boundary.dir}
+	return self.schematic:doesPathExist({tile, toTile}, PathMode.TRAIN, head, false, self:isElectric())
 end
 
 ---Returns the timetable ID of another train which will need the given track of this schematic within `MAIN_TRACK_FREE_TIME` seconds,
@@ -598,32 +598,32 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train, e.g. of the station ahead (see `:findWaitingRoomAhead()`).
 ---@return string?
 function DispatcherTrain:getTrainNeedingTrack(trackID, schematic)
-    schematic = schematic or self.schematic
-    local dispatcher = schematic.dispatcher
-    for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
-        if id ~= self.timetable.id and dispatcher.trains[id]:willGoOver(trackID) then
-            return id
-        end
-    end
-    -- The way of each other train through the schematic is found once, and then its exits tell whether it goes over the track,
-    -- only if a way between two exits goes over it at all.
-    local index = schematic.index
-    if not DispatcherTrain.isOnWayThrough(index, trackID) then
-        return nil
-    end
-    for i, id in ipairs(_Obj:getTimetableList()) do
-        if id ~= self.timetable.id then
-            local other = _Obj:assertGetTimetable(id)
-            for j, way in ipairs(TrainWays.getWaysThrough(other, schematic)) do
-                local info = way.exitIn and way.exitIn ~= way.exitOut and index:getRoutingInfo(way.exitIn, way.exitOut)
-                if info and info.tracks and info.tracks[trackID]
-                    and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
-                    return id
-                end
-            end
-        end
-    end
-    return nil
+	schematic = schematic or self.schematic
+	local dispatcher = schematic.dispatcher
+	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
+		if id ~= self.timetable.id and dispatcher.trains[id]:willGoOver(trackID) then
+			return id
+		end
+	end
+	-- The way of each other train through the schematic is found once, and then its exits tell whether it goes over the track,
+	-- only if a way between two exits goes over it at all.
+	local index = schematic.index
+	if not DispatcherTrain.isOnWayThrough(index, trackID) then
+		return nil
+	end
+	for i, id in ipairs(_Obj:getTimetableList()) do
+		if id ~= self.timetable.id then
+			local other = _Obj:assertGetTimetable(id)
+			for j, way in ipairs(TrainWays.getWaysThrough(other, schematic)) do
+				local info = way.exitIn and way.exitIn ~= way.exitOut and index:getRoutingInfo(way.exitIn, way.exitOut)
+				if info and info.tracks and info.tracks[trackID]
+					and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
+					return id
+				end
+			end
+		end
+	end
+	return nil
 end
 
 ---Returns whether the best direct way between any two exits of the schematic of the given index goes over the given track (see `RoutingInfo.tracks`).
@@ -631,15 +631,15 @@ end
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain.isOnWayThrough(index, trackID)
-    for exitIn, _ in pairs(index.exits) do
-        for exitOut, _ in pairs(index.exits) do
-            local info = exitIn ~= exitOut and index:getRoutingInfo(exitIn, exitOut)
-            if info and info.tracks and info.tracks[trackID] then
-                return true
-            end
-        end
-    end
-    return false
+	for exitIn, _ in pairs(index.exits) do
+		for exitOut, _ in pairs(index.exits) do
+			local info = exitIn ~= exitOut and index:getRoutingInfo(exitIn, exitOut)
+			if info and info.tracks and info.tracks[trackID] then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 ---Returns whether this train still waits on its current step to let a faster train pass. Returns the reason as the second value if so.
@@ -649,47 +649,47 @@ end
 ---@param hold TrainHold The hold of the current step.
 ---@return boolean, string?
 function DispatcherTrain:isHeld(hold)
-    while not hold.finished do
-        if hold.by then
-            local other = _Obj:getTimetable(hold.by)
-            local head = other and _Obj.trainTracker:getHead(hold.by)
-            if other and _CurrentTime:getInt() > hold.expected + Overtaking.WAIT_LIMIT then
-                local message = Message("train.otherLate", {train = self.timetable.id, other = hold.by})
-                _Com:notify(message, NotificationColor.ORANGE)
-            elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
-                or _Obj.trainTracker:isOnSchematic(hold.by, self.schematic)
-                or TrainWays.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
-                -- Still coming, or on this station, until its rear has left it too.
-                -- A train whose front is not known for a moment is waited for too.
-                return true, string.format("waiting for %s to pass", hold.by)
-            end
-            hold.done[hold.by] = true
-            hold.by = nil
-        end
-        -- The train stands on the station, or in front of it.
-        local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, self:getKmAhead(hold.exitOut), hold.done)
-        if decision.by then
-            hold.by, hold.expected = decision.by.id, decision.expected
-            local message = Message("train.waitsToo", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
-            _Com:notify(message)
-        else
-            hold.finished = true
-        end
-    end
-    return false
+	while not hold.finished do
+		if hold.by then
+			local other = _Obj:getTimetable(hold.by)
+			local head = other and _Obj.trainTracker:getHead(hold.by)
+			if other and _CurrentTime:getInt() > hold.expected + Overtaking.WAIT_LIMIT then
+				local message = Message("train.otherLate", {train = self.timetable.id, other = hold.by})
+				_Com:notify(message, NotificationColor.ORANGE)
+			elseif other and (not head or not head.tile or head.tile.schematic == self.schematic
+				or _Obj.trainTracker:isOnSchematic(hold.by, self.schematic)
+				or TrainWays.getWayThrough(other, self.schematic, nil, hold.exitOut)) then
+				-- Still coming, or on this station, until its rear has left it too.
+				-- A train whose front is not known for a moment is waited for too.
+				return true, string.format("waiting for %s to pass", hold.by)
+			end
+			hold.done[hold.by] = true
+			hold.by = nil
+		end
+		-- The train stands on the station, or in front of it.
+		local decision = Overtaking.decide(self.timetable, self.schematic, hold.exitOut, self:getKmAhead(hold.exitOut), hold.done)
+		if decision.by then
+			hold.by, hold.expected = decision.by.id, decision.expected
+			local message = Message("train.waitsToo", {train = self.timetable.id, station = self.schematic.name, other = hold.by})
+			_Com:notify(message)
+		else
+			hold.finished = true
+		end
+	end
+	return false
 end
 
 ---Returns a list of timetable entries to be dispatched towards on this schematic, in the order of their servicing.
 ---Already serviced stations or stations where the train does not stop are omitted.
 ---@return TimetableEntry[]
 function DispatcherTrain:getStationEntries()
-    local entries = {}
-    for i, entry in ipairs(self.timetable.stations) do
-        if entry.arrival and not entry.departureAct and self.schematic.index.stations[entry.name] then
-            table.insert(entries, entry)
-        end
-    end
-    return entries
+	local entries = {}
+	for i, entry in ipairs(self.timetable.stations) do
+		if entry.arrival and not entry.departureAct and self.schematic.index.stations[entry.name] then
+			table.insert(entries, entry)
+		end
+	end
+	return entries
 end
 
 ---Returns the exit tile for this train to leave the schematic through: towards its final station, or, if that station is not on the map,
@@ -698,44 +698,44 @@ end
 ---@param tile Tile The tile the train is coming from (or currently at).
 ---@return Tile?, boolean?
 function DispatcherTrain:getExitTile(tile)
-    local timetable = self.timetable
-    local target = TrainWays.getTarget(timetable)
-    if not target then
-        _Log.write(string.format("Could not find schematic for station %s, nor an end of the scenery towards it, aborting", timetable:getFinalStationName()), Severity.ERROR)
-        return nil
-    end
-    if target.schematic == self.schematic and not target.exits then
-        -- This is the final station! We're done!
-        return nil, true
-    end
-    -- The track of the final station steers which way the train leaves this schematic. If it cannot be reached,
-    -- another track of that station is tried, and then only the schematic of that station.
-    -- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
-    local start = {tile = tile, head = self:getHeadOnTile(tile), canReverse = self:canReverseOn(tile.trackID)}
-    local path, reached, preferred = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true)
-    if not target.exits then
-        local finalEntry = timetable.stations[#timetable.stations]
-        local station = target.schematic.index.stations[finalEntry.name]
-        if finalEntry.track and not preferred and station then
-            _Log.write(string.format("Track %s of the final station %s of train %s is not on that station, so the way will lead to another of its tracks", finalEntry.track, finalEntry.name, timetable.id), Severity.ERROR)
-        end
-        if path and preferred and reached and reached ~= preferred then
-            _Log.write(string.format("Track %s of the final station %s of train %s cannot be reached, the way leads to track %s", finalEntry.track, finalEntry.name, timetable.id, tostring(reached.stationTrack)), Severity.ERROR)
-        elseif path and not reached and station and next(station.tracks) then
-            _Log.write(string.format("No track of the final station %s of train %s can be reached, the way leads only to its schematic %s", finalEntry.name, timetable.id, target.schematic.shortcut), Severity.ERROR)
-        end
-    end
-    if not path then
-        _Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
-        return nil
-    end
-    local exitOut = assert(path[1].exitOut)
-    local exitTile = self.schematic.index:getExit(exitOut)
-    if not exitTile then
-        _Log.write(string.format("Target tile pertaining to exit %s not found, aborting", exitOut), Severity.ERROR)
-        return nil
-    end
-    return exitTile
+	local timetable = self.timetable
+	local target = TrainWays.getTarget(timetable)
+	if not target then
+		_Log.write(string.format("Could not find schematic for station %s, nor an end of the scenery towards it, aborting", timetable:getFinalStationName()), Severity.ERROR)
+		return nil
+	end
+	if target.schematic == self.schematic and not target.exits then
+		-- This is the final station! We're done!
+		return nil, true
+	end
+	-- The track of the final station steers which way the train leaves this schematic. If it cannot be reached,
+	-- another track of that station is tried, and then only the schematic of that station.
+	-- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
+	local start = {tile = tile, head = self:getHeadOnTile(tile), canReverse = self:canReverseOn(tile.trackID)}
+	local path, reached, preferred = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true)
+	if not target.exits then
+		local finalEntry = timetable.stations[#timetable.stations]
+		local station = target.schematic.index.stations[finalEntry.name]
+		if finalEntry.track and not preferred and station then
+			_Log.write(string.format("Track %s of the final station %s of train %s is not on that station, so the way will lead to another of its tracks", finalEntry.track, finalEntry.name, timetable.id), Severity.ERROR)
+		end
+		if path and preferred and reached and reached ~= preferred then
+			_Log.write(string.format("Track %s of the final station %s of train %s cannot be reached, the way leads to track %s", finalEntry.track, finalEntry.name, timetable.id, tostring(reached.stationTrack)), Severity.ERROR)
+		elseif path and not reached and station and next(station.tracks) then
+			_Log.write(string.format("No track of the final station %s of train %s can be reached, the way leads only to its schematic %s", finalEntry.name, timetable.id, target.schematic.shortcut), Severity.ERROR)
+		end
+	end
+	if not path then
+		_Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
+		return nil
+	end
+	local exitOut = assert(path[1].exitOut)
+	local exitTile = self.schematic.index:getExit(exitOut)
+	if not exitTile then
+		_Log.write(string.format("Target tile pertaining to exit %s not found, aborting", exitOut), Severity.ERROR)
+		return nil
+	end
+	return exitTile
 end
 
 ---Returns whether this train, standing on the given tile, could go on from this schematic towards its final station if it went the other way:
@@ -744,34 +744,34 @@ end
 ---@param tile Tile The tile the train is standing on.
 ---@return boolean
 function DispatcherTrain:wouldGoOnReversed(tile)
-    local target = TrainWays.getTarget(self.timetable)
-    if tile.warpID or not target or not self:getHeadOnTile(tile) then
-        return false
-    end
-    local pathfinder = MapPathfinder(self.schematic, target.schematic)
-    if target.exits then
-        pathfinder:setTargetExits(target.exits)
-    end
-    pathfinder:setStartTile(tile, nil, true)
-    pathfinder:setTrain(self.timetable)
-    local path = pathfinder:findPath()
-    return path ~= nil
+	local target = TrainWays.getTarget(self.timetable)
+	if tile.warpID or not target or not self:getHeadOnTile(tile) then
+		return false
+	end
+	local pathfinder = MapPathfinder(self.schematic, target.schematic)
+	if target.exits then
+		pathfinder:setTargetExits(target.exits)
+	end
+	pathfinder:setStartTile(tile, nil, true)
+	pathfinder:setTrain(self.timetable)
+	local path = pathfinder:findPath()
+	return path ~= nil
 end
 
 ---Returns where the front of this train is, or `nil` if it is not known.
 ---@return TrainHead?
 function DispatcherTrain:getHead()
-    return _Obj.trainTracker:getHead(self.timetable.id)
+	return _Obj.trainTracker:getHead(self.timetable.id)
 end
 
 ---Returns where the front of this train is, if it is on the track of the given tile. Otherwise, returns `nil`.
 ---@param tile Tile The tile the train is standing on.
 ---@return TrainHead?
 function DispatcherTrain:getHeadOnTile(tile)
-    local head = self:getHead()
-    if head and head.track == tile.trackID then
-        return head
-    end
+	local head = self:getHead()
+	if head and head.track == tile.trackID then
+		return head
+	end
 end
 
 ---Returns the tile to start dispatching this train standing on the given tile from.
@@ -780,11 +780,11 @@ end
 ---@param tile Tile A tile the train is standing on.
 ---@return Tile
 function DispatcherTrain:getFrontTile(tile)
-    local head = self:getHead()
-    if head and head.tile and head.tile.schematic == self.schematic then
-        return head.tile
-    end
-    return tile
+	local head = self:getHead()
+	if head and head.tile and head.tile.schematic == self.schematic then
+		return head.tile
+	end
+	return tile
 end
 
 ---Returns whether this train may change its direction on the given track, i.e. it has a stop on the station this track belongs to,
@@ -792,18 +792,18 @@ end
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain:canReverseOn(trackID)
-    local trackInfo = self.schematic.index:getTrack(trackID)
-    local station = trackInfo and trackInfo.stationID
-    if not station or _Obj.trainTracker:canReverse(self.timetable.id) == false then
-        return false
-    end
-    for i, entry in ipairs(self.timetable.stations) do
-        -- Arrival times are present only where the train stops.
-        if entry.name == station and entry.arrival and not entry.departureAct then
-            return true
-        end
-    end
-    return false
+	local trackInfo = self.schematic.index:getTrack(trackID)
+	local station = trackInfo and trackInfo.stationID
+	if not station or _Obj.trainTracker:canReverse(self.timetable.id) == false then
+		return false
+	end
+	for i, entry in ipairs(self.timetable.stations) do
+		-- Arrival times are present only where the train stops.
+		if entry.name == station and entry.arrival and not entry.departureAct then
+			return true
+		end
+	end
+	return false
 end
 
 ---Returns whether the route leading out of the current step can be set now.
@@ -813,44 +813,44 @@ end
 ---(see `:setStatus()`).
 ---@return boolean, string?, {reason: TrainWaitReason, by: string?, time: Time?}?
 function DispatcherTrain:isStepReady()
-    local step = self.steps[self.step]
-    -- The route from the exit is for the first train coming through it, which the scan of the exit sees.
-    -- Another train may be in front of this one, and it would take the route.
-    if self.step == 1 and self.approachExit and not self.entered and not self.seenApproaching then
-        return false, string.format("another train is in front of it at exit %s", self.approachExit), {reason = TrainWaitReason.TRAIN_IN_FRONT}
-    end
-    if step.hold then
-        local held, reason = self:isHeld(step.hold)
-        if held then
-            return false, reason, {reason = TrainWaitReason.LETS_PASS, by = step.hold.by}
-        end
-    end
-    local entry = step.entry
-    if not entry or not ServerTimetable.waitsForDeparture(self.timetable, entry) then
-        return true
-    end
-    local track = step.tile:getTrack()
-    if not track or not self:isOnTrack(track) then
-        return false, string.format("waiting for the train to arrive at %s", entry.name), {reason = TrainWaitReason.ARRIVING, by = entry.name}
-    end
-    if _CurrentTime:getInt() < entry.departure:getInt() - DEPARTURE_LEAD then
-        return false, string.format("waiting for the departure from %s at %s", entry.name, entry.departure:str()), {reason = TrainWaitReason.DEPARTURE, time = entry.departure}
-    end
-    return true
+	local step = self.steps[self.step]
+	-- The route from the exit is for the first train coming through it, which the scan of the exit sees.
+	-- Another train may be in front of this one, and it would take the route.
+	if self.step == 1 and self.approachExit and not self.entered and not self.seenApproaching then
+		return false, string.format("another train is in front of it at exit %s", self.approachExit), {reason = TrainWaitReason.TRAIN_IN_FRONT}
+	end
+	if step.hold then
+		local held, reason = self:isHeld(step.hold)
+		if held then
+			return false, reason, {reason = TrainWaitReason.LETS_PASS, by = step.hold.by}
+		end
+	end
+	local entry = step.entry
+	if not entry or not ServerTimetable.waitsForDeparture(self.timetable, entry) then
+		return true
+	end
+	local track = step.tile:getTrack()
+	if not track or not self:isOnTrack(track) then
+		return false, string.format("waiting for the train to arrive at %s", entry.name), {reason = TrainWaitReason.ARRIVING, by = entry.name}
+	end
+	if _CurrentTime:getInt() < entry.departure:getInt() - DEPARTURE_LEAD then
+		return false, string.format("waiting for the departure from %s at %s", entry.name, entry.departure:str()), {reason = TrainWaitReason.DEPARTURE, time = entry.departure}
+	end
+	return true
 end
 
 ---Returns the time by which this train should be dispatched, as `Time:getInt()`: its next departure, or its next arrival if it is not stopping yet.
 ---Used to dispatch the trains which depart earlier first. Returns `math.huge` if there is no such time.
 ---@return number
 function DispatcherTrain:getPriorityTime()
-    for i = self.step, #self.steps do
-        local entry = self.steps[i].entry
-        local time = entry and (entry.departure or entry.arrival)
-        if time then
-            return time:getInt()
-        end
-    end
-    return math.huge
+	for i = self.step, #self.steps do
+		local entry = self.steps[i].entry
+		local time = entry and (entry.departure or entry.arrival)
+		if time then
+			return time:getInt()
+		end
+	end
+	return math.huge
 end
 
 ---Sets what this dispatcher does with this train, or why the train does not get its next route, for the client (see `Dispatcher:sendStatuses()`).
@@ -859,12 +859,12 @@ end
 ---@param by string|Message|nil The train, station, track or semaphore the reason names, if any, or why, e.g. why the train cannot go on.
 ---@param time Time? The time the reason gives, if any, e.g. the departure.
 function DispatcherTrain:setStatus(reason, by, time)
-    local status = self.status
-    if status and status.reason == reason and status.by == by then
-        status.time = time
-        return
-    end
-    self.status = {reason = reason, by = by, time = time, since = _CurrentTime:getInt()}
+	local status = self.status
+	if status and status.reason == reason and status.by == by then
+		status.time = time
+		return
+	end
+	self.status = {reason = reason, by = by, time = time, since = _CurrentTime:getInt()}
 end
 
 ---Returns how the given tile is told to the client in the status of a train (see `:setStatus()`): the station and its track,
@@ -872,36 +872,36 @@ end
 ---@param tile Tile The tile.
 ---@return string
 function DispatcherTrain.getPlaceText(tile)
-    local name = tile.stationName
-    if name then
-        return Protocol.encodeStationTrack(name, tile.stationTrack)
-    end
-    return tostring(tile.warp or tile.trackID)
+	local name = tile.stationName
+	if name then
+		return Protocol.encodeStationTrack(name, tile.stationTrack)
+	end
+	return tostring(tile.warp or tile.trackID)
 end
 
 ---Dispatches as many steps of this train as possible.
 function DispatcherTrain:dispatch()
-    local parking = _Obj:getParking(self.timetable.id)
-    if parking then
-        -- The train is parked, or going there or back, and the parking sets its own routes.
-        _Log.write(string.format("Train %s not dispatched: it is parked during its layover", self.timetable.id), Severity.INFO)
-        self:setStatus(TrainWaitReason.PARKED, parking:getParkingTrack(), parking.backAt)
-        return
-    end
-    if _Obj:getRunAround(self.timetable.id) then
-        -- The locomotive is running around the train, and the run-around sets its own routes.
-        _Log.write(string.format("Train %s not dispatched: its locomotive is running around it", self.timetable.id), Severity.INFO)
-        self:setStatus(TrainWaitReason.RUN_AROUND)
-        return
-    end
-    _Log.write(string.format("Dispatching train %s", self.timetable.id), Severity.INFO)
-    self:relightPending()
-    for i = 1, 10 do
-        local completed = self:dispatchStep()
-        if not completed then
-            break
-        end
-    end
+	local parking = _Obj:getParking(self.timetable.id)
+	if parking then
+		-- The train is parked, or going there or back, and the parking sets its own routes.
+		_Log.write(string.format("Train %s not dispatched: it is parked during its layover", self.timetable.id), Severity.INFO)
+		self:setStatus(TrainWaitReason.PARKED, parking:getParkingTrack(), parking.backAt)
+		return
+	end
+	if _Obj:getRunAround(self.timetable.id) then
+		-- The locomotive is running around the train, and the run-around sets its own routes.
+		_Log.write(string.format("Train %s not dispatched: its locomotive is running around it", self.timetable.id), Severity.INFO)
+		self:setStatus(TrainWaitReason.RUN_AROUND)
+		return
+	end
+	_Log.write(string.format("Dispatching train %s", self.timetable.id), Severity.INFO)
+	self:relightPending()
+	for i = 1, 10 do
+		local completed = self:dispatchStep()
+		if not completed then
+			break
+		end
+	end
 end
 
 ---Dispatches the next step of this train: whether it may start (see `:mayStartStep()`), the route out of it (see `:chooseRoute()`),
@@ -909,47 +909,47 @@ end
 ---Returns `true` if the step has been completed, `false` if all steps have been dispatched already or the step has not been fully completed.
 ---@return boolean
 function DispatcherTrain:dispatchStep()
-    _Log.write(string.format("Dispatching step for train %s", self.timetable.id), Severity.INFO)
-    if self.step == #self.steps then
-        self:showLastStepStatus()
-        return false
-    end
-    local resumeTile = self:getResumeTile()
-    if not self:mayStartStep(resumeTile) then
-        return false
-    end
-    local route, waiting = self:chooseRoute(resumeTile)
-    if waiting then
-        return false
-    end
-    -- The next step may have been replaced, see `:replaceTakenSideTrack()`.
-    local nextStep = self.steps[self.step + 1]
-    local leavingFirst = route and self:leavesWayFirst(route)
-    if leavingFirst then
-        return false
-    end
-    if not route then
-        self:dispatchWithoutRoute(resumeTile, nextStep)
-        return false
-    end
-    if nextStep.tile.warpID and not self:mayGoOntoLine(route, nextStep.tile) then
-        return false
-    end
-    return self:dispatchRoute(route)
+	_Log.write(string.format("Dispatching step for train %s", self.timetable.id), Severity.INFO)
+	if self.step == #self.steps then
+		self:showLastStepStatus()
+		return false
+	end
+	local resumeTile = self:getResumeTile()
+	if not self:mayStartStep(resumeTile) then
+		return false
+	end
+	local route, waiting = self:chooseRoute(resumeTile)
+	if waiting then
+		return false
+	end
+	-- The next step may have been replaced, see `:replaceTakenSideTrack()`.
+	local nextStep = self.steps[self.step + 1]
+	local leavingFirst = route and self:leavesWayFirst(route)
+	if leavingFirst then
+		return false
+	end
+	if not route then
+		self:dispatchWithoutRoute(resumeTile, nextStep)
+		return false
+	end
+	if nextStep.tile.warpID and not self:mayGoOntoLine(route, nextStep.tile) then
+		return false
+	end
+	return self:dispatchRoute(route)
 end
 
 ---Shows the status of this train which has been fully dispatched through this schematic: the normal state of a train on its last step.
 ---@private
 function DispatcherTrain:showLastStepStatus()
-    _Log.write(string.format("Train %s has reached its last step", self.timetable.id), Severity.INFO)
-    local timetable = self.timetable
-    if self.cannotGoOn then
-        self:setStatus(TrainWaitReason.CANNOT_GO_ON, self.cannotGoOn)
-    elseif ReturnTimetables.hasNext(timetable) and timetable:isFinished() and not _Obj.returnTimetables:isDone(timetable) then
-        self:setStatus(TrainWaitReason.RETURN_PENDING, nil, ReturnTimetables.predictStart(timetable))
-    else
-        self:setStatus(TrainWaitReason.ROUTES_SET)
-    end
+	_Log.write(string.format("Train %s has reached its last step", self.timetable.id), Severity.INFO)
+	local timetable = self.timetable
+	if self.cannotGoOn then
+		self:setStatus(TrainWaitReason.CANNOT_GO_ON, self.cannotGoOn)
+	elseif ReturnTimetables.hasNext(timetable) and timetable:isFinished() and not _Obj.returnTimetables:isDone(timetable) then
+		self:setStatus(TrainWaitReason.RETURN_PENDING, nil, ReturnTimetables.predictStart(timetable))
+	else
+		self:setStatus(TrainWaitReason.ROUTES_SET)
+	end
 end
 
 ---Returns the semaphore the route of the current step is continued from, as a part of it has been set already, or `nil` if the step
@@ -957,13 +957,13 @@ end
 ---@private
 ---@return Tile?
 function DispatcherTrain:getResumeTile()
-    local step = self.steps[self.step]
-    local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
-    if step.resumeSemaphore and not resumeTile then
-        _Log.write(string.format("Semaphore %s to continue the route of train %s from is gone, starting the step over", step.resumeSemaphore, self.timetable.id), Severity.ERROR)
-        step.resumeSemaphore = nil
-    end
-    return resumeTile or nil
+	local step = self.steps[self.step]
+	local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
+	if step.resumeSemaphore and not resumeTile then
+		_Log.write(string.format("Semaphore %s to continue the route of train %s from is gone, starting the step over", step.resumeSemaphore, self.timetable.id), Severity.ERROR)
+		step.resumeSemaphore = nil
+	end
+	return resumeTile or nil
 end
 
 ---Returns whether the current step of this train may start: whether it lets a faster train pass has been decided (see `:decideOvertaking()`),
@@ -973,39 +973,39 @@ end
 ---@param resumeTile Tile? The semaphore the route is continued from, see `:getResumeTile()`.
 ---@return boolean
 function DispatcherTrain:mayStartStep(resumeTile)
-    local id = self.timetable.id
-    if self.step == 1 then
-        local decided, reason = self:decideOvertaking()
-        if not decided then
-            _Log.write(string.format("Train %s not dispatched further: %s", id, reason), Severity.INFO)
-            self:setStatus(TrainWaitReason.OVERTAKING_LATER)
-            return false
-        end
-    end
-    if resumeTile then
-        return true
-    end
-    self:followArrivalOnOtherTrack()
-    local turned, turnReason = self:changeCabIfNeeded()
-    if not turned then
-        _Log.write(string.format("Train %s not dispatched further: %s", id, turnReason), Severity.INFO)
-        local left = _Obj.trainTracker:getCabChangeLeft(id)
-        if left then
-            self:setStatus(TrainWaitReason.CAB_CHANGE, nil, _CurrentTime + left)
-        else
-            self:setStatus(TrainWaitReason.CAB_PROBLEM)
-        end
-        return false
-    end
-    local ready, reason, status = self:isStepReady()
-    if not ready then
-        _Log.write(string.format("Train %s not dispatched further: %s", id, reason), Severity.INFO)
-        if status then
-            self:setStatus(status.reason, status.by, status.time)
-        end
-        return false
-    end
-    return true
+	local id = self.timetable.id
+	if self.step == 1 then
+		local decided, reason = self:decideOvertaking()
+		if not decided then
+			_Log.write(string.format("Train %s not dispatched further: %s", id, reason), Severity.INFO)
+			self:setStatus(TrainWaitReason.OVERTAKING_LATER)
+			return false
+		end
+	end
+	if resumeTile then
+		return true
+	end
+	self:followArrivalOnOtherTrack()
+	local turned, turnReason = self:changeCabIfNeeded()
+	if not turned then
+		_Log.write(string.format("Train %s not dispatched further: %s", id, turnReason), Severity.INFO)
+		local left = _Obj.trainTracker:getCabChangeLeft(id)
+		if left then
+			self:setStatus(TrainWaitReason.CAB_CHANGE, nil, _CurrentTime + left)
+		else
+			self:setStatus(TrainWaitReason.CAB_PROBLEM)
+		end
+		return false
+	end
+	local ready, reason, status = self:isStepReady()
+	if not ready then
+		_Log.write(string.format("Train %s not dispatched further: %s", id, reason), Severity.INFO)
+		if status then
+			self:setStatus(status.reason, status.by, status.time)
+		end
+		return false
+	end
+	return true
 end
 
 ---Returns the route out of the current step of this train to the track of the next one, or `nil` if none is free. A side track taken since it
@@ -1016,46 +1016,46 @@ end
 ---@param resumeTile Tile? The semaphore the route is continued from, see `:getResumeTile()`.
 ---@return Route?, boolean
 function DispatcherTrain:chooseRoute(resumeTile)
-    local id = self.timetable.id
-    -- In a plan of more than one step, each step has a track, see `:plan()`.
-    local step = self.steps[self.step]
-    local nextStep = self.steps[self.step + 1]
-    if nextStep.hold and not nextStep.entry and not nextStep.park and not resumeTile and self:isTrackTaken(nextStep.tile) then
-        -- The side track to wait on for a faster train has been taken since it was picked.
-        self:replaceTakenSideTrack()
-        if self.steps[self.step].hold then
-            -- The train waits in front of the station now.
-            self:setStatus(TrainWaitReason.LETS_PASS, self.steps[self.step].hold.by)
-            return nil, true
-        end
-        nextStep = self.steps[self.step + 1]
-    end
-    if nextStep.park and not resumeTile and self:isTrackTaken(nextStep.tile) then
-        -- The side track has been taken since the plan was made: another one may be free.
-        nextStep.tile = self:getSideTrackTile(step.tile, nil) or nextStep.tile
-    end
-    if nextStep.entry and self:isTrackTaken(nextStep.tile) then
-        -- The train is not held by another one standing on its track, if another track of that station is free.
-        local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)
-        if not allowed then
-            _Log.write(string.format("Train %s waits for track %s of station %s: %s", id, tostring(nextStep.tile.stationTrack), nextStep.entry.name, reason), Severity.INFO)
-            self:setStatus(TrainWaitReason.TRACK_TAKEN, DispatcherTrain.getPlaceText(nextStep.tile))
-            return nil, true
-        end
-        return self:findRouteToAlternativeTrack(resumeTile, self.step + 1), false
-    end
-    local route = self:findRoute(resumeTile, nextStep.tile)
-    local best = route and self:findRoute(resumeTile, nextStep.tile, true)
-    if route and best and route:getSpeed() < best:getSpeed() then
-        local allowed, reason, passing = self:mayTakeWorseWay(resumeTile, nextStep.tile, best)
-        if not allowed then
-            _Log.write(string.format("Train %s waits for its best route to %s: %s", id, nextStep.tile:getLocation(), reason), Severity.INFO)
-            self:setStatus(TrainWaitReason.BEST_ROUTE, passing)
-            return nil, true
-        end
-        _Log.write(string.format("Train %s takes a slower route to %s, as the best one is taken", id, nextStep.tile:getLocation()), Severity.INFO)
-    end
-    return route, false
+	local id = self.timetable.id
+	-- In a plan of more than one step, each step has a track, see `:plan()`.
+	local step = self.steps[self.step]
+	local nextStep = self.steps[self.step + 1]
+	if nextStep.hold and not nextStep.entry and not nextStep.park and not resumeTile and self:isTrackTaken(nextStep.tile) then
+		-- The side track to wait on for a faster train has been taken since it was picked.
+		self:replaceTakenSideTrack()
+		if self.steps[self.step].hold then
+			-- The train waits in front of the station now.
+			self:setStatus(TrainWaitReason.LETS_PASS, self.steps[self.step].hold.by)
+			return nil, true
+		end
+		nextStep = self.steps[self.step + 1]
+	end
+	if nextStep.park and not resumeTile and self:isTrackTaken(nextStep.tile) then
+		-- The side track has been taken since the plan was made: another one may be free.
+		nextStep.tile = self:getSideTrackTile(step.tile, nil) or nextStep.tile
+	end
+	if nextStep.entry and self:isTrackTaken(nextStep.tile) then
+		-- The train is not held by another one standing on its track, if another track of that station is free.
+		local allowed, reason = self:mayTakeWorseWay(resumeTile, nextStep.tile)
+		if not allowed then
+			_Log.write(string.format("Train %s waits for track %s of station %s: %s", id, tostring(nextStep.tile.stationTrack), nextStep.entry.name, reason), Severity.INFO)
+			self:setStatus(TrainWaitReason.TRACK_TAKEN, DispatcherTrain.getPlaceText(nextStep.tile))
+			return nil, true
+		end
+		return self:findRouteToAlternativeTrack(resumeTile, self.step + 1), false
+	end
+	local route = self:findRoute(resumeTile, nextStep.tile)
+	local best = route and self:findRoute(resumeTile, nextStep.tile, true)
+	if route and best and route:getSpeed() < best:getSpeed() then
+		local allowed, reason, passing = self:mayTakeWorseWay(resumeTile, nextStep.tile, best)
+		if not allowed then
+			_Log.write(string.format("Train %s waits for its best route to %s: %s", id, nextStep.tile:getLocation(), reason), Severity.INFO)
+			self:setStatus(TrainWaitReason.BEST_ROUTE, passing)
+			return nil, true
+		end
+		_Log.write(string.format("Train %s takes a slower route to %s, as the best one is taken", id, nextStep.tile:getLocation()), Severity.INFO)
+	end
+	return route, false
 end
 
 ---Executed when no route out of the current step of this train is free. If the next step is an exit, only the way out of the schematic
@@ -1065,30 +1065,30 @@ end
 ---@param resumeTile Tile? The semaphore the route is continued from, see `:getResumeTile()`.
 ---@param nextStep TrainStep The next step.
 function DispatcherTrain:dispatchWithoutRoute(resumeTile, nextStep)
-    local id = self.timetable.id
-    if nextStep.tile.warpID then
-        -- The way out may be taken by a train coming the other way along the line: this train waits for the line all the same.
-        self:waitForLine(nextStep.tile, true)
-        local partial = self:findRouteUpToLastSemaphore(resumeTile, nextStep.tile)
-        if partial then
-            local leavingFirst = self:leavesWayFirst(partial)
-            -- The train may wait long there, e.g. until it is let onto a single track: not on a track a more important train needs.
-            local mayWait = not leavingFirst and self:mayWaitAt(partial)
-            if mayWait then
-                self:setStatus(TrainWaitReason.NO_ROUTE, DispatcherTrain.getPlaceText(nextStep.tile))
-                self:dispatchRoute(partial, "the way on from there is taken")
-            end
-            return
-        end
-    end
-    -- The train has not been shown its way, so whether it lets a faster train pass is decided again, as that train comes nearer meanwhile.
-    if self.step == 1 and not self.routesSet and not self:isWaitingForOthers() then
-        self.overtakingDecided = false
-    end
-    _Log.write(string.format("Train %s not dispatched further: no route to %s is free", id, nextStep.tile:getLocation()), Severity.INFO)
-    -- The track of its stop is taken, and no other one of that station is free, see `:findRouteToAlternativeTrack()`.
-    local trackTaken = nextStep.entry ~= nil and self:isTrackTaken(nextStep.tile)
-    self:setStatus(trackTaken and TrainWaitReason.TRACK_TAKEN or TrainWaitReason.NO_ROUTE, DispatcherTrain.getPlaceText(nextStep.tile))
+	local id = self.timetable.id
+	if nextStep.tile.warpID then
+		-- The way out may be taken by a train coming the other way along the line: this train waits for the line all the same.
+		self:waitForLine(nextStep.tile, true)
+		local partial = self:findRouteUpToLastSemaphore(resumeTile, nextStep.tile)
+		if partial then
+			local leavingFirst = self:leavesWayFirst(partial)
+			-- The train may wait long there, e.g. until it is let onto a single track: not on a track a more important train needs.
+			local mayWait = not leavingFirst and self:mayWaitAt(partial)
+			if mayWait then
+				self:setStatus(TrainWaitReason.NO_ROUTE, DispatcherTrain.getPlaceText(nextStep.tile))
+				self:dispatchRoute(partial, "the way on from there is taken")
+			end
+			return
+		end
+	end
+	-- The train has not been shown its way, so whether it lets a faster train pass is decided again, as that train comes nearer meanwhile.
+	if self.step == 1 and not self.routesSet and not self:isWaitingForOthers() then
+		self.overtakingDecided = false
+	end
+	_Log.write(string.format("Train %s not dispatched further: no route to %s is free", id, nextStep.tile:getLocation()), Severity.INFO)
+	-- The track of its stop is taken, and no other one of that station is free, see `:findRouteToAlternativeTrack()`.
+	local trackTaken = nextStep.entry ~= nil and self:isTrackTaken(nextStep.tile)
+	self:setStatus(trackTaken and TrainWaitReason.TRACK_TAKEN or TrainWaitReason.NO_ROUTE, DispatcherTrain.getPlaceText(nextStep.tile))
 end
 
 ---Returns whether this train may go onto the line behind the given exit, which the given route leads to (see `:letOntoLine()`).
@@ -1099,19 +1099,19 @@ end
 ---@param exitTile Tile The exit.
 ---@return boolean
 function DispatcherTrain:mayGoOntoLine(route, exitTile)
-    local letIn, reason, lineID = self:letOntoLine(exitTile)
-    if letIn then
-        return true
-    end
-    self:setStatus(TrainWaitReason.LINE, lineID)
-    local part = route:withoutLast()
-    local mayWait = part and self:mayWaitAt(part)
-    if mayWait then
-        self:dispatchRoute(assert(part), reason)
-    elseif not part then
-        _Log.write(string.format("Train %s not dispatched further: %s", self.timetable.id, tostring(reason)), Severity.INFO)
-    end
-    return false
+	local letIn, reason, lineID = self:letOntoLine(exitTile)
+	if letIn then
+		return true
+	end
+	self:setStatus(TrainWaitReason.LINE, lineID)
+	local part = route:withoutLast()
+	local mayWait = part and self:mayWaitAt(part)
+	if mayWait then
+		self:dispatchRoute(assert(part), reason)
+	elseif not part then
+		_Log.write(string.format("Train %s not dispatched further: %s", self.timetable.id, tostring(reason)), Severity.INFO)
+	end
+	return false
 end
 
 ---Returns whether this train fits on the track of the given tile: it is at least `FIT_MARGIN` meters longer than the train
@@ -1119,9 +1119,9 @@ end
 ---@param tile Tile The tile.
 ---@return boolean
 function DispatcherTrain:fitsOn(tile)
-    local trainLength = _Obj.trainTracker:getLength(self.timetable.id)
-    local trackLength = trainLength and tile.trackID and _MapIndex:getTrackLength(tile.trackID)
-    return not trackLength or trainLength + FIT_MARGIN <= trackLength
+	local trainLength = _Obj.trainTracker:getLength(self.timetable.id)
+	local trackLength = trainLength and tile.trackID and _MapIndex:getTrackLength(tile.trackID)
+	return not trackLength or trainLength + FIT_MARGIN <= trackLength
 end
 
 ---Tells the client when this train does not fit on the track of the given timetable entry (see `:fitsOn()`), on which it was to stop,
@@ -1130,21 +1130,21 @@ end
 ---@param entry TimetableEntry The timetable entry.
 ---@param stationTile Tile The tile of the track the train stops on.
 function DispatcherTrain:reportTrackLength(entry, stationTile)
-    local id = self.timetable.id
-    local trainLength = _Obj.trainTracker:getLength(id)
-    local station = self.schematic.index.stations[entry.name]
-    local planned = entry.track and station and station.tracks[entry.track]
-    local message = nil
-    if not self:fitsOn(stationTile) then
-        message = Message("train.fitsNowhere", {train = id, length = math.floor(trainLength or 0), station = entry.name,
-            track = tostring(stationTile.stationTrack), trackLength = math.floor(_MapIndex:getTrackLength(stationTile.trackID) or 0)})
-    elseif planned and not _IsSameTrack(planned, stationTile) and not self:fitsOn(planned) then
-        message = Message("train.doesNotFit", {train = id, length = math.floor(trainLength or 0), planned = tostring(entry.track), station = entry.name,
-            trackLength = math.floor(_MapIndex:getTrackLength(planned.trackID) or 0), track = tostring(stationTile.stationTrack)})
-    end
-    if message then
-        _Com:notify(message, NotificationColor.ORANGE)
-    end
+	local id = self.timetable.id
+	local trainLength = _Obj.trainTracker:getLength(id)
+	local station = self.schematic.index.stations[entry.name]
+	local planned = entry.track and station and station.tracks[entry.track]
+	local message = nil
+	if not self:fitsOn(stationTile) then
+		message = Message("train.fitsNowhere", {train = id, length = math.floor(trainLength or 0), station = entry.name,
+			track = tostring(stationTile.stationTrack), trackLength = math.floor(_MapIndex:getTrackLength(stationTile.trackID) or 0)})
+	elseif planned and not _IsSameTrack(planned, stationTile) and not self:fitsOn(planned) then
+		message = Message("train.doesNotFit", {train = id, length = math.floor(trainLength or 0), planned = tostring(entry.track), station = entry.name,
+			trackLength = math.floor(_MapIndex:getTrackLength(planned.trackID) or 0), track = tostring(stationTile.stationTrack)})
+	end
+	if message then
+		_Com:notify(message, NotificationColor.ORANGE)
+	end
 end
 
 ---Sets the given route out of the current step, and moves on to the next step if it has been set whole.
@@ -1158,52 +1158,52 @@ end
 ---@param reason string? Why the route is set only in part, for the log.
 ---@return boolean
 function DispatcherTrain:dispatchRoute(route, reason)
-    local id = self.timetable.id
-    local step = self.steps[self.step]
-    if not step.resumeSemaphore and self:hasPassedStart(route) then
-        -- The train has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
-        -- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
-        local message = Message("train.passedStart", {train = id, semaphore = tostring(route:getStartSemaphore())})
-        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-        self.step = self.step + 1
-        return true
-    end
-    local part, substitute = self:cutAtSubstitute(route, step)
-    if substitute then
-        reason = string.format("%s can show only a substitute signal, which is lit when the train is in front of it", substitute)
-    end
-    if substitute then
-        self:setStatus(TrainWaitReason.SUBSTITUTE, substitute)
-    end
-    if part:count() == 0 then
-        _Log.write(string.format("Train %s not dispatched further: %s", id, tostring(reason)), Severity.INFO)
-        return false
-    end
-    local success, dispatched, problem = self.schematic:setRoute(part)
-    if not success and dispatched == 0 then
-        _Log.write(string.format("Train %s not dispatched further: %s", id, problem and problem.text or "its route cannot be set"), Severity.INFO)
-        local nextStep = self.steps[self.step + 1]
-        self:setStatus(TrainWaitReason.NO_ROUTE, nextStep and DispatcherTrain.getPlaceText(nextStep.tile) or nil)
-    end
-    for i = 1, dispatched do
-        local semaphoreID = part.itineraries[i].semaphore
-        if semaphoreID then
-            self.routesSet = true
-            _Obj.setRoutes:note(semaphoreID, id, self.schematic, self.step)
-        end
-    end
-    if success and not part.rest then
-        step.resumeSemaphore, step.resumeFrom, step.relight = nil, nil, nil
-        self.step = self.step + 1
-        return true
-    end
-    if dispatched > 0 then
-        step.resumeSemaphore = success and part.rest or part.itineraries[dispatched + 1].semaphore
-        step.resumeFrom = part:getLastTrackOf(dispatched)
-        step.relight = nil
-        _Log.write(string.format("Route of train %s set up to semaphore %s%s; the rest will be set from there", id, step.resumeSemaphore, reason and (", as " .. reason) or ""), Severity.INFO)
-    end
-    return false
+	local id = self.timetable.id
+	local step = self.steps[self.step]
+	if not step.resumeSemaphore and self:hasPassedStart(route) then
+		-- The train has come into the next step otherwise, e.g. by a route set by hand or for its timetable issued earlier.
+		-- A route behind it would only stop the other trains, so the step is done: where the train stops is followed, see `:followArrivalOnOtherTrack()`.
+		local message = Message("train.passedStart", {train = id, semaphore = tostring(route:getStartSemaphore())})
+		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
+		self.step = self.step + 1
+		return true
+	end
+	local part, substitute = self:cutAtSubstitute(route, step)
+	if substitute then
+		reason = string.format("%s can show only a substitute signal, which is lit when the train is in front of it", substitute)
+	end
+	if substitute then
+		self:setStatus(TrainWaitReason.SUBSTITUTE, substitute)
+	end
+	if part:count() == 0 then
+		_Log.write(string.format("Train %s not dispatched further: %s", id, tostring(reason)), Severity.INFO)
+		return false
+	end
+	local success, dispatched, problem = self.schematic:setRoute(part)
+	if not success and dispatched == 0 then
+		_Log.write(string.format("Train %s not dispatched further: %s", id, problem and problem.text or "its route cannot be set"), Severity.INFO)
+		local nextStep = self.steps[self.step + 1]
+		self:setStatus(TrainWaitReason.NO_ROUTE, nextStep and DispatcherTrain.getPlaceText(nextStep.tile) or nil)
+	end
+	for i = 1, dispatched do
+		local semaphoreID = part.itineraries[i].semaphore
+		if semaphoreID then
+			self.routesSet = true
+			_Obj.setRoutes:note(semaphoreID, id, self.schematic, self.step)
+		end
+	end
+	if success and not part.rest then
+		step.resumeSemaphore, step.resumeFrom, step.relight = nil, nil, nil
+		self.step = self.step + 1
+		return true
+	end
+	if dispatched > 0 then
+		step.resumeSemaphore = success and part.rest or part.itineraries[dispatched + 1].semaphore
+		step.resumeFrom = part:getLastTrackOf(dispatched)
+		step.relight = nil
+		_Log.write(string.format("Route of train %s set up to semaphore %s%s; the rest will be set from there", id, step.resumeSemaphore, reason and (", as " .. reason) or ""), Severity.INFO)
+	end
+	return false
 end
 
 ---Returns the part of the given route out of the given step up to its first semaphore which can show only the substitute signal
@@ -1215,21 +1215,21 @@ end
 ---@param step TrainStep The step the route leads out of.
 ---@return Route, string?
 function DispatcherTrain:cutAtSubstitute(route, step)
-    for i, itinerary in ipairs(route.itineraries) do
-        local semaphore = _Obj:getSemaphore(itinerary.semaphore)
-        if step.relight ~= itinerary.semaphore and semaphore and semaphore:showsOnlySubstitute() then
-            local before
-            if i > 1 then
-                before = route:getLastTrackOf(i - 1)
-            else
-                before = step.resumeSemaphore and step.resumeFrom or step.tile.trackID
-            end
-            if not before or not self:isFrontOn(before) then
-                return route:upTo(i), itinerary.semaphore
-            end
-        end
-    end
-    return route, nil
+	for i, itinerary in ipairs(route.itineraries) do
+		local semaphore = _Obj:getSemaphore(itinerary.semaphore)
+		if step.relight ~= itinerary.semaphore and semaphore and semaphore:showsOnlySubstitute() then
+			local before
+			if i > 1 then
+				before = route:getLastTrackOf(i - 1)
+			else
+				before = step.resumeSemaphore and step.resumeFrom or step.tile.trackID
+			end
+			if not before or not self:isFrontOn(before) then
+				return route:upTo(i), itinerary.semaphore
+			end
+		end
+	end
+	return route, nil
 end
 
 ---Returns whether the front of this train is on the given track: as the train tracker knows it, or if it does not know it,
@@ -1238,12 +1238,12 @@ end
 ---@param trackID string The track ID.
 ---@return boolean
 function DispatcherTrain:isFrontOn(trackID)
-    local head = self:getHead()
-    if head then
-        return head.track == trackID
-    end
-    local track = _Obj:getTrack(trackID)
-    return track ~= nil and self:isOnTrack(track)
+	local head = self:getHead()
+	if head then
+		return head.track == trackID
+	end
+	local track = _Obj:getTrack(trackID)
+	return track ~= nil and self:isOnTrack(track)
 end
 
 ---Returns the part of the best route from the current step to the given tile (see `:findRoute()`) up to its last semaphore,
@@ -1255,17 +1255,17 @@ end
 ---@param tile Tile The tile to find the route to.
 ---@return Route?
 function DispatcherTrain:findRouteUpToLastSemaphore(resumeTile, tile)
-    local best = self:findRoute(resumeTile, tile, true)
-    local count = best and best:count() or 0
-    if not best or count < 2 or best.itineraries[count]:canBeDispatched() then
-        return nil
-    end
-    for i = 1, count - 1 do
-        if not best.itineraries[i]:canBeDispatched() then
-            return nil
-        end
-    end
-    return best:withoutLast()
+	local best = self:findRoute(resumeTile, tile, true)
+	local count = best and best:count() or 0
+	if not best or count < 2 or best.itineraries[count]:canBeDispatched() then
+		return nil
+	end
+	for i = 1, count - 1 do
+		if not best.itineraries[i]:canBeDispatched() then
+			return nil
+		end
+	end
+	return best:withoutLast()
 end
 
 ---Returns the route from the current step to the given tile, or `nil` if it cannot be set now.
@@ -1276,24 +1276,24 @@ end
 ---@param ignoreOccupied boolean? Whether the occupied and reserved tracks can be used.
 ---@return Route?
 function DispatcherTrain:findRoute(resumeTile, tile, ignoreOccupied)
-    if resumeTile then
-        -- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
-        -- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
-        local target = self.schematic:getPathTarget(tile.trackID, PathMode.TRAIN)
-        return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied, self:isElectric())
-    end
-    -- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
-    -- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
-    -- `:plan()` leaves no step without a track in a plan of more than one step.
-    local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
-    return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID), self:isElectric())
+	if resumeTile then
+		-- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
+		-- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
+		local target = self.schematic:getPathTarget(tile.trackID, PathMode.TRAIN)
+		return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied, self:isElectric())
+	end
+	-- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
+	-- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
+	-- `:plan()` leaves no step without a track in a plan of more than one step.
+	local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
+	return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID), self:isElectric())
 end
 
 ---Returns whether this train takes its power from the overhead line, so that its routes go only over electrified tracks
 ---(see `TrainTracker:isElectric()`). A train whose consist is not known is taken for one which does not.
 ---@return boolean
 function DispatcherTrain:isElectric()
-    return _Obj.trainTracker:isElectric(self.timetable.id) == true
+	return _Obj.trainTracker:isElectric(self.timetable.id) == true
 end
 
 ---Returns whether this train may take a worse way than the best one to the given tile now: another station track, or a slower route.
@@ -1307,25 +1307,25 @@ end
 ---@param best Route? The best route to that tile, if it has been found already.
 ---@return boolean, string?, string?
 function DispatcherTrain:mayTakeWorseWay(resumeTile, tile, best)
-    local step = self.steps[self.step]
-    local near, reason = self:isNear()
-    if not near then
-        step.waitingSince = nil
-        return false, reason
-    end
-    best = best or self:findRoute(resumeTile, tile, true)
-    local passing = best and self:getPassingTrain(best)
-    if not passing then
-        step.waitingSince = nil
-        return true
-    end
-    local now = _CurrentTime:getInt()
-    step.waitingSince = step.waitingSince or now
-    if now - step.waitingSince >= PASSING_WAIT then
-        _Log.write(string.format("Train %s does not wait for %s to clear its best way any longer", self.timetable.id, passing), Severity.INFO)
-        return true
-    end
-    return false, string.format("%s is clearing the best way", passing), passing
+	local step = self.steps[self.step]
+	local near, reason = self:isNear()
+	if not near then
+		step.waitingSince = nil
+		return false, reason
+	end
+	best = best or self:findRoute(resumeTile, tile, true)
+	local passing = best and self:getPassingTrain(best)
+	if not passing then
+		step.waitingSince = nil
+		return true
+	end
+	local now = _CurrentTime:getInt()
+	step.waitingSince = step.waitingSince or now
+	if now - step.waitingSince >= PASSING_WAIT then
+		_Log.write(string.format("Train %s does not wait for %s to clear its best way any longer", self.timetable.id, passing), Severity.INFO)
+		return true
+	end
+	return false, string.format("%s is clearing the best way", passing), passing
 end
 
 ---Returns the train of this schematic which needs a track of the given route of this train first, and when it is expected to leave:
@@ -1344,40 +1344,40 @@ end
 ---@param route Route The route of this train.
 ---@return string?, Time?
 function DispatcherTrain:getTrainLeavingFirst(route)
-    -- The latest time a train leaving counts, and how important it must be at least.
-    local latest, priority
-    if self.entered then
-        latest, priority = _CurrentTime:getInt() + STANDING_LOOKAHEAD, self.timetable:getPriority() + 1
-    elseif self.approachExit then
-        local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
-        if not distance then
-            return nil
-        end
-        local arrival = _CurrentTime:getInt() + Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
-        latest = arrival - CLEARING_TIME - CLEARING_MARGIN
-    else
-        return nil
-    end
-    local tracks = nil
-    local waiting = self:getTrainsWaitingForThis()
-    local dispatcher = self.schematic.dispatcher
-    for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
-        local other = dispatcher.trains[id]
-        if other ~= self and not waiting[id] and (not priority or other.timetable:getPriority() >= priority) then
-            local way, departure = other:getWayLeaving()
-            -- A train late leaves now.
-            local leaves = departure and (departure:getInt() > _CurrentTime:getInt() and departure or _CurrentTime)
-            if way and leaves and leaves:getInt() <= latest then
-                tracks = tracks or route:getTracks()
-                for trackID, _ in pairs(way:getTracks()) do
-                    if tracks[trackID] then
-                        return id, leaves
-                    end
-                end
-            end
-        end
-    end
-    return nil
+	-- The latest time a train leaving counts, and how important it must be at least.
+	local latest, priority
+	if self.entered then
+		latest, priority = _CurrentTime:getInt() + STANDING_LOOKAHEAD, self.timetable:getPriority() + 1
+	elseif self.approachExit then
+		local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
+		if not distance then
+			return nil
+		end
+		local arrival = _CurrentTime:getInt() + Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
+		latest = arrival - CLEARING_TIME - CLEARING_MARGIN
+	else
+		return nil
+	end
+	local tracks = nil
+	local waiting = self:getTrainsWaitingForThis()
+	local dispatcher = self.schematic.dispatcher
+	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
+		local other = dispatcher.trains[id]
+		if other ~= self and not waiting[id] and (not priority or other.timetable:getPriority() >= priority) then
+			local way, departure = other:getWayLeaving()
+			-- A train late leaves now.
+			local leaves = departure and (departure:getInt() > _CurrentTime:getInt() and departure or _CurrentTime)
+			if way and leaves and leaves:getInt() <= latest then
+				tracks = tracks or route:getTracks()
+				for trackID, _ in pairs(way:getTracks()) do
+					if tracks[trackID] then
+						return id, leaves
+					end
+				end
+			end
+		end
+	end
+	return nil
 end
 
 ---Returns the route this train, standing on this schematic, leaves by next, and its departure time: its next route (see `:findRoute()`)
@@ -1391,40 +1391,40 @@ end
 ---@private
 ---@return Route?, Time?
 function DispatcherTrain:getWayLeaving()
-    local timetable = self.timetable
-    if self.step == #self.steps then
-        -- A train turning around here counts once it comes in: its route onto its final track has been set.
-        if not self.routesSet and not self.entered then
-            return nil
-        end
-        local final = self.steps[#self.steps]
-        if not (final.entry and final.tile.trackID and ReturnTimetables.hasNext(timetable)) or _Obj.returnTimetables:isDone(timetable) then
-            return nil
-        end
-        local exitID = self:getReturnExit()
-        local exitTile = exitID and self.schematic.index:getExit(exitID)
-        if not (exitTile and exitTile.trackID) then
-            return nil
-        end
-        if not DispatcherTrain.canLeaveThrough(exitTile) then
-            return nil
-        end
-        -- As if no track was taken, as the train coming in still takes the tracks of its way back itself.
-        local way = self.schematic:pathfind(final.tile.trackID, exitTile.trackID, PathMode.TRAIN, true)
-        return way, way and ReturnTimetables.predictStart(timetable)
-    end
-    local step = self.steps[self.step]
-    local track = step.tile:getTrack()
-    if not self.entered or not track or not self:isOnTrack(track) then
-        return nil
-    end
-    local nextTile = self.steps[self.step + 1].tile
-    if nextTile.warpID and not DispatcherTrain.canLeaveThrough(nextTile) then
-        return nil
-    end
-    local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
-    local way = self:findRoute(resumeTile, nextTile)
-    return way, way and (step.entry and step.entry.departure or _CurrentTime)
+	local timetable = self.timetable
+	if self.step == #self.steps then
+		-- A train turning around here counts once it comes in: its route onto its final track has been set.
+		if not self.routesSet and not self.entered then
+			return nil
+		end
+		local final = self.steps[#self.steps]
+		if not (final.entry and final.tile.trackID and ReturnTimetables.hasNext(timetable)) or _Obj.returnTimetables:isDone(timetable) then
+			return nil
+		end
+		local exitID = self:getReturnExit()
+		local exitTile = exitID and self.schematic.index:getExit(exitID)
+		if not (exitTile and exitTile.trackID) then
+			return nil
+		end
+		if not DispatcherTrain.canLeaveThrough(exitTile) then
+			return nil
+		end
+		-- As if no track was taken, as the train coming in still takes the tracks of its way back itself.
+		local way = self.schematic:pathfind(final.tile.trackID, exitTile.trackID, PathMode.TRAIN, true)
+		return way, way and ReturnTimetables.predictStart(timetable)
+	end
+	local step = self.steps[self.step]
+	local track = step.tile:getTrack()
+	if not self.entered or not track or not self:isOnTrack(track) then
+		return nil
+	end
+	local nextTile = self.steps[self.step + 1].tile
+	if nextTile.warpID and not DispatcherTrain.canLeaveThrough(nextTile) then
+		return nil
+	end
+	local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
+	local way = self:findRoute(resumeTile, nextTile)
+	return way, way and (step.entry and step.entry.departure or _CurrentTime)
 end
 
 ---Returns the exit this train, whose timetable ends here, leaves this schematic through on its return timetable (see `ReturnTimetables.preview()`):
@@ -1433,11 +1433,11 @@ end
 ---@private
 ---@return string?
 function DispatcherTrain:getReturnExit()
-    if self.returnExit == nil then
-        local path = TrainWays.getMapPath(ReturnTimetables.preview(self.timetable), self.schematic, nil)
-        self.returnExit = path and path[1].exitOut or false
-    end
-    return self.returnExit or nil
+	if self.returnExit == nil then
+		local path = TrainWays.getMapPath(ReturnTimetables.preview(self.timetable), self.schematic, nil)
+		self.returnExit = path and path[1].exitOut or false
+	end
+	return self.returnExit or nil
 end
 
 ---Returns whether a train could go out through the given exit now as far as the blockade behind it goes (see `LineTraffic:canEnter()`),
@@ -1446,8 +1446,8 @@ end
 ---@param exitTile Tile The exit tile.
 ---@return boolean
 function DispatcherTrain.canLeaveThrough(exitTile)
-    local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
-    return not (blockade and direction) or _Obj.lineTraffic:canEnter(blockade, direction)
+	local blockade, direction = _MapIndex:getBlockadeEntry(exitTile.trackID)
+	return not (blockade and direction) or _Obj.lineTraffic:canEnter(blockade, direction)
 end
 
 ---Returns whether this train, which is to wait on this station for its way out (see `:letOntoLine()`), maybe for long, e.g. until it is let
@@ -1462,24 +1462,24 @@ end
 ---@param part Route The part of the route of this train, up to the semaphore where its way out starts.
 ---@return boolean
 function DispatcherTrain:mayWaitAt(part)
-    local step, nextStep = self.steps[self.step], self.steps[self.step + 1]
-    if step.entry or nextStep.entry or nextStep.waitsForLine or step.waitsForLine then
-        return true
-    end
-    local trackID = part:getLastTrackOf(part:count())
-    local reason = trackID and self:getWaitingProblem(trackID)
-    if not reason then
-        return true
-    end
-    local side = self:getSideTrackTile(step.tile, nextStep.tile)
-    if side and not self:getWaitingProblem(side.trackID) then
-        table.insert(self.steps, self.step + 1, {tile = side, waitsForLine = true})
-        _Log.write(string.format("Train %s waits for its way out on track %s of %s, not on track %s, which %s", self.timetable.id, tostring(side.stationTrack), self.schematic.name, trackID, reason), Severity.INFO)
-    else
-        _Log.write(string.format("Train %s not dispatched further: it waits for its way out in front of the station, as track %s, where it would wait, %s, and no side track is free", self.timetable.id, trackID, reason), Severity.INFO)
-        self:setStatus(TrainWaitReason.WAITS_IN_FRONT)
-    end
-    return false
+	local step, nextStep = self.steps[self.step], self.steps[self.step + 1]
+	if step.entry or nextStep.entry or nextStep.waitsForLine or step.waitsForLine then
+		return true
+	end
+	local trackID = part:getLastTrackOf(part:count())
+	local reason = trackID and self:getWaitingProblem(trackID)
+	if not reason then
+		return true
+	end
+	local side = self:getSideTrackTile(step.tile, nextStep.tile)
+	if side and not self:getWaitingProblem(side.trackID) then
+		table.insert(self.steps, self.step + 1, {tile = side, waitsForLine = true})
+		_Log.write(string.format("Train %s waits for its way out on track %s of %s, not on track %s, which %s", self.timetable.id, tostring(side.stationTrack), self.schematic.name, trackID, reason), Severity.INFO)
+	else
+		_Log.write(string.format("Train %s not dispatched further: it waits for its way out in front of the station, as track %s, where it would wait, %s, and no side track is free", self.timetable.id, trackID, reason), Severity.INFO)
+		self:setStatus(TrainWaitReason.WAITS_IN_FRONT)
+	end
+	return false
 end
 
 ---Returns why this train should not wait long on the given track, see `:mayWaitAt()`, e.g. "has a platform", or `nil` if it may: a more important
@@ -1489,16 +1489,16 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train.
 ---@return string?
 function DispatcherTrain:getWaitingProblem(trackID, schematic)
-    local priority = self.timetable:getPriority()
-    local other = self:getTrainNeedingTrack(trackID, schematic)
-    local otherTimetable = other and _Obj:getTimetable(other)
-    if other and (not otherTimetable or otherTimetable:getPriority() > priority) then
-        return string.format("is needed by %s", other)
-    end
-    if priority < PASSENGER_PRIORITY and self:hasPlatform(trackID, schematic) then
-        return "has a platform"
-    end
-    return nil
+	local priority = self.timetable:getPriority()
+	local other = self:getTrainNeedingTrack(trackID, schematic)
+	local otherTimetable = other and _Obj:getTimetable(other)
+	if other and (not otherTimetable or otherTimetable:getPriority() > priority) then
+		return string.format("is needed by %s", other)
+	end
+	if priority < PASSENGER_PRIORITY and self:hasPlatform(trackID, schematic) then
+		return "has a platform"
+	end
+	return nil
 end
 
 ---Returns whether the given track is a track of a station with a platform.
@@ -1507,14 +1507,14 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train.
 ---@return boolean
 function DispatcherTrain:hasPlatform(trackID, schematic)
-    for name, station in pairs((schematic or self.schematic).index.stations) do
-        for trackName, tile in pairs(station.tracks) do
-            if tile.trackID == trackID and station.platforms[trackName] then
-                return true
-            end
-        end
-    end
-    return false
+	for name, station in pairs((schematic or self.schematic).index.stations) do
+		for trackName, tile in pairs(station.tracks) do
+			if tile.trackID == trackID and station.platforms[trackName] then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 ---Returns whether this train does not get the given route now, as another train leaves by it first (see `:getTrainLeavingFirst()`),
@@ -1523,13 +1523,13 @@ end
 ---@param route Route The route of this train.
 ---@return boolean
 function DispatcherTrain:leavesWayFirst(route)
-    local other, departure = self:getTrainLeavingFirst(route)
-    if not other then
-        return false
-    end
-    _Log.write(string.format("Train %s not dispatched further: %s needs its way out first, at %s", self.timetable.id, other, assert(departure):str()), Severity.INFO)
-    self:setStatus(TrainWaitReason.LEAVING_FIRST, other)
-    return true
+	local other, departure = self:getTrainLeavingFirst(route)
+	if not other then
+		return false
+	end
+	_Log.write(string.format("Train %s not dispatched further: %s needs its way out first, at %s", self.timetable.id, other, assert(departure):str()), Severity.INFO)
+	self:setStatus(TrainWaitReason.LEAVING_FIRST, other)
+	return true
 end
 
 ---Returns whether this train is on this schematic, or has at most `NEAR_SEMAPHORES` semaphores left to its entrance semaphore, including it.
@@ -1538,17 +1538,17 @@ end
 ---@private
 ---@return boolean, string?
 function DispatcherTrain:isNear()
-    if not self.approachExit or self.entered or self.step > 1 then
-        return true
-    end
-    local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
-    if not distance then
-        return false, "the distance of the train is not known"
-    end
-    if distance + 1 > NEAR_SEMAPHORES then
-        return false, string.format("the train is still %s semaphores away", distance + 1)
-    end
-    return true
+	if not self.approachExit or self.entered or self.step > 1 then
+		return true
+	end
+	local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
+	if not distance then
+		return false, "the distance of the train is not known"
+	end
+	if distance + 1 > NEAR_SEMAPHORES then
+		return false, string.format("the train is still %s semaphores away", distance + 1)
+	end
+	return true
 end
 
 ---Returns the timetable ID of a train passing through the given route, if the route is taken only by trains passing through it.
@@ -1558,29 +1558,29 @@ end
 ---@param route Route The route.
 ---@return string?
 function DispatcherTrain:getPassingTrain(route)
-    local passing = nil
-    for i, trackID in ipairs(route:getTrackList()) do
-        local track = _Obj:getTrack(trackID)
-        if track and track.reserved then
-            return nil
-        end
-        if track and track.occupied then
-            local names = _Obj.trainTracker:getTrainsOnTrack(track)
-            if #names == 0 then
-                return nil
-            end
-            for k, name in ipairs(names) do
-                if name ~= self.timetable.id then
-                    local head = _Obj.trainTracker:getHead(name)
-                    if not head or head.track == track.id then
-                        return nil
-                    end
-                    passing = name
-                end
-            end
-        end
-    end
-    return passing
+	local passing = nil
+	for i, trackID in ipairs(route:getTrackList()) do
+		local track = _Obj:getTrack(trackID)
+		if track and track.reserved then
+			return nil
+		end
+		if track and track.occupied then
+			local names = _Obj.trainTracker:getTrainsOnTrack(track)
+			if #names == 0 then
+				return nil
+			end
+			for k, name in ipairs(names) do
+				if name ~= self.timetable.id then
+					local head = _Obj.trainTracker:getHead(name)
+					if not head or head.track == track.id then
+						return nil
+					end
+					passing = name
+				end
+			end
+		end
+	end
+	return passing
 end
 
 ---Returns whether the track of the given tile is taken by something else than this train: occupied, or reserved for another route.
@@ -1588,19 +1588,19 @@ end
 ---@param tile Tile The tile of the track.
 ---@return boolean
 function DispatcherTrain:isTrackTaken(tile)
-    local track = tile:getTrack()
-    if not track then
-        return false
-    end
-    if track.reserved then
-        return true
-    end
-    if not track.occupied then
-        return false
-    end
-    -- Wagons of no known train take it too.
-    local names = _Obj.trainTracker:getTrainsOnTrack(track)
-    return not (#names == 1 and names[1] == self.timetable.id)
+	local track = tile:getTrack()
+	if not track then
+		return false
+	end
+	if track.reserved then
+		return true
+	end
+	if not track.occupied then
+		return false
+	end
+	-- Wagons of no known train take it too.
+	local names = _Obj.trainTracker:getTrainsOnTrack(track)
+	return not (#names == 1 and names[1] == self.timetable.id)
 end
 
 ---Looks for another track of the station of the given step, to which the route can be set now, and changes the step to that track.
@@ -1613,52 +1613,52 @@ end
 ---@param stepIndex integer The index of the step to be changed.
 ---@return Route?
 function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
-    local step = self.steps[stepIndex]
-    local planned = step.tile
-    local station = self.schematic.index.stations[step.entry.name]
-    if not station then
-        return nil
-    end
-    local needsPlatform = station.platforms[planned.stationTrack] ~= nil
-    local following = self.steps[stepIndex + 1]
-    local candidates = {}
-    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-        local tile = station.tracks[trackName]
-        if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile) then
-            table.insert(candidates, tile)
-        end
-    end
-    _Random:derive("alternative_track", self.timetable.id, step.entry.name):shuffle(candidates)
-    local order = {}
-    for i, tile in ipairs(candidates) do
-        -- A track another train will go over soon comes after the others, so that this train standing there does not hold it up
-        -- or make it go round, see `:getTrainNeedingTrack()`.
-        local needed = self:getTrainNeedingTrack(tile.trackID) ~= nil
-        order[tile] = {needed = needed, distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}
-    end
-    table.sort(candidates, function(a, b)
-        if order[a].needed ~= order[b].needed then
-            return order[b].needed
-        end
-        if order[a].distance ~= order[b].distance then
-            return order[a].distance < order[b].distance
-        end
-        return order[a].shuffled < order[b].shuffled
-    end)
-    for i, tile in ipairs(candidates) do
-        -- The track must lead to the next step, so that the rest of the plan still works.
-        if not self:isTrackTaken(tile) and (not following or self.schematic:doesPathExist({tile, following.tile}, PathMode.TRAIN, nil, nil, self:isElectric())) then
-            local route = self:findRoute(resumeTile, tile)
-            if route then
-                local message = Message("train.alternativeTrack", {train = self.timetable.id, planned = tostring(planned.stationTrack), station = step.entry.name, track = tostring(tile.stationTrack)})
-                _Com:notify(message, NotificationColor.ORANGE)
-                step.tile = tile
-                return route
-            end
-        end
-    end
-    _Log.write(string.format("Train %s waits for track %s of station %s: no other track%s is free", self.timetable.id, tostring(planned.stationTrack), step.entry.name, needsPlatform and " with a platform" or ""), Severity.INFO)
-    return nil
+	local step = self.steps[stepIndex]
+	local planned = step.tile
+	local station = self.schematic.index.stations[step.entry.name]
+	if not station then
+		return nil
+	end
+	local needsPlatform = station.platforms[planned.stationTrack] ~= nil
+	local following = self.steps[stepIndex + 1]
+	local candidates = {}
+	for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+		local tile = station.tracks[trackName]
+		if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile) then
+			table.insert(candidates, tile)
+		end
+	end
+	_Random:derive("alternative_track", self.timetable.id, step.entry.name):shuffle(candidates)
+	local order = {}
+	for i, tile in ipairs(candidates) do
+		-- A track another train will go over soon comes after the others, so that this train standing there does not hold it up
+		-- or make it go round, see `:getTrainNeedingTrack()`.
+		local needed = self:getTrainNeedingTrack(tile.trackID) ~= nil
+		order[tile] = {needed = needed, distance = self.schematic.index:getTrackDistance(planned.trackID, tile.trackID), shuffled = i}
+	end
+	table.sort(candidates, function(a, b)
+		if order[a].needed ~= order[b].needed then
+			return order[b].needed
+		end
+		if order[a].distance ~= order[b].distance then
+			return order[a].distance < order[b].distance
+		end
+		return order[a].shuffled < order[b].shuffled
+	end)
+	for i, tile in ipairs(candidates) do
+		-- The track must lead to the next step, so that the rest of the plan still works.
+		if not self:isTrackTaken(tile) and (not following or self.schematic:doesPathExist({tile, following.tile}, PathMode.TRAIN, nil, nil, self:isElectric())) then
+			local route = self:findRoute(resumeTile, tile)
+			if route then
+				local message = Message("train.alternativeTrack", {train = self.timetable.id, planned = tostring(planned.stationTrack), station = step.entry.name, track = tostring(tile.stationTrack)})
+				_Com:notify(message, NotificationColor.ORANGE)
+				step.tile = tile
+				return route
+			end
+		end
+	end
+	_Log.write(string.format("Train %s waits for track %s of station %s: no other track%s is free", self.timetable.id, tostring(planned.stationTrack), step.entry.name, needsPlatform and " with a platform" or ""), Severity.INFO)
+	return nil
 end
 
 ---Returns whether the front of this train has entered the first track of the given route since its plan has been made,
@@ -1667,8 +1667,8 @@ end
 ---@param route Route The route.
 ---@return boolean
 function DispatcherTrain:hasPassedStart(route)
-    local first = route:getFirstTrack()
-    return first ~= nil and _Obj.trainTracker:hasFrontEnteredSince(self.timetable.id, first, self.plannedChange)
+	local first = route:getFirstTrack()
+	return first ~= nil and _Obj.trainTracker:hasFrontEnteredSince(self.timetable.id, first, self.plannedChange)
 end
 
 ---If this train has come onto another track of the station of its current step than the planned one, e.g. by a route set by hand
@@ -1677,29 +1677,29 @@ end
 ---so that a train going over another track of the station on its way is not taken for one which has come there.
 ---@private
 function DispatcherTrain:followArrivalOnOtherTrack()
-    local step = self.steps[self.step]
-    local head = self:getHead()
-    if self.step == 1 or not step.entry or not head or head.track == step.tile.trackID then
-        return
-    end
-    local station = self.schematic.index.stations[step.entry.name]
-    local tile = nil
-    for i, trackName in ipairs(_Utils.tableGetSortedKeys(station and station.tracks or {})) do
-        if station.tracks[trackName].trackID == head.track then
-            tile = station.tracks[trackName]
-        end
-    end
-    local track = step.tile:getTrack()
-    if not tile or (track and self:isOnTrack(track)) then
-        return
-    end
-    local previous = self.steps[self.step - 1].tile
-    if previous.trackID and self:getRouteTracks(previous.trackID, step.tile.trackID)[head.track] then
-        return
-    end
-    local message = Message("train.cameOntoOtherTrack", {train = self.timetable.id, track = tostring(tile.stationTrack), station = step.entry.name, planned = tostring(step.tile.stationTrack)})
-    _Com:notify(message, NotificationColor.ORANGE)
-    step.tile = tile
+	local step = self.steps[self.step]
+	local head = self:getHead()
+	if self.step == 1 or not step.entry or not head or head.track == step.tile.trackID then
+		return
+	end
+	local station = self.schematic.index.stations[step.entry.name]
+	local tile = nil
+	for i, trackName in ipairs(_Utils.tableGetSortedKeys(station and station.tracks or {})) do
+		if station.tracks[trackName].trackID == head.track then
+			tile = station.tracks[trackName]
+		end
+	end
+	local track = step.tile:getTrack()
+	if not tile or (track and self:isOnTrack(track)) then
+		return
+	end
+	local previous = self.steps[self.step - 1].tile
+	if previous.trackID and self:getRouteTracks(previous.trackID, step.tile.trackID)[head.track] then
+		return
+	end
+	local message = Message("train.cameOntoOtherTrack", {train = self.timetable.id, track = tostring(tile.stationTrack), station = step.entry.name, planned = tostring(step.tile.stationTrack)})
+	_Com:notify(message, NotificationColor.ORANGE)
+	step.tile = tile
 end
 
 ---Returns whether the given route out of the current step starts behind this train: from a semaphore which is not in front of it
@@ -1709,20 +1709,20 @@ end
 ---@param route Route The route.
 ---@return boolean
 function DispatcherTrain:startsBehind(route)
-    local head = self:getHead()
-    local trackID = self.steps[self.step].tile.trackID
-    local trackInfo = trackID and self.schematic.index:getTrack(trackID)
-    local start = route:getStartSemaphore()
-    if not (head and head.dir and head.track == trackID and trackInfo and start) then
-        return false
-    end
-    assert(trackID, "Track ID must exist!")
-    for i, tile in ipairs(self.schematic:getPathStartTilesForTrain(trackID, trackInfo, PathMode.TRAIN, head, false)) do
-        if tile.semaphoreID == start then
-            return false
-        end
-    end
-    return true
+	local head = self:getHead()
+	local trackID = self.steps[self.step].tile.trackID
+	local trackInfo = trackID and self.schematic.index:getTrack(trackID)
+	local start = route:getStartSemaphore()
+	if not (head and head.dir and head.track == trackID and trackInfo and start) then
+		return false
+	end
+	assert(trackID, "Track ID must exist!")
+	for i, tile in ipairs(self.schematic:getPathStartTilesForTrain(trackID, trackInfo, PathMode.TRAIN, head, false)) do
+		if tile.semaphoreID == start then
+			return false
+		end
+	end
+	return true
 end
 
 ---Has the driver of this train change the cab when its way out of the current step starts behind it (see `:startsBehind()`), so that the train
@@ -1735,52 +1735,52 @@ end
 ---@private
 ---@return boolean, string?
 function DispatcherTrain:changeCabIfNeeded()
-    local id = self.timetable.id
-    local tracker = _Obj.trainTracker
-    local left = tracker:getCabChangeLeft(id)
-    if left then
-        return false, string.format("its driver is changing the cab, %d s left", left)
-    end
-    local nextStep = self.steps[self.step + 1]
-    local track = self.steps[self.step].tile:getTrack()
-    if not nextStep or not track or tracker:canReverse(id) == nil or not self:isOnTrack(track) then
-        return true
-    end
-    local best = self:findRoute(nil, nextStep.tile, true)
-    if not (best and self:startsBehind(best)) then
-        return true
-    end
-    local head = assert(self:getHead())
-    local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, id)
-    if not sent then
-        return false, string.format("the cab cannot be changed: %s", tostring(problem))
-    end
-    local delay = tracker:startCabChange(id)
-    _Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
-    return false, string.format("its driver is changing the cab, %d s left", delay)
+	local id = self.timetable.id
+	local tracker = _Obj.trainTracker
+	local left = tracker:getCabChangeLeft(id)
+	if left then
+		return false, string.format("its driver is changing the cab, %d s left", left)
+	end
+	local nextStep = self.steps[self.step + 1]
+	local track = self.steps[self.step].tile:getTrack()
+	if not nextStep or not track or tracker:canReverse(id) == nil or not self:isOnTrack(track) then
+		return true
+	end
+	local best = self:findRoute(nil, nextStep.tile, true)
+	if not (best and self:startsBehind(best)) then
+		return true
+	end
+	local head = assert(self:getHead())
+	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, id)
+	if not sent then
+		return false, string.format("the cab cannot be changed: %s", tostring(problem))
+	end
+	local delay = tracker:startCabChange(id)
+	_Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
+	return false, string.format("its driver is changing the cab, %d s left", delay)
 end
 
 ---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).
 ---@return boolean
 function DispatcherTrain:isOnSchematic()
-    return _Obj.trainTracker:isOnSchematic(self.timetable.id, self.schematic)
+	return _Obj.trainTracker:isOnSchematic(self.timetable.id, self.schematic)
 end
 
 ---Returns whether any vehicle of this train is on the given track, also a wagon (see `TrainTracker:getTracks()`).
 ---@param track Track The track.
 ---@return boolean
 function DispatcherTrain:isOnTrack(track)
-    return _Obj.trainTracker:isOnTrack(self.timetable.id, track)
+	return _Obj.trainTracker:isOnTrack(self.timetable.id, track)
 end
 
 ---Updates what is known about where this train is: whether it has been on the schematic, and when it has been last seen approaching.
 ---@param approachingID string? The timetable ID of the train approaching the exit this train has been seen at, if any.
 function DispatcherTrain:updatePresence(approachingID)
-    self.entered = self.entered or self:isOnSchematic()
-    self.seenApproaching = self.approachExit ~= nil and approachingID == self.timetable.id
-    if self.seenApproaching then
-        self.lastSeenApproaching = _CurrentTime:getInt()
-    end
+	self.entered = self.entered or self:isOnSchematic()
+	self.seenApproaching = self.approachExit ~= nil and approachingID == self.timetable.id
+	if self.seenApproaching then
+		self.lastSeenApproaching = _CurrentTime:getInt()
+	end
 end
 
 ---Returns the stops of the given timetable at the stations of this schematic: the entries with an arrival time.
@@ -1788,13 +1788,13 @@ end
 ---@param timetable Timetable The timetable.
 ---@return TimetableEntry[]
 function DispatcherTrain:getStopsHere(timetable)
-    local stops = {}
-    for i, entry in ipairs(timetable.stations) do
-        if entry.arrival and self.schematic.index.stations[entry.name] then
-            table.insert(stops, entry)
-        end
-    end
-    return stops
+	local stops = {}
+	for i, entry in ipairs(timetable.stations) do
+		if entry.arrival and self.schematic.index.stations[entry.name] then
+			table.insert(stops, entry)
+		end
+	end
+	return stops
 end
 
 ---Takes in the given timetable of this train, issued again, if its plan still fits it, so that the train keeps its plan and the routes
@@ -1805,48 +1805,48 @@ end
 ---@param timetable ServerTimetable The timetable issued again.
 ---@return boolean
 function DispatcherTrain:adoptTimetable(timetable)
-    local old = self.timetable
-    local last = self.steps[#self.steps]
-    if last.park then
-        return false
-    end
-    -- The exit is found for the new timetable from where the plan has started, as when it has been made.
-    self.timetable = timetable
-    local exitTile, finalHere = self:getExitTile(self.steps[1].tile)
-    self.timetable = old
-    local plannedExit = last.tile.warpID and last.tile or nil
-    if exitTile ~= plannedExit or not (exitTile or finalHere) then
-        return false
-    end
-    local oldStops, newStops = self:getStopsHere(old), self:getStopsHere(timetable)
-    if #oldStops ~= #newStops then
-        return false
-    end
-    ---@type table<TimetableEntry, TimetableEntry>
-    local entries = {}
-    for i, entry in ipairs(oldStops) do
-        if newStops[i].name ~= entry.name then
-            return false
-        end
-        entries[entry] = newStops[i]
-    end
-    for i, step in ipairs(self.steps) do
-        if step.entry and not entries[step.entry] then
-            return false
-        end
-    end
-    -- The route into a step has been set once the train has moved on to it, or set in part from the step before.
-    local firstUnset = self.step + (self.steps[self.step].resumeSemaphore and 2 or 1)
-    for i, step in ipairs(self.steps) do
-        local entry = step.entry and entries[step.entry]
-        if entry and entry.track ~= step.entry.track and i >= firstUnset then
-            self:moveStopToTrack(i, entry)
-        end
-        step.entry = entry or step.entry
-    end
-    self.timetable = timetable
-    _Log.write(string.format("Train %s keeps its plan on schematic %s, as its timetable issued again has the same stops here", timetable.id, self.schematic.shortcut), Severity.INFO)
-    return true
+	local old = self.timetable
+	local last = self.steps[#self.steps]
+	if last.park then
+		return false
+	end
+	-- The exit is found for the new timetable from where the plan has started, as when it has been made.
+	self.timetable = timetable
+	local exitTile, finalHere = self:getExitTile(self.steps[1].tile)
+	self.timetable = old
+	local plannedExit = last.tile.warpID and last.tile or nil
+	if exitTile ~= plannedExit or not (exitTile or finalHere) then
+		return false
+	end
+	local oldStops, newStops = self:getStopsHere(old), self:getStopsHere(timetable)
+	if #oldStops ~= #newStops then
+		return false
+	end
+	---@type table<TimetableEntry, TimetableEntry>
+	local entries = {}
+	for i, entry in ipairs(oldStops) do
+		if newStops[i].name ~= entry.name then
+			return false
+		end
+		entries[entry] = newStops[i]
+	end
+	for i, step in ipairs(self.steps) do
+		if step.entry and not entries[step.entry] then
+			return false
+		end
+	end
+	-- The route into a step has been set once the train has moved on to it, or set in part from the step before.
+	local firstUnset = self.step + (self.steps[self.step].resumeSemaphore and 2 or 1)
+	for i, step in ipairs(self.steps) do
+		local entry = step.entry and entries[step.entry]
+		if entry and entry.track ~= step.entry.track and i >= firstUnset then
+			self:moveStopToTrack(i, entry)
+		end
+		step.entry = entry or step.entry
+	end
+	self.timetable = timetable
+	_Log.write(string.format("Train %s keeps its plan on schematic %s, as its timetable issued again has the same stops here", timetable.id, self.schematic.shortcut), Severity.INFO)
+	return true
 end
 
 ---Moves the given step of the plan of this train to the track of the given timetable entry, if that track leads on from the step before
@@ -1855,53 +1855,53 @@ end
 ---@param index integer The index of the step.
 ---@param entry TimetableEntry The entry of the timetable issued again.
 function DispatcherTrain:moveStopToTrack(index, entry)
-    local step = self.steps[index]
-    local station = self.schematic.index.stations[entry.name]
-    local tile = station and entry.track and station.tracks[entry.track]
-    local tiles = {self.steps[index - 1].tile, tile, self.steps[index + 1] and self.steps[index + 1].tile}
-    if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN, nil, nil, self:isElectric()) then
-        _Log.write(string.format("Train %s goes to track %s of station %s, as its timetable issued again says", self.timetable.id, entry.track, entry.name), Severity.INFO)
-        step.tile = tile
-    else
-        _Log.write(string.format("Track %s of station %s from the timetable issued again of train %s is missing or does not lead on, the train goes to track %s", tostring(entry.track), entry.name, self.timetable.id, tostring(step.tile.stationTrack)), Severity.ERROR)
-    end
+	local step = self.steps[index]
+	local station = self.schematic.index.stations[entry.name]
+	local tile = station and entry.track and station.tracks[entry.track]
+	local tiles = {self.steps[index - 1].tile, tile, self.steps[index + 1] and self.steps[index + 1].tile}
+	if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN, nil, nil, self:isElectric()) then
+		_Log.write(string.format("Train %s goes to track %s of station %s, as its timetable issued again says", self.timetable.id, entry.track, entry.name), Severity.INFO)
+		step.tile = tile
+	else
+		_Log.write(string.format("Track %s of station %s from the timetable issued again of train %s is missing or does not lead on, the train goes to track %s", tostring(entry.track), entry.name, self.timetable.id, tostring(step.tile.stationTrack)), Severity.ERROR)
+	end
 end
 
 ---Returns why this train should be removed from the dispatcher, or `nil` if it should stay.
 ---The second value is `true` if the train is removed before it could use all the routes planned for it.
 ---@return Message?, boolean?
 function DispatcherTrain:getRemovalReason()
-    local timetable = _Obj:getTimetable(self.timetable.id)
-    if not timetable then
-        return Message("removal.noTimetable"), true
-    end
-    if timetable ~= self.timetable then
-        return Message("removal.reissued"), true
-    end
-    if timetable:isFinished() then
-        -- A train which turns around here stays until it gets its return timetable, so that its way out is not taken meanwhile,
-        -- see `:getTrainLeavingFirst()`.
-        if ReturnTimetables.hasNext(timetable) and not _Obj.returnTimetables:isDone(timetable) and self:isOnSchematic() then
-            return nil
-        end
-        return Message("removal.finished"), false
-    end
-    if self.entered then
-        if not self:isOnSchematic() then
-            if self:hasLeftScenery() then
-                return Message("removal.leftScenery", {exit = tostring(self.steps[#self.steps].tile.warpID)}), false
-            end
-            -- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
-            return Message("removal.leftSchematic"), self.step < #self.steps and self.routesSet
-        end
-    elseif self.approachExit and _CurrentTime:getInt() - assert(self.lastSeenApproaching) >= APPROACH_TIMEOUT then
-        -- A train for which a route is still set may still come. It stays until it does or the route is canceled.
-        if #self:getSemaphoresStillSet() == 0 and not self:isStillComing() then
-            -- It is removed early only if some of its routes have been set: otherwise nothing has been dispatched for it, e.g. for a train
-            -- which has turned out to go away from the schematic, or which has gone back for a while before coming again.
-            return Message("removal.notApproaching", {exit = self.approachExit}), #self.steps > 1 and self.routesSet
-        end
-    end
+	local timetable = _Obj:getTimetable(self.timetable.id)
+	if not timetable then
+		return Message("removal.noTimetable"), true
+	end
+	if timetable ~= self.timetable then
+		return Message("removal.reissued"), true
+	end
+	if timetable:isFinished() then
+		-- A train which turns around here stays until it gets its return timetable, so that its way out is not taken meanwhile,
+		-- see `:getTrainLeavingFirst()`.
+		if ReturnTimetables.hasNext(timetable) and not _Obj.returnTimetables:isDone(timetable) and self:isOnSchematic() then
+			return nil
+		end
+		return Message("removal.finished"), false
+	end
+	if self.entered then
+		if not self:isOnSchematic() then
+			if self:hasLeftScenery() then
+				return Message("removal.leftScenery", {exit = tostring(self.steps[#self.steps].tile.warpID)}), false
+			end
+			-- On schematics where no route can be set (e.g. lines), the steps are never done, and that is not a problem.
+			return Message("removal.leftSchematic"), self.step < #self.steps and self.routesSet
+		end
+	elseif self.approachExit and _CurrentTime:getInt() - assert(self.lastSeenApproaching) >= APPROACH_TIMEOUT then
+		-- A train for which a route is still set may still come. It stays until it does or the route is canceled.
+		if #self:getSemaphoresStillSet() == 0 and not self:isStillComing() then
+			-- It is removed early only if some of its routes have been set: otherwise nothing has been dispatched for it, e.g. for a train
+			-- which has turned out to go away from the schematic, or which has gone back for a while before coming again.
+			return Message("removal.notApproaching", {exit = self.approachExit}), #self.steps > 1 and self.routesSet
+		end
+	end
 end
 
 ---Returns whether this train has left the scenery: it has been on this schematic, is no longer on it, and has been dispatched out
@@ -1909,46 +1909,46 @@ end
 ---behind that end then, out of the simulation.
 ---@return boolean
 function DispatcherTrain:hasLeftScenery()
-    local last = self.steps[#self.steps]
-    return self.entered and self.step == #self.steps and last ~= nil and last.tile:isSceneryEnd() and not self:isOnSchematic()
+	local last = self.steps[#self.steps]
+	return self.entered and self.step == #self.steps and last ~= nil and last.tile:isSceneryEnd() and not self:isOnSchematic()
 end
 
 ---Returns whether this train, out of sight of the scan of its exit, is known to be still coming through it:
 ---its front is known, it is still on some tracks, and its way leads into this schematic through that exit.
 ---@return boolean
 function DispatcherTrain:isStillComing()
-    local tracker = _Obj.trainTracker
-    if not self.approachExit or not tracker:getHead(self.timetable.id) or #tracker:getTracks(self.timetable.id) == 0 then
-        return false
-    end
-    return TrainWays.leadsInThrough(self.timetable, self.schematic, self.approachExit)
+	local tracker = _Obj.trainTracker
+	if not self.approachExit or not tracker:getHead(self.timetable.id) or #tracker:getTracks(self.timetable.id) == 0 then
+		return false
+	end
+	return TrainWays.leadsInThrough(self.timetable, self.schematic, self.approachExit)
 end
 
 ---Returns the semaphores of the routes set for this train and still to be passed (see `SetRoutes`), which still display a signal other than stop.
 ---@return string[]
 function DispatcherTrain:getSemaphoresStillSet()
-    local semaphores = {}
-    for i, semaphoreID in ipairs(_Obj.setRoutes:getSemaphoresOf(self.timetable.id, self.schematic)) do
-        local semaphore = _Obj:getSemaphore(semaphoreID)
-        if semaphore and not semaphore:isStop() then
-            table.insert(semaphores, semaphoreID)
-        end
-    end
-    return semaphores
+	local semaphores = {}
+	for i, semaphoreID in ipairs(_Obj.setRoutes:getSemaphoresOf(self.timetable.id, self.schematic)) do
+		local semaphore = _Obj:getSemaphore(semaphoreID)
+		if semaphore and not semaphore:isStop() then
+			table.insert(semaphores, semaphoreID)
+		end
+	end
+	return semaphores
 end
 
 ---Prints the steps of this train to the log, marking the current one.
 function DispatcherTrain:examineSteps()
-    for i, step in ipairs(self.steps) do
-        _Log.write(string.format("    %s %s%s", self.step == i and ">" or " ", step.tile:getLocation(), step.entry and (" (" .. step.entry.name .. ")") or ""), Severity.DEBUG)
-    end
+	for i, step in ipairs(self.steps) do
+		_Log.write(string.format("    %s %s%s", self.step == i and ">" or " ", step.tile:getLocation(), step.entry and (" (" .. step.entry.name .. ")") or ""), Severity.DEBUG)
+	end
 end
 
 -- The methods kept in files of their own.
 for i, path in ipairs({"lua.DispatcherTrainLine", "lua.DispatcherTrainRouteEvents"}) do
-    for name, method in pairs(require(path)) do
-        DispatcherTrain[name] = method
-    end
+	for name, method in pairs(require(path)) do
+		DispatcherTrain[name] = method
+	end
 end
 
 return DispatcherTrain

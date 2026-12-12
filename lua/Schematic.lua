@@ -22,7 +22,7 @@ function Schematic:new(shortcut)
 	_Com:initSchematic(shortcut)
 	TileGrid.new(self, shortcut)
 
-    self.index = nil
+	self.index = nil
 	self.dispatcher = Dispatcher(self)
 end
 
@@ -31,7 +31,7 @@ end
 function Schematic:reload(data)
 	self:say("Reloading schematic...", Severity.INFO)
 	self:deserialize(data)
-    self.index = SchematicIndex(self)
+	self.index = SchematicIndex(self)
 	self.dispatcher:forgetTrains()
 	self.index:generateIndex()
 	self.index:print()
@@ -274,25 +274,25 @@ end
 ---@param byHandTo string? What the route asked for by hand leads to, e.g. the track ID, for the client.
 ---@return boolean, integer, ItineraryProblem?
 function Schematic:setRoute(route, byHandTo)
-    local dispatched = 0
-    for i, itinerary in ipairs(route.itineraries) do
-        -- Itineraries are dispatched in order until the first one which cannot be dispatched,
-        -- so that the dispatched part always starts where the train is. The rest starts on the semaphore where that part ends.
-        local problem = itinerary:getProblem()
-        if problem then
-            if byHandTo then
-                self:reportRouteProblems(assert(route:getStartSemaphore()), byHandTo, route:from(i):getProblems(), dispatched > 0 and itinerary.semaphore or nil)
-            else
-                _Log.write(string.format("Route from %s not set: %s", itinerary.semaphore, problem.text), Severity.INFO)
-            end
-            return false, dispatched, problem
-        end
-        itinerary:dispatch()
-        -- A new route from the semaphore: it is no longer for the train the route before has been set for, see `SetRoutes`.
-        _Obj.setRoutes:forget(itinerary.semaphore)
-        _Obj.trainLights:onRouteSet(itinerary.semaphore, itinerary.pc2)
-        dispatched = dispatched + 1
-    end
+	local dispatched = 0
+	for i, itinerary in ipairs(route.itineraries) do
+		-- Itineraries are dispatched in order until the first one which cannot be dispatched,
+		-- so that the dispatched part always starts where the train is. The rest starts on the semaphore where that part ends.
+		local problem = itinerary:getProblem()
+		if problem then
+			if byHandTo then
+				self:reportRouteProblems(assert(route:getStartSemaphore()), byHandTo, route:from(i):getProblems(), dispatched > 0 and itinerary.semaphore or nil)
+			else
+				_Log.write(string.format("Route from %s not set: %s", itinerary.semaphore, problem.text), Severity.INFO)
+			end
+			return false, dispatched, problem
+		end
+		itinerary:dispatch()
+		-- A new route from the semaphore: it is no longer for the train the route before has been set for, see `SetRoutes`.
+		_Obj.setRoutes:forget(itinerary.semaphore)
+		_Obj.trainLights:onRouteSet(itinerary.semaphore, itinerary.pc2)
+		dispatched = dispatched + 1
+	end
 	return true, dispatched
 end
 
@@ -303,22 +303,22 @@ end
 ---@param problems ItineraryProblem[] The problems, see `Route:getProblems()`.
 ---@param upTo string? The semaphore up to which the route has been set, if it has been set in part.
 function Schematic:reportRouteProblems(from, to, problems, upTo)
-    local reason = #problems > 3 and Message("route.obstacles", {count = #problems}) or nil
-    if not reason then
-        local texts = {}
-        for i, problem in ipairs(problems) do
-            table.insert(texts, problem.text)
-        end
-        reason = #texts > 0 and Message.list(texts, "; ") or Message("route.wayTaken")
-    end
-    local message = upTo and Message("route.setUpTo", {from = from, to = to, upTo = upTo, reason = reason})
-        or Message("route.notSet", {from = from, to = to, reason = reason})
-    _Com:notify(message, NotificationColor.RED, Severity.INFO)
-    for i, problem in ipairs(problems) do
-        for j, tile in ipairs(problem.tiles) do
-            _Com:highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)
-        end
-    end
+	local reason = #problems > 3 and Message("route.obstacles", {count = #problems}) or nil
+	if not reason then
+		local texts = {}
+		for i, problem in ipairs(problems) do
+			table.insert(texts, problem.text)
+		end
+		reason = #texts > 0 and Message.list(texts, "; ") or Message("route.wayTaken")
+	end
+	local message = upTo and Message("route.setUpTo", {from = from, to = to, upTo = upTo, reason = reason})
+		or Message("route.notSet", {from = from, to = to, reason = reason})
+	_Com:notify(message, NotificationColor.RED, Severity.INFO)
+	for i, problem in ipairs(problems) do
+		for j, tile in ipairs(problem.tiles) do
+			_Com:highlightTile(self.shortcut, tile.x, tile.y, Protocol.HighlightType.PROBLEM)
+		end
+	end
 end
 
 ---Returns `true` if the schematic can find a path between all tiles in this order.

@@ -19,40 +19,40 @@ function Blockade:new(id, data)
 	_Com:initBlockade(id)
 
 	_Log.write("Creating blockade: " .. id, Severity.INFO)
-    self.id = id
-    self.blockadeType = data.type -- Not `type`, as that would overwrite the class type field.
-    self.bidirectional = data.bidirectional
-    self.direction = BlockadeDirection.FORWARD
-    ---@type table<integer, true>
-    self.occupiedBlocks = {}
-    ---@type BlockadeBlockData[]
-    self.blocks = data.blocks
-    for i, block in ipairs(data.blocks) do
-        -- Initialize each block by setting up callbacks.
-        block.track:monitor("busy", self.occupyBlock, self, i)
-        block.track:monitor("free", self.freeBlock, self, i)
-    end
+	self.id = id
+	self.blockadeType = data.type -- Not `type`, as that would overwrite the class type field.
+	self.bidirectional = data.bidirectional
+	self.direction = BlockadeDirection.FORWARD
+	---@type table<integer, true>
+	self.occupiedBlocks = {}
+	---@type BlockadeBlockData[]
+	self.blocks = data.blocks
+	for i, block in ipairs(data.blocks) do
+		-- Initialize each block by setting up callbacks.
+		block.track:monitor("busy", self.occupyBlock, self, i)
+		block.track:monitor("free", self.freeBlock, self, i)
+	end
 	_Log.write("Created blockade: " .. id, Severity.SUCCESS)
-    _Log.write("Blocks:", Severity.INFO)
-    for i, block in ipairs(self.blocks) do
-        _Log.write(string.format("- %s: track %s, sem %s, semN %s", i, block.track, block.semaphore, block.semaphoreN), Severity.INFO)
-    end
+	_Log.write("Blocks:", Severity.INFO)
+	for i, block in ipairs(self.blocks) do
+		_Log.write(string.format("- %s: track %s, sem %s, semN %s", i, block.track, block.semaphore, block.semaphoreN), Severity.INFO)
+	end
 end
 
 ---Detaches this blockade from its tracks, so that it no longer controls the semaphores.
 ---Must be called before this blockade is replaced by a new one (e.g. when reloading the schematic).
 function Blockade:destroy()
-    for i, block in ipairs(self.blocks) do
-        block.track:unmonitor("busy", self)
-        block.track:unmonitor("free", self)
-    end
-    _Log.write("Destroyed blockade: " .. self.id, Severity.INFO)
+	for i, block in ipairs(self.blocks) do
+		block.track:unmonitor("busy", self)
+		block.track:unmonitor("free", self)
+	end
+	_Log.write("Destroyed blockade: " .. self.id, Severity.INFO)
 end
 
 ---Initializes the blockade state, see `:updateBlocks()`.
 function Blockade:init()
 	_Log.write("Initializing blockade: " .. self.id, Severity.INFO)
-    self:updateBlocks()
+	self:updateBlocks()
 	_Log.write("Initialized blockade: " .. self.id, Severity.SUCCESS)
 end
 
@@ -62,15 +62,15 @@ end
 ---of MaSzyna, S5 - unlike the dimming (`_uszk`) - has a small delay, so the semaphore would show S5 after all.
 ---@private
 function Blockade:updateBlocks()
-    local count = #self.blocks
-    for i = 1, count do
-        local n = self.direction == BlockadeDirection.FORWARD and i or count + 1 - i
-        if self.blocks[n].track.occupied then
-            self:occupyBlock(n)
-        else
-            self:freeBlock(n)
-        end
-    end
+	local count = #self.blocks
+	for i = 1, count do
+		local n = self.direction == BlockadeDirection.FORWARD and i or count + 1 - i
+		if self.blocks[n].track.occupied then
+			self:occupyBlock(n)
+		else
+			self:freeBlock(n)
+		end
+	end
 end
 
 ---Sends an information about this blockade to the log.
@@ -83,17 +83,17 @@ end
 ---Marks the n-th block in this blockade as occupied.
 ---@param n integer The block index to be occupied.
 function Blockade:occupyBlock(n)
-    self:say("Block " .. n .. " : occupied", Severity.INFO)
-    self.occupiedBlocks[n] = true
-    self:setBlockSignals(n, Speed.STOP)
+	self:say("Block " .. n .. " : occupied", Severity.INFO)
+	self.occupiedBlocks[n] = true
+	self:setBlockSignals(n, Speed.STOP)
 end
 
 ---Marks the n-th block in this blockade as freed.
 ---@param n integer The block index to be freed.
 function Blockade:freeBlock(n)
-    self:say("Block " .. n .. " : freed", Severity.INFO)
-    self.occupiedBlocks[n] = nil
-    self:setBlockSignals(n, math.huge)
+	self:say("Block " .. n .. " : freed", Severity.INFO)
+	self.occupiedBlocks[n] = nil
+	self:setBlockSignals(n, math.huge)
 end
 
 ---Sets the semaphores of the n-th block in this blockade to the given speed, in the directions the blockade lets the trains go.
@@ -102,13 +102,13 @@ end
 ---@param n integer The block index.
 ---@param speed number The speed: `Speed.STOP` for an occupied block, `math.huge` for a free one.
 function Blockade:setBlockSignals(n, speed)
-    if self.direction == BlockadeDirection.FORWARD then
-        self:setSemaphoreForBlock(n, speed, n == 1 and speed or Speed.DIM)
-    elseif self.direction == BlockadeDirection.BACKWARD then
-        self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, speed)
-    elseif self.direction == BlockadeDirection.OFF then
-        self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, n == 1 and speed or Speed.DIM)
-    end
+	if self.direction == BlockadeDirection.FORWARD then
+		self:setSemaphoreForBlock(n, speed, n == 1 and speed or Speed.DIM)
+	elseif self.direction == BlockadeDirection.BACKWARD then
+		self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, speed)
+	elseif self.direction == BlockadeDirection.OFF then
+		self:setSemaphoreForBlock(n, n == #self.blocks and speed or Speed.DIM, n == 1 and speed or Speed.DIM)
+	end
 end
 
 ---Sets the speed for the semaphore for the `n`-th block of this blockade.
@@ -117,32 +117,32 @@ end
 ---@param speed Speed? The speed for the semaphore.
 ---@param speedN Speed? The speed for the semaphore in the opposite direction.
 function Blockade:setSemaphoreForBlock(n, speed, speedN)
-    if n < 1 or n > #self.blocks then
-        self:say(string.format("Attempt to get block %s out of %s", n, #self.blocks), Severity.ERROR)
-        return
-    end
-    if speed and self.blocks[n].semaphore then
-        self.blocks[n].semaphore:setSpeed(speed)
-    end
-    if speedN and self.blocks[n].semaphoreN then
-        self.blocks[n].semaphoreN:setSpeed(speedN)
-    end
+	if n < 1 or n > #self.blocks then
+		self:say(string.format("Attempt to get block %s out of %s", n, #self.blocks), Severity.ERROR)
+		return
+	end
+	if speed and self.blocks[n].semaphore then
+		self.blocks[n].semaphore:setSpeed(speed)
+	end
+	if speedN and self.blocks[n].semaphoreN then
+		self.blocks[n].semaphoreN:setSpeed(speedN)
+	end
 end
 
 ---Returns whether all blocks are free in this blockade.
 ---@return boolean
 function Blockade:isFree()
-    return _Utils.tableIsEmpty(self.occupiedBlocks)
+	return _Utils.tableIsEmpty(self.occupiedBlocks)
 end
 
 ---Sets the direction on this blockade, if it is free. A one-way blockade is never turned backward: it is only set off, or its only direction
 ---is set back.
 ---@param direction BlockadeDirection The new blockade direction.
 function Blockade:setDirection(direction)
-    if not self:isFree() or (not self.bidirectional and direction == BlockadeDirection.BACKWARD) then
-        return
-    end
-    self:switchDirection(direction)
+	if not self:isFree() or (not self.bidirectional and direction == BlockadeDirection.BACKWARD) then
+		return
+	end
+	self:switchDirection(direction)
 end
 
 ---Sets the given direction on this blockade, if it has another one, and tells the simulator and the client.
@@ -150,13 +150,13 @@ end
 ---@private
 ---@param direction BlockadeDirection The new blockade direction.
 function Blockade:switchDirection(direction)
-    if self.direction == direction then
-        return
-    end
-    self:say("Switching direction to " .. (direction == BlockadeDirection.BACKWARD and "N" or (direction == BlockadeDirection.FORWARD and "P" or "-")), Severity.INFO)
-    self.direction = direction
-    self:refreshSim()
-    self:updateBlocks()
+	if self.direction == direction then
+		return
+	end
+	self:say("Switching direction to " .. (direction == BlockadeDirection.BACKWARD and "N" or (direction == BlockadeDirection.FORWARD and "P" or "-")), Severity.INFO)
+	self.direction = direction
+	self:refreshSim()
+	self:updateBlocks()
 end
 
 ---Returns the track of the block section at the end of this blockade where a train going the given way enters it: the first one
@@ -164,23 +164,23 @@ end
 ---@param direction BlockadeDirection The way the train goes, `FORWARD` or `BACKWARD`.
 ---@return Track
 function Blockade:getEntryTrack(direction)
-    return direction == BlockadeDirection.FORWARD and self.blocks[1].track or self.blocks[#self.blocks].track
+	return direction == BlockadeDirection.FORWARD and self.blocks[1].track or self.blocks[#self.blocks].track
 end
 
 ---Returns why the track of this blockade cannot be closed now, or `nil` if it can: only an empty track is closed, with no train on it
 ---and no route set onto it from either end (see `:getEntryTrack()`).
 ---@return Message?
 function Blockade:getClosingProblem()
-    if not self:isFree() then
-        return Message("blockade.trainOnIt")
-    end
-    for i, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
-        local track = self:getEntryTrack(direction)
-        if track.reserved then
-            return Message("blockade.routeOntoIt", {track = track.id})
-        end
-    end
-    return nil
+	if not self:isFree() then
+		return Message("blockade.trainOnIt")
+	end
+	for i, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
+		local track = self:getEntryTrack(direction)
+		if track.reserved then
+			return Message("blockade.routeOntoIt", {track = track.id})
+		end
+	end
+	return nil
 end
 
 ---Sends the current blockade state to the log.

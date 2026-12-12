@@ -41,16 +41,16 @@ Overtaking.LESS_IMPORTANT_CHANCE = 0.2
 ---@param other Timetable The timetable of the train behind it.
 ---@return number
 function Overtaking.getCandidateChance(timetable, other)
-    local priority, otherPriority = timetable:getPriority(), other:getPriority()
-    if otherPriority > priority then
-        return 1
-    end
-    local gain = other:getMaxSpeed() / timetable:getMaxSpeed() - 1
-    local chance = math.max(0, math.min(1, (gain - Overtaking.MIN_SPEED_GAIN) / (Overtaking.FULL_SPEED_GAIN - Overtaking.MIN_SPEED_GAIN)))
-    if otherPriority < priority then
-        chance = chance * Overtaking.LESS_IMPORTANT_CHANCE
-    end
-    return chance
+	local priority, otherPriority = timetable:getPriority(), other:getPriority()
+	if otherPriority > priority then
+		return 1
+	end
+	local gain = other:getMaxSpeed() / timetable:getMaxSpeed() - 1
+	local chance = math.max(0, math.min(1, (gain - Overtaking.MIN_SPEED_GAIN) / (Overtaking.FULL_SPEED_GAIN - Overtaking.MIN_SPEED_GAIN)))
+	if otherPriority < priority then
+		chance = chance * Overtaking.LESS_IMPORTANT_CHANCE
+	end
+	return chance
 end
 
 ---Returns whether the second given train is considered for being let through by the first one at the given station, by the chance
@@ -60,11 +60,11 @@ end
 ---@param schematic Schematic The schematic of the station.
 ---@return boolean
 function Overtaking.isCandidate(timetable, other, schematic)
-    local chance = Overtaking.getCandidateChance(timetable, other)
-    if chance >= 1 or chance <= 0 then
-        return chance >= 1
-    end
-    return _Random:derive("overtaking_candidate", timetable.id, schematic.shortcut, other.id):float() < chance
+	local chance = Overtaking.getCandidateChance(timetable, other)
+	if chance >= 1 or chance <= 0 then
+		return chance >= 1
+	end
+	return _Random:derive("overtaking_candidate", timetable.id, schematic.shortcut, other.id):float() < chance
 end
 
 ---Returns how many seconds the given train needs to go the given number of kilometers.
@@ -72,7 +72,7 @@ end
 ---@param km number The length of the way, in kilometers.
 ---@return number
 function Overtaking.getRunningTime(timetable, km)
-    return timetable:getRunningTime(km)
+	return timetable:getRunningTime(km)
 end
 
 ---Returns how many seconds the given train will stand at the stations on the given schematics, see `Timetable:getStoppingTime()`.
@@ -80,25 +80,25 @@ end
 ---@param schematics Schematic[] The schematics on its way.
 ---@return number
 function Overtaking.getStoppingTime(timetable, schematics)
-    local names = {}
-    for i, schematic in ipairs(schematics) do
-        for name, _ in pairs(schematic.index.stations) do
-            names[name] = true
-        end
-    end
-    return timetable:getStoppingTime(names, _CurrentTime)
+	local names = {}
+	for i, schematic in ipairs(schematics) do
+		for name, _ in pairs(schematic.index.stations) do
+			names[name] = true
+		end
+	end
+	return timetable:getStoppingTime(names, _CurrentTime)
 end
 
 ---Returns whether a train can wait on a side track of the given schematic: it has a station with more than one track.
 ---@param schematic Schematic The schematic.
 ---@return boolean
 function Overtaking.hasSideTrack(schematic)
-    for name, station in pairs(schematic.index.stations) do
-        if _Utils.tableCountKeys(station.tracks) > 1 then
-            return true
-        end
-    end
-    return false
+	for name, station in pairs(schematic.index.stations) do
+		if _Utils.tableCountKeys(station.tracks) > 1 then
+			return true
+		end
+	end
+	return false
 end
 
 ---Returns how many kilometers two trains go together after a station, up to the place where the first one could let the second one pass next,
@@ -108,24 +108,24 @@ end
 ---@param after2 MapPath The way of the second train after the station.
 ---@return number, Schematic[]
 function Overtaking.getCommonWay(after1, after2)
-    local distance = 0
-    local schematics = {}
-    for i, node in ipairs(after1) do
-        local other = after2[i]
-        if not other or other.schematic ~= node.schematic or other.exitIn ~= node.exitIn or other.exitOut ~= node.exitOut then
-            break
-        end
-        if Overtaking.hasSideTrack(node.schematic) then
-            break
-        end
-        local km = TrainWays.getNodeLength(node)
-        if not km then
-            break
-        end
-        distance = distance + km
-        table.insert(schematics, node.schematic)
-    end
-    return distance, schematics
+	local distance = 0
+	local schematics = {}
+	for i, node in ipairs(after1) do
+		local other = after2[i]
+		if not other or other.schematic ~= node.schematic or other.exitIn ~= node.exitIn or other.exitOut ~= node.exitOut then
+			break
+		end
+		if Overtaking.hasSideTrack(node.schematic) then
+			break
+		end
+		local km = TrainWays.getNodeLength(node)
+		if not km then
+			break
+		end
+		distance = distance + km
+		table.insert(schematics, node.schematic)
+	end
+	return distance, schematics
 end
 
 ---@class OvertakingCandidate
@@ -148,33 +148,33 @@ end
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingCandidate[]
 function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)
-    local exitTile = schematic.index:getExit(exitOut)
-    local destination = exitTile and exitTile:getWarpDestination()
-    local after = destination and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
-    if not after then
-        return {}
-    end
-    local candidates = {}
-    for i, id in ipairs(_Obj:getTimetableList()) do
-        local other = _Obj:assertGetTimetable(id)
-        if id ~= timetable.id and not (exclude and exclude[id]) and Overtaking.isCandidate(timetable, other, schematic) then
-            local way = TrainWays.getWayThrough(other, schematic, nil, exitOut)
-            if not way then
-                local train = schematic.dispatcher.trains[id]
-                way = train and train:getWayOut(exitOut)
-            end
-            if way then
-                local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
-                local slowTime = Overtaking.getRunningTime(timetable, distance + common)
-                    + Overtaking.getStoppingTime(timetable, _Utils.tableAdd({schematic}, commonSchematics))
-                local fastToStation = Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics)
-                local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
-                local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES * Overtaking.KM_PER_SEMAPHORE)
-                table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation, way = way})
-            end
-        end
-    end
-    return candidates
+	local exitTile = schematic.index:getExit(exitOut)
+	local destination = exitTile and exitTile:getWarpDestination()
+	local after = destination and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
+	if not after then
+		return {}
+	end
+	local candidates = {}
+	for i, id in ipairs(_Obj:getTimetableList()) do
+		local other = _Obj:assertGetTimetable(id)
+		if id ~= timetable.id and not (exclude and exclude[id]) and Overtaking.isCandidate(timetable, other, schematic) then
+			local way = TrainWays.getWayThrough(other, schematic, nil, exitOut)
+			if not way then
+				local train = schematic.dispatcher.trains[id]
+				way = train and train:getWayOut(exitOut)
+			end
+			if way then
+				local common, commonSchematics = Overtaking.getCommonWay(after, way.after)
+				local slowTime = Overtaking.getRunningTime(timetable, distance + common)
+					+ Overtaking.getStoppingTime(timetable, _Utils.tableAdd({schematic}, commonSchematics))
+				local fastToStation = Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics)
+				local fastTime = fastToStation + Overtaking.getRunningTime(other, common) + Overtaking.getStoppingTime(other, commonSchematics)
+				local headway = Overtaking.getRunningTime(timetable, Overtaking.HEADWAY_SEMAPHORES * Overtaking.KM_PER_SEMAPHORE)
+				table.insert(candidates, {timetable = other, advantage = slowTime + headway - fastTime, expected = _CurrentTime:getInt() + fastToStation, way = way})
+			end
+		end
+	end
+	return candidates
 end
 
 ---Returns whether the given train may wait at the given station to let a train behind it pass: whether a train behind it has an advantage
@@ -185,12 +185,12 @@ end
 ---@param distance number How many kilometers the slow train has to go to leave the station.
 ---@return boolean
 function Overtaking.mayWait(timetable, schematic, exitOut, distance)
-    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance)) do
-        if candidate.advantage > -Overtaking.MARGIN then
-            return true
-        end
-    end
-    return false
+	for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance)) do
+		if candidate.advantage > -Overtaking.MARGIN then
+			return true
+		end
+	end
+	return false
 end
 
 ---@class OvertakingDecision
@@ -207,31 +207,31 @@ end
 ---@param exclude table<string, true>? The trains not to be considered, keyed by their timetable IDs.
 ---@return OvertakingDecision
 function Overtaking.decide(timetable, schematic, exitOut, distance, exclude)
-    local best = nil
-    for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)) do
-        if not best or candidate.advantage > best.advantage then
-            best = candidate
-        end
-    end
-    if not best then
-        return {}
-    end
-    local margin = Overtaking.MARGIN
-    local wait
-    if best.advantage >= margin then
-        wait = true
-    elseif best.advantage <= -margin then
-        wait = false
-    else
-        -- Uncertain: the bigger the advantage, the more likely the train waits.
-        local random = _Random:derive("overtaking", timetable.id, schematic.shortcut, best.timetable.id)
-        wait = random:float() < (best.advantage + margin) / (2 * margin)
-    end
-    _Log.write(string.format("Overtaking at %s: %s has an advantage of %d s over %s, which %s", schematic.shortcut, best.timetable.id, best.advantage, timetable.id, wait and "waits" or "goes on"), Severity.INFO)
-    if not wait then
-        return {}
-    end
-    return {by = best.timetable, expected = best.expected, way = best.way}
+	local best = nil
+	for i, candidate in ipairs(Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)) do
+		if not best or candidate.advantage > best.advantage then
+			best = candidate
+		end
+	end
+	if not best then
+		return {}
+	end
+	local margin = Overtaking.MARGIN
+	local wait
+	if best.advantage >= margin then
+		wait = true
+	elseif best.advantage <= -margin then
+		wait = false
+	else
+		-- Uncertain: the bigger the advantage, the more likely the train waits.
+		local random = _Random:derive("overtaking", timetable.id, schematic.shortcut, best.timetable.id)
+		wait = random:float() < (best.advantage + margin) / (2 * margin)
+	end
+	_Log.write(string.format("Overtaking at %s: %s has an advantage of %d s over %s, which %s", schematic.shortcut, best.timetable.id, best.advantage, timetable.id, wait and "waits" or "goes on"), Severity.INFO)
+	if not wait then
+		return {}
+	end
+	return {by = best.timetable, expected = best.expected, way = best.way}
 end
 
 return Overtaking

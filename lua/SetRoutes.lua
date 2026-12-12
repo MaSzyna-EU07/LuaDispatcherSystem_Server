@@ -15,9 +15,9 @@ local SetRoutes = Class:derive("SetRoutes")
 
 ---Creates the register, with no route set.
 function SetRoutes:new()
-    ---The route set now from each semaphore for a train, keyed by the semaphore ID.
-    ---@type table<string, SetRoute>
-    self.routes = {}
+	---The route set now from each semaphore for a train, keyed by the semaphore ID.
+	---@type table<string, SetRoute>
+	self.routes = {}
 end
 
 ---Notes that the route from the given semaphore has been set by the dispatcher of the given schematic for the given train,
@@ -27,13 +27,13 @@ end
 ---@param schematic Schematic The schematic of the dispatcher.
 ---@param step integer The step of the plan of the train the route leads out of.
 function SetRoutes:note(semaphoreID, timetableID, schematic, step)
-    self.routes[semaphoreID] = {timetableID = timetableID, schematic = schematic, step = step}
+	self.routes[semaphoreID] = {timetableID = timetableID, schematic = schematic, step = step}
 end
 
 ---Forgets the route set from the given semaphore for a train, e.g. as a new route has been set from it, or the train has passed it.
 ---@param semaphoreID string The ID of the semaphore.
 function SetRoutes:forget(semaphoreID)
-    self.routes[semaphoreID] = nil
+	self.routes[semaphoreID] = nil
 end
 
 ---Returns the step of the plan of the given train out of which the route set now from the given semaphore has been set for it
@@ -43,11 +43,11 @@ end
 ---@param schematic Schematic The schematic of the dispatcher.
 ---@return integer?
 function SetRoutes:getStep(semaphoreID, timetableID, schematic)
-    local route = self.routes[semaphoreID]
-    if not route or route.timetableID ~= timetableID or route.schematic ~= schematic then
-        return nil
-    end
-    return route.step
+	local route = self.routes[semaphoreID]
+	if not route or route.timetableID ~= timetableID or route.schematic ~= schematic then
+		return nil
+	end
+	return route.step
 end
 
 ---Returns the train the route set now from the given semaphore is for, as its dispatcher has it, or `nil` if that route is for no train known,
@@ -55,8 +55,8 @@ end
 ---@param semaphoreID string The ID of the semaphore.
 ---@return DispatcherTrain?
 function SetRoutes:getTrain(semaphoreID)
-    local route = self.routes[semaphoreID]
-    return route and route.schematic.dispatcher.trains[route.timetableID] or nil
+	local route = self.routes[semaphoreID]
+	return route and route.schematic.dispatcher.trains[route.timetableID] or nil
 end
 
 ---Returns the semaphores of the routes set for the given train by the dispatcher of the given schematic, in alphabetical order.
@@ -64,14 +64,14 @@ end
 ---@param schematic Schematic The schematic of the dispatcher.
 ---@return string[]
 function SetRoutes:getSemaphoresOf(timetableID, schematic)
-    local semaphores = {}
-    for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.routes)) do
-        local route = self.routes[semaphoreID]
-        if route.timetableID == timetableID and route.schematic == schematic then
-            table.insert(semaphores, semaphoreID)
-        end
-    end
-    return semaphores
+	local semaphores = {}
+	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.routes)) do
+		local route = self.routes[semaphoreID]
+		if route.timetableID == timetableID and route.schematic == schematic then
+			table.insert(semaphores, semaphoreID)
+		end
+	end
+	return semaphores
 end
 
 ---Forgets the routes set for the given train by the dispatcher of the given schematic, or for all its trains if none is given,
@@ -79,12 +79,12 @@ end
 ---@param schematic Schematic The schematic of the dispatcher.
 ---@param timetableID string? The timetable ID of the train, or `nil` for all trains.
 function SetRoutes:forgetTrain(schematic, timetableID)
-    for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.routes)) do
-        local route = self.routes[semaphoreID]
-        if route.schematic == schematic and (not timetableID or route.timetableID == timetableID) then
-            self.routes[semaphoreID] = nil
-        end
-    end
+	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.routes)) do
+		local route = self.routes[semaphoreID]
+		if route.schematic == schematic and (not timetableID or route.timetableID == timetableID) then
+			self.routes[semaphoreID] = nil
+		end
+	end
 end
 
 return SetRoutes

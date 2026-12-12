@@ -13,19 +13,19 @@ local api = require("eu07.events")
 local API = Class:derive("API")
 
 function API:new()
-    -- The API has no state.
+	-- The API has no state.
 end
 
 ---Prints a message to the log.
 ---@param message string The message to be printed to the log.
 function API:log(message)
-    api.writelog(message)
+	api.writelog(message)
 end
 
 ---Prints a message to the error log. The message still appears in the main log file.
 ---@param message string The message to be printed to the error log.
 function API:errorLog(message)
-    api.writeerrorlog(message)
+	api.writeerrorlog(message)
 end
 
 ---Creates a new event.
@@ -34,14 +34,14 @@ end
 ---@param randomDelay number Additional delay before this event is executed, randomly chosen from 0 to this value.
 ---@param handler function The function which will be called when this event is executed.
 function API:eventCreate(name, delay, randomDelay, handler)
-    api.event_create(name, delay, randomDelay, _Recorder:wrapEventHandler(name, handler))
+	api.event_create(name, delay, randomDelay, _Recorder:wrapEventHandler(name, handler))
 end
 
 ---Returns whether the specified event exists by name.
 ---@param event string The event to check the existence of.
 ---@return boolean
 function API:eventExists(event)
-    return _Recorder:onEventExists(event, api.event_exists(event))
+	return _Recorder:onEventExists(event, api.event_exists(event))
 end
 
 ---Dispatches an event.
@@ -49,12 +49,12 @@ end
 ---@param activator TDynamicObject*? The vehicle to dispatch this event as, if any.
 ---@param delay number? The delay between calling this function and dispatching the event.
 function API:eventDispatch(event, activator, delay)
-    if not self:eventExists(event) then
-        _Log.writeError("Failed to find event: " .. tostring(event))
-        return
-    end
-    _Recorder:onEventDispatch(event, activator, delay)
-    api.event_dispatch_n(event, activator, delay or 0)
+	if not self:eventExists(event) then
+		_Log.writeError("Failed to find event: " .. tostring(event))
+		return
+	end
+	_Recorder:onEventDispatch(event, activator, delay)
+	api.event_dispatch_n(event, activator, delay or 0)
 end
 
 ---Dispatches an event if it exists.
@@ -62,10 +62,10 @@ end
 ---@param activator TDynamicObject*? The vehicle to dispatch this event as, if any.
 ---@param delay number? The delay between calling this function and dispatching the event.
 function API:eventDispatchIfExists(event, activator, delay)
-    if self:eventExists(event) then
-        _Recorder:onEventDispatch(event, activator, delay)
-        api.event_dispatch_n(event, activator, delay or 0)
-    end
+	if self:eventExists(event) then
+		_Recorder:onEventDispatch(event, activator, delay)
+		api.event_dispatch_n(event, activator, delay or 0)
+	end
 end
 
 ---Returns the timetable name of the specified vehicle.
@@ -73,7 +73,7 @@ end
 ---@param vehicle TDynamicObject* The vehicle to get the timetable from.
 ---@return string?
 function API:trainGetName(vehicle)
-    return _Recorder:onVehicleName(vehicle, api.train_getname(vehicle))
+	return _Recorder:onVehicleName(vehicle, api.train_getname(vehicle))
 end
 
 ---Returns the name of the specified vehicle in the scenery, e.g. `"754_028-9'17"`, or `nil` if the simulator does not give it:
@@ -81,23 +81,23 @@ end
 ---@param vehicle TDynamicObject* The vehicle.
 ---@return string?
 function API:vehicleGetSceneryName(vehicle)
-    local name = api.dynobj_getname and api.dynobj_getname(vehicle) or nil
-    return _Recorder:onVehicleSceneryName(vehicle, name)
+	local name = api.dynobj_getname and api.dynobj_getname(vehicle) or nil
+	return _Recorder:onVehicleSceneryName(vehicle, name)
 end
 
 ---Sends a command to the specified vehicle.
 ---@param vehicle TDynamicObject* The vehicle to send the command to.
 ---@param values MemcellValues The command details to be sent to the vehicle.
 function API:dynobjCommand(vehicle, values)
-    _Recorder:onVehicleCommand(vehicle, values)
-    api.dynobj_putvalues(vehicle, values)
+	_Recorder:onVehicleCommand(vehicle, values)
+	api.dynobj_putvalues(vehicle, values)
 end
 
 ---Returns whether the simulator takes a timetable as text (`dynobj_settimetable`, MaSzyna `staging` since 2026-12), see `:vehicleSetTimetable()`.
 ---Otherwise a timetable is given as a file and the command `Timetable`.
 ---@return boolean
 function API:canSetTimetableText()
-    return api.dynobj_settimetable ~= nil
+	return api.dynobj_settimetable ~= nil
 end
 
 ---Gives the driver of the specified vehicle a timetable read from the given text, in the format of the timetable files of the simulator,
@@ -109,9 +109,9 @@ end
 ---@param shift number The second value of the command `Timetable`: the shift of the times, in minutes.
 ---@return boolean, string?
 function API:vehicleSetTimetable(vehicle, text, speed, shift)
-    _Recorder:onVehicleTimetable(vehicle, text, speed, shift)
-    local given, reason = api.dynobj_settimetable(vehicle, text, speed, shift)
-    return given == true, reason
+	_Recorder:onVehicleTimetable(vehicle, text, speed, shift)
+	local given, reason = api.dynobj_settimetable(vehicle, text, speed, shift)
+	return given == true, reason
 end
 
 ---Returns whether the simulator tells the couplers, the lengths and the kinds of drive of the vehicles (`dynobj_getcoupler`,
@@ -119,7 +119,7 @@ end
 ---(see `TrainTracker:getConsist()`). Otherwise the consists are guessed from the occupied tracks.
 ---@return boolean
 function API:canReadConsists()
-    return api.dynobj_getcoupler ~= nil
+	return api.dynobj_getcoupler ~= nil
 end
 
 ---Returns the length of the specified vehicle in meters, over the buffers, and its kind of drive as its `.fiz` names it,
@@ -128,7 +128,7 @@ end
 ---@param vehicle TDynamicObject* The vehicle.
 ---@return number?, string?
 function API:vehicleGetData(vehicle)
-    return _Recorder:onVehicleData(vehicle, api.dynobj_getlength(vehicle), api.dynobj_getenginetype(vehicle))
+	return _Recorder:onVehicleData(vehicle, api.dynobj_getlength(vehicle), api.dynobj_getenginetype(vehicle))
 end
 
 ---Returns what stands at the given end of the specified vehicle: the vehicle touching it, the end of that vehicle facing it, and what the coupling
@@ -138,15 +138,15 @@ end
 ---@param vehicleEnd integer The end: `0` the front, `1` the rear.
 ---@return TDynamicObject*?, integer?, integer?
 function API:vehicleGetCoupler(vehicle, vehicleEnd)
-    local other, otherEnd, couplings = api.dynobj_getcoupler(vehicle, vehicleEnd)
-    return _Recorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
+	local other, otherEnd, couplings = api.dynobj_getcoupler(vehicle, vehicleEnd)
+	return _Recorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
 end
 
 ---Returns whether the simulator tells the driver's cabs of the vehicles (`dynobj_getcabs`, MaSzyna `staging` since 2026-12),
 ---so that a train changes its direction only where a cab leads it (see `TrainTracker:canReverse()`).
 ---@return boolean
 function API:canReadCabs()
-    return api.dynobj_getcabs ~= nil
+	return api.dynobj_getcabs ~= nil
 end
 
 ---Returns whether the specified vehicle has a driver's cab at its front end and at its rear end, and the end of the cab its driver sits in
@@ -154,15 +154,15 @@ end
 ---@param vehicle TDynamicObject* The vehicle.
 ---@return boolean, boolean, integer?
 function API:vehicleGetCabs(vehicle)
-    local front, rear, occupied = api.dynobj_getcabs(vehicle)
-    return _Recorder:onVehicleCabs(vehicle, front == true, rear == true, occupied)
+	local front, rear, occupied = api.dynobj_getcabs(vehicle)
+	return _Recorder:onVehicleCabs(vehicle, front == true, rear == true, occupied)
 end
 
 ---Returns whether the simulator tells the isolated circuit past each end of a vehicle (`dynobj_getnextisolated`, MaSzyna `staging`
 ---since 2026-12), so that the direction of a train standing within one circuit is known (see `TrainTracker:inferDirection()`).
 ---@return boolean
 function API:canReadIsolated()
-    return api.dynobj_getnextisolated ~= nil
+	return api.dynobj_getnextisolated ~= nil
 end
 
 ---Returns the name of the first isolated circuit past the given end of the specified vehicle, which the track under the axle at that end
@@ -172,14 +172,14 @@ end
 ---@param vehicleEnd integer The end: `0` the front, `1` the rear.
 ---@return string?
 function API:vehicleGetNextIsolated(vehicle, vehicleEnd)
-    return _Recorder:onVehicleNextIsolated(vehicle, vehicleEnd, api.dynobj_getnextisolated(vehicle, vehicleEnd))
+	return _Recorder:onVehicleNextIsolated(vehicle, vehicleEnd, api.dynobj_getnextisolated(vehicle, vehicleEnd))
 end
 
 ---Returns whether the simulator tells the length of an isolated circuit (`isolated_getlength`, MaSzyna `staging` since 2026-12),
 ---so that the length of a track whose usable length is not given in the editor is known (see `MapIndex:getTrackLength()`).
 ---@return boolean
 function API:canReadTrackLength()
-    return api.isolated_getlength ~= nil
+	return api.isolated_getlength ~= nil
 end
 
 ---Returns the length of the isolated circuit of the given name in meters, the sum of the lengths of the pieces of track in it,
@@ -187,7 +187,7 @@ end
 ---@param name string The name of the isolated circuit in lowercase, as the simulator keeps it: the track ID in lowercase.
 ---@return number?
 function API:isolatedGetLength(name)
-    return _Recorder:onIsolatedLength(name, api.isolated_getlength(name))
+	return _Recorder:onIsolatedLength(name, api.isolated_getlength(name))
 end
 
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
@@ -196,41 +196,41 @@ end
 ---@param trainset string The trainset entry to be parsed and spawned.
 ---@return boolean
 function API:spawnTrainset(trainset)
-    _Recorder:onTrainsetSpawn(trainset)
-    local change = _Obj.trainTracker:getChange()
-    api.spawn_trainset(trainset)
-    return _Obj.trainTracker:getChange() ~= change
+	_Recorder:onTrainsetSpawn(trainset)
+	local change = _Obj.trainTracker:getChange()
+	api.spawn_trainset(trainset)
+	return _Obj.trainTracker:getChange() ~= change
 end
 
 ---Retrieves values from the specified memcell.
 ---@param name string The memcell name.
 ---@return MemcellValues
 function API:memcellRead(name)
-    return _Recorder:onMemcellValue(name, api.memcell_read_n(name))
+	return _Recorder:onMemcellValue(name, api.memcell_read_n(name))
 end
 
 ---Puts values into the specified memcell.
 ---@param name string The memcell name.
 ---@param values MemcellValues The values to be put into the memcell.
 function API:memcellUpdate(name, values)
-    _Recorder:onMemcellUpdate(name, values)
-    api.memcell_update_n(name, values)
+	_Recorder:onMemcellUpdate(name, values)
+	api.memcell_update_n(name, values)
 end
 
 ---Writes a file for the simulator to read, e.g. a timetable.
 ---@param path string The path to the file, starting from the root folder of the simulator.
 ---@param contents string The contents of the file.
 function API:writeSimFile(path, contents)
-    _Recorder:onSimFileWrite(path, contents)
-    _Utils.saveFile(path, contents)
+	_Recorder:onSimFileWrite(path, contents)
+	_Utils.saveFile(path, contents)
 end
 
 ---Returns the current simulation time: hours, minutes.
 ---TODO: Replace with a proper call once time can be obtained directly from EXE.
 ---@return integer, integer
 function API:getTime()
-    local vals = self:memcellRead("__simulation.time")
-    return vals.num1, vals.num2
+	local vals = self:memcellRead("__simulation.time")
+	return vals.num1, vals.num2
 end
 
 return API

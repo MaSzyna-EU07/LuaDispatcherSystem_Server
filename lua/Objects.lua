@@ -25,34 +25,34 @@ local WrongWayTrains = require("lua.WrongWayTrains")
 local Objects = ObjectsBase:derive("Objects")
 
 function Objects:new()
-    -- The devices, see `ObjectsBase`, and the objects of the other kinds, see the typed functions below.
-    ObjectsBase.new(self)
-    ---@type Registry<Schematic>
-    self.schematics = Registry("schematic")
-    ---@type Registry<ServerTimetable>
-    self.timetables = Registry("timetable")
-    ---Knows where the trains are and which way they are going.
-    self.trainTracker = TrainTracker()
-    ---Which trains are let onto the line tracks, see `LineTraffic:letIn()`.
-    self.lineTraffic = LineTraffic()
-    ---The run-arounds in progress, keyed by the timetable IDs of their trains.
-    ---@type table<string, RunAround>
-    self.runArounds = {}
-    ---The trains of the circulations parked during their long layovers, or going there or back, keyed by their timetable IDs, see `Parking`.
-    ---@type table<string, Parking>
-    self.parkings = {}
-    ---The trains which stand the wrong way, turned around, see `WrongWayTrains`.
-    self.wrongWayTrains = WrongWayTrains()
-    ---The routes the dispatchers have set for their trains, see `SetRoutes`.
-    self.setRoutes = SetRoutes()
-    ---The trains which come into the scenery through its ends, see `EntrySchedule`.
-    self.entrySchedule = EntrySchedule()
-    ---The Pc2 signal at the head of the trains on the tracks of the opposite direction, see `TrainLights`.
-    self.trainLights = TrainLights()
-    ---The return timetables of the trains which turn around at their final stations, see `ReturnTimetables`.
-    self.returnTimetables = ReturnTimetables()
-    ---The timetables of the project and the circulations of the trains, known ahead, see `Circulations`.
-    self.circulations = Circulations()
+	-- The devices, see `ObjectsBase`, and the objects of the other kinds, see the typed functions below.
+	ObjectsBase.new(self)
+	---@type Registry<Schematic>
+	self.schematics = Registry("schematic")
+	---@type Registry<ServerTimetable>
+	self.timetables = Registry("timetable")
+	---Knows where the trains are and which way they are going.
+	self.trainTracker = TrainTracker()
+	---Which trains are let onto the line tracks, see `LineTraffic:letIn()`.
+	self.lineTraffic = LineTraffic()
+	---The run-arounds in progress, keyed by the timetable IDs of their trains.
+	---@type table<string, RunAround>
+	self.runArounds = {}
+	---The trains of the circulations parked during their long layovers, or going there or back, keyed by their timetable IDs, see `Parking`.
+	---@type table<string, Parking>
+	self.parkings = {}
+	---The trains which stand the wrong way, turned around, see `WrongWayTrains`.
+	self.wrongWayTrains = WrongWayTrains()
+	---The routes the dispatchers have set for their trains, see `SetRoutes`.
+	self.setRoutes = SetRoutes()
+	---The trains which come into the scenery through its ends, see `EntrySchedule`.
+	self.entrySchedule = EntrySchedule()
+	---The Pc2 signal at the head of the trains on the tracks of the opposite direction, see `TrainLights`.
+	self.trainLights = TrainLights()
+	---The return timetables of the trains which turn around at their final stations, see `ReturnTimetables`.
+	self.returnTimetables = ReturnTimetables()
+	---The timetables of the project and the circulations of the trains, known ahead, see `Circulations`.
+	self.circulations = Circulations()
 end
 
 ---Adds a schematic to the schematic list. The index is the schematic name, e.g. "Eb".
@@ -60,7 +60,7 @@ end
 ---@param id string The schematic ID (shortcut).
 ---@return Schematic
 function Objects:addSchematic(id)
-    return self.schematics:set(id, Schematic(id))
+	return self.schematics:set(id, Schematic(id))
 end
 
 ---Adds a blockade to the blockade list. The index is the blockade name, e.g. "Eb-Tp".
@@ -72,17 +72,17 @@ end
 ---@param data table The blockade data.
 ---@return Blockade
 function Objects:addBlockade(id, data)
-    local oldBlockade = self.blockades:get(id)
-    if oldBlockade then
-        oldBlockade:destroy()
-    end
-    local blockade = Blockade(id, data)
-    if oldBlockade then
-        -- Also tells the client, which knows the blockade as a new one, with the default direction.
-        blockade:setDirection(oldBlockade.direction)
-        self.lineTraffic:onBlockadeGenerated(blockade)
-    end
-    return self.blockades:set(id, blockade)
+	local oldBlockade = self.blockades:get(id)
+	if oldBlockade then
+		oldBlockade:destroy()
+	end
+	local blockade = Blockade(id, data)
+	if oldBlockade then
+		-- Also tells the client, which knows the blockade as a new one, with the default direction.
+		blockade:setDirection(oldBlockade.direction)
+		self.lineTraffic:onBlockadeGenerated(blockade)
+	end
+	return self.blockades:set(id, blockade)
 end
 
 ---Closes or opens the track of the given blockade (see `LineTraffic:setClosed()`), if it may be (see `Blockade:getClosingProblem()`),
@@ -91,21 +91,21 @@ end
 ---@param blockade Blockade The blockade.
 ---@param closed boolean Whether the track is to be closed.
 function Objects:setBlockadeClosed(blockade, closed)
-    if self.lineTraffic:isClosed(blockade) == closed then
-        return
-    end
-    local problem = closed and blockade:getClosingProblem()
-    if problem then
-        local message = Message("blockade.cannotClose", {blockade = blockade.id, problem = problem})
-        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-        return
-    end
-    self.lineTraffic:setClosed(blockade, closed)
-    for i, name in ipairs(self:getSchematicList()) do
-        self:assertGetSchematic(name).dispatcher:forgetTrains()
-    end
-    local message = Message(closed and "blockade.closed" or "blockade.opened", {blockade = blockade.id})
-    _Com:notify(message, NotificationColor.GREEN)
+	if self.lineTraffic:isClosed(blockade) == closed then
+		return
+	end
+	local problem = closed and blockade:getClosingProblem()
+	if problem then
+		local message = Message("blockade.cannotClose", {blockade = blockade.id, problem = problem})
+		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
+		return
+	end
+	self.lineTraffic:setClosed(blockade, closed)
+	for i, name in ipairs(self:getSchematicList()) do
+		self:assertGetSchematic(name).dispatcher:forgetTrains()
+	end
+	local message = Message(closed and "blockade.closed" or "blockade.opened", {blockade = blockade.id})
+	_Com:notify(message, NotificationColor.GREEN)
 end
 
 ---Admits the given train onto the closed track of the given blockade, e.g. a work train, or takes the admission back
@@ -115,27 +115,27 @@ end
 ---@param timetableID string The timetable ID of the train.
 ---@param admitted boolean Whether the train is admitted.
 function Objects:setBlockadeAdmitted(blockade, timetableID, admitted)
-    if admitted and not self.lineTraffic:isClosed(blockade) then
-        local message = Message("blockade.notClosedToAdmit", {train = timetableID, blockade = blockade.id})
-        _Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-        return
-    end
-    self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
-    for i, name in ipairs(self:getSchematicList()) do
-        self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
-    end
-    local message = Message(admitted and "blockade.admitted" or "blockade.notAdmitted", {train = timetableID, blockade = blockade.id})
-    _Com:notify(message, NotificationColor.GREEN)
+	if admitted and not self.lineTraffic:isClosed(blockade) then
+		local message = Message("blockade.notClosedToAdmit", {train = timetableID, blockade = blockade.id})
+		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
+		return
+	end
+	self.lineTraffic:setAdmitted(blockade, timetableID, admitted)
+	for i, name in ipairs(self:getSchematicList()) do
+		self:assertGetSchematic(name).dispatcher:removeTrain(timetableID)
+	end
+	local message = Message(admitted and "blockade.admitted" or "blockade.notAdmitted", {train = timetableID, blockade = blockade.id})
+	_Com:notify(message, NotificationColor.GREEN)
 end
 
 ---Removes a blockade, so that it no longer controls the semaphores. Does nothing if there is no such blockade.
 ---@param id string The blockade ID (shortcut).
 function Objects:removeBlockade(id)
-    local blockade = self.blockades:get(id)
-    if blockade then
-        blockade:destroy()
-        self.blockades:remove(id)
-    end
+	local blockade = self.blockades:get(id)
+	if blockade then
+		blockade:destroy()
+		self.blockades:remove(id)
+	end
 end
 
 ---Adds a timetable to the timetable list. The index is the timetable name, e.g. "ROJ55101".
@@ -145,23 +145,23 @@ end
 ---@param startTime string|Time The starting timetable time, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@return ServerTimetable
 function Objects:addTimetable(id, data, startTime)
-    local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
-    -- The train may go the other way with its new timetable, so it is checked again, see `WrongWayTrains:update()`.
-    self.trainTracker:forgetTrain(id)
-    self.wrongWayTrains:forget(id)
-    return timetable
+	local timetable = self.timetables:set(id, ServerTimetable(id, data, startTime))
+	-- The train may go the other way with its new timetable, so it is checked again, see `WrongWayTrains:update()`.
+	self.trainTracker:forgetTrain(id)
+	self.wrongWayTrains:forget(id)
+	return timetable
 end
 
 ---Returns whether a dispatcher leads the given train, see `Dispatcher.trains`.
 ---@param timetableID string The timetable ID of the train.
 ---@return boolean
 function Objects:isDispatched(timetableID)
-    for i, name in ipairs(self:getSchematicList()) do
-        if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
-            return true
-        end
-    end
-    return false
+	for i, name in ipairs(self:getSchematicList()) do
+		if self:assertGetSchematic(name).dispatcher.trains[timetableID] then
+			return true
+		end
+	end
+	return false
 end
 
 ---Adds a track to the track list. The index is the track ID, converted to lowercase, e.g. "Eb_It2" -> "eb_it2".
@@ -169,7 +169,7 @@ end
 ---@param id string The track ID.
 ---@return Track
 function Objects:addTrack(id)
-    return self.tracks:set(id, Track(id))
+	return self.tracks:set(id, Track(id))
 end
 
 ---Adds a switch to the switch list. The index is the switch ID, converted to lowercase, e.g. "Eb_25ab" -> "eb_25ab".
@@ -177,7 +177,7 @@ end
 ---@param id string The switch ID.
 ---@return Switch
 function Objects:addSwitch(id)
-    return self.switches:set(id, Switch(id))
+	return self.switches:set(id, Switch(id))
 end
 
 ---Adds a semaphore to the semaphore list. The index is the semaphore ID, converted to lowercase, e.g. "Eb_A" -> "eb_a".
@@ -186,7 +186,7 @@ end
 ---@param data table The semaphore data.
 ---@return Semaphore
 function Objects:addSemaphore(id, data)
-    return self.semaphores:set(id, Semaphore(id, data))
+	return self.semaphores:set(id, Semaphore(id, data))
 end
 
 ---Returns a Schematic based on its simulation name (shortcut), or `nil` if it's not found.
@@ -333,14 +333,14 @@ end
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
 ---(see `ReturnTimetables:update()`). Called every second.
 function Objects:update()
-    self:updateRunArounds()
-    self:updateParkings()
-    self.wrongWayTrains:update()
-    self.lineTraffic:update()
-    self.entrySchedule:update()
-    self.trainLights:update()
-    self.circulations:update()
-    self.returnTimetables:update()
+	self:updateRunArounds()
+	self:updateParkings()
+	self.wrongWayTrains:update()
+	self.lineTraffic:update()
+	self.entrySchedule:update()
+	self.trainLights:update()
+	self.circulations:update()
+	self.returnTimetables:update()
 end
 
 ---Returns the parking of the train with the given timetable, if it is parked, or going there or back, see `Parking`.
