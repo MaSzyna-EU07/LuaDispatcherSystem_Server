@@ -63,7 +63,7 @@ function _Init(scenario, filename)
 	-- Create schematics and load their data.
 	_LoadSchematics()
 	-- The timetables and the circulations known ahead, once, as their trains are put on the tracks when the session starts.
-	_Obj.circulations:load(_Filename:sub(1, _Filename:len() - 5) .. ".json")
+	_Obj.circulations:load(filename)
 
 	_CreateLoopEvent("loop", _TryLoop, 1)
 	_API:eventCreate("onstart_lua", 0.1, 0, function()
@@ -107,7 +107,7 @@ end
 ---@param schematicID string? If specified, (re)loads only the specified schematics.
 function _LoadSchematics(schematicID)
 	-- Reload the file.
-	local projFilename = _Filename:sub(1, _Filename:len() - 5) .. ".json"
+	local projFilename = assert(_Filename, "The server has not been started")
 	local projText = _Recorder:onProjectFile(projFilename, _Utils.loadFile(projFilename))
 	local projData = projText and _Utils.decodeJson(projText, projFilename)
 	if projData then
@@ -174,7 +174,7 @@ function _LoadSchematic(data)
 end
 
 function _TryLoop()
-	local success, result = pcall(_Loop)
+	local success, result = xpcall(_Loop, SessionRecorder.addTraceback)
 	if not success then
 		_Log.write("LOOP FATAL ERROR: " .. tostring(result), Severity.ERROR)
 	end

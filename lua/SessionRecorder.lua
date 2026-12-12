@@ -11,6 +11,48 @@ local Class = require("lua.core.class")
 ---@overload fun(): SessionRecorder
 local SessionRecorder = Class:derive("SessionRecorder")
 
+---Returns the text of the given error with the place it has come from added, as the error is thrown again after the code which has caught it,
+---where that place is no longer known. Nothing is added to an error which has it already, e.g. one thrown again from a nested call.
+---Used as the handler of `xpcall`.
+---@param err any The error.
+---@return string
+function SessionRecorder.addTraceback(err)
+    local text = tostring(err)
+    if not debug or text:find("\nstack traceback:", 1, true) then
+        return text
+    end
+    return debug.traceback(text, 2)
+end
+
+---Calls the given function with the given arguments, and then the given one, also if the first one throws an error: the error is thrown
+---further then, with the place it has come from (see `SessionRecorder.addTraceback()`). Returns what the first function returns.
+---@param finally function The function called afterwards.
+---@param fn function The function.
+---@param ... any Its arguments.
+---@return any ...
+local function callThen(finally, fn, ...)
+    local results = {xpcall(fn, SessionRecorder.addTraceback, ...)}
+    finally()
+    if not results[1] then
+        error(results[2], 0)
+    end
+    return unpack(results, 2, table.maxn(results))
+end
+
+---Notes the given value under the given key of the given cache of the answers written, and returns whether it differs from the one noted
+---there before, i.e. whether it is to be written.
+---@param cache table The cache.
+---@param key any The key.
+---@param value any The value. `nil` cannot be told from a value not noted yet, so it is to be given as `false`.
+---@return boolean
+local function changed(cache, key, value)
+    if cache[key] == value then
+        return false
+    end
+    cache[key] = value
+    return true
+end
+
 ---Creates a session recorder.
 function SessionRecorder:new()
     ---How many calls into the code of the server are running now, see `:runAsServer()`.
@@ -50,13 +92,7 @@ end
 ---@return any ...
 function SessionRecorder:runAsServer(fn, ...)
     self.serverDepth = self.serverDepth + 1
-    -- The error is thrown again below, so the place it has come from is added to it here, while it is still known.
-    local results = {xpcall(fn, function(err) return debug and debug.traceback(tostring(err), 2) or err end, ...)}
-    self.serverDepth = self.serverDepth - 1
-    if not results[1] then
-        error(results[2], 0)
-    end
-    return unpack(results, 2, table.maxn(results))
+    return callThen(function() self.serverDepth = self.serverDepth - 1 end, fn, ...)
 end
 
 ---Runs the given function as the code of the scenery, e.g. the callbacks the scenery has set, which the server calls while it handles an event:
@@ -70,13 +106,10 @@ function SessionRecorder:runAsScenery(name, fn, ...)
     local serverDepth = self.serverDepth
     self.serverDepth = 0
     _Com:recordSceneryCallback(name)
-    local results = {pcall(fn, ...)}
-    _Com:recordSceneryCallbackEnd()
-    self.serverDepth = serverDepth
-    if not results[1] then
-        error(results[2], 0)
-    end
-    return unpack(results, 2, table.maxn(results))
+    return callThen(function()
+        _Com:recordSceneryCallbackEnd()
+        self.serverDepth = serverDepth
+    end, fn, ...)
 end
 
 ---Returns whether the code of the server is running now, see `:runAsServer()`.
@@ -95,19 +128,15 @@ end
 ---@return function
 function SessionRecorder:wrapEventHandler(name, handler)
     local fromScenery = not self:isServerRunning()
+    local function recordEnd()
+        _Com:recordSimEventEnd()
+    end
     return function(event, activator)
         _Com:recordSimEvent(name, activator, fromScenery)
-        local results
         if fromScenery then
-            results = {pcall(handler, event, activator)}
-        else
-            results = {pcall(self.runAsServer, self, handler, event, activator)}
+            return callThen(recordEnd, handler, event, activator)
         end
-        _Com:recordSimEventEnd()
-        if not results[1] then
-            error(results[2], 0)
-        end
-        return unpack(results, 2, table.maxn(results))
+        return callThen(recordEnd, self.runAsServer, self, handler, event, activator)
     end
 end
 
@@ -117,8 +146,8 @@ end
 ---@return boolean
 function SessionRecorder:onEventExists(name, exists)
     exists = exists and true or false
-    if self.eventsExisting[name] ~= exists then
-        self.eventsExisting[name] = exists
+    local isNew = changed(self.eventsExisting, name, exists)
+    if isNew then
         _Com:recordSimEventExists(name, exists)
     end
     return exists
@@ -129,8 +158,8 @@ end
 ---@param name string? The answer of the simulator.
 ---@return string?
 function SessionRecorder:onVehicleName(vehicle, name)
-    if self.vehicleNames[vehicle] ~= (name or false) then
-        self.vehicleNames[vehicle] = name or false
+    local isNew = changed(self.vehicleNames, vehicle, name or false)
+    if isNew then
         _Com:recordSimVehicleName(vehicle, name)
     end
     return name
@@ -142,9 +171,9 @@ end
 ---@param name string? The answer of the simulator.
 ---@return string?
 function SessionRecorder:onVehicleSceneryName(vehicle, name)
-    if name and self.vehicleSceneryNames[vehicle] ~= name then
-        self.vehicleSceneryNames[vehicle] = name
-        _Com:recordSimVehicleSceneryName(vehicle, name)
+    local isNew = name ~= nil and changed(self.vehicleSceneryNames, vehicle, name)
+    if isNew then
+        _Com:recordSimVehicleSceneryName(vehicle, assert(name))
     end
     return name
 end
@@ -155,9 +184,8 @@ end
 ---@param engineType string? The kind of drive, the answer of the simulator.
 ---@return number?, string?
 function SessionRecorder:onVehicleData(vehicle, length, engineType)
-    local text = string.format("%s\0%s", tostring(length), tostring(engineType))
-    if self.vehicleData[vehicle] ~= text then
-        self.vehicleData[vehicle] = text
+    local isNew = changed(self.vehicleData, vehicle, string.format("%s\0%s", tostring(length), tostring(engineType)))
+    if isNew then
         _Com:recordSimVehicleData(vehicle, length, engineType)
     end
     return length, engineType
@@ -173,9 +201,8 @@ end
 function SessionRecorder:onVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
     local couplers = self.vehicleCouplers[vehicle] or {}
     self.vehicleCouplers[vehicle] = couplers
-    local text = string.format("%s\0%s\0%s", tostring(other), tostring(otherEnd), tostring(couplings))
-    if couplers[vehicleEnd] ~= text then
-        couplers[vehicleEnd] = text
+    local isNew = changed(couplers, vehicleEnd, string.format("%s\0%s\0%s", tostring(other), tostring(otherEnd), tostring(couplings)))
+    if isNew then
         _Com:recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
     end
     return other, otherEnd, couplings
@@ -188,9 +215,8 @@ end
 ---@param occupied integer? The end of the cab its driver sits in.
 ---@return boolean, boolean, integer?
 function SessionRecorder:onVehicleCabs(vehicle, front, rear, occupied)
-    local text = string.format("%s\0%s\0%s", tostring(front), tostring(rear), tostring(occupied))
-    if self.vehicleCabs[vehicle] ~= text then
-        self.vehicleCabs[vehicle] = text
+    local isNew = changed(self.vehicleCabs, vehicle, string.format("%s\0%s\0%s", tostring(front), tostring(rear), tostring(occupied)))
+    if isNew then
         _Com:recordSimVehicleCabs(vehicle, front, rear, occupied)
     end
     return front, rear, occupied
@@ -204,8 +230,8 @@ end
 function SessionRecorder:onVehicleNextIsolated(vehicle, vehicleEnd, name)
     local ends = self.vehicleNextIsolated[vehicle] or {}
     self.vehicleNextIsolated[vehicle] = ends
-    if ends[vehicleEnd] ~= (name or false) then
-        ends[vehicleEnd] = name or false
+    local isNew = changed(ends, vehicleEnd, name or false)
+    if isNew then
         _Com:recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
     end
     return name
@@ -216,8 +242,8 @@ end
 ---@param length number? The answer of the simulator.
 ---@return number?
 function SessionRecorder:onIsolatedLength(name, length)
-    if self.isolatedLengths[name] ~= (length or false) then
-        self.isolatedLengths[name] = length or false
+    local isNew = changed(self.isolatedLengths, name, length or false)
+    if isNew then
         _Com:recordSimIsolatedLength(name, length)
     end
     return length
@@ -228,9 +254,8 @@ end
 ---@param values MemcellValues The answer of the simulator.
 ---@return MemcellValues
 function SessionRecorder:onMemcellValue(name, values)
-    local text = string.format("%s\0%s\0%s", tostring(values.str), tostring(values.num1), tostring(values.num2))
-    if self.memcellValues[name] ~= text then
-        self.memcellValues[name] = text
+    local isNew = changed(self.memcellValues, name, string.format("%s\0%s\0%s", tostring(values.str), tostring(values.num1), tostring(values.num2)))
+    if isNew then
         _Com:recordSimMemcellValue(name, values)
     end
     return values

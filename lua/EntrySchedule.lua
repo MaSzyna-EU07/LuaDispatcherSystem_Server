@@ -49,6 +49,9 @@ function EntrySchedule:new()
     ---The entries, in the order they have been planned.
     ---@type SceneryEntry[]
     self.entries = {}
+    ---Set when the command `spe` has not planned its entry: the trainset of that entry, which comes right after it, is not spawned either
+    ---(see `:takeTrainset()`).
+    self.trainsetRejected = false
 end
 
 ---Returns the tile of the end of the scenery of the given entry, or `nil` if it is gone, e.g. after the schematic has been changed.
@@ -203,6 +206,51 @@ function EntrySchedule:setTrainset(trainset)
     entry.time = EntrySchedule.getSpawnTime(timetable, entry.schematic, entry.exitID)
     entry.state = "planned"
     return entry
+end
+
+---Notes that the command `spe` has not planned its entry, so that its trainset, which comes right after it, is not spawned
+---(see `:takeTrainset()`).
+function EntrySchedule:rejectTrainset()
+    self.trainsetRejected = true
+end
+
+---Takes the trainset of the command `st` for the entry planned by the command `spe` right before it, if there is one (see `:setTrainset()`),
+---and tells the client whether the entry is planned. The trainset of an entry not planned is dropped (see `:rejectTrainset()`).
+---Returns whether the trainset has been taken or dropped, so that it is not spawned now.
+---@param trainset string The trainset.
+---@return boolean
+function EntrySchedule:takeTrainset(trainset)
+    if self.trainsetRejected then
+        self.trainsetRejected = false
+        _Log.write("[COMMUNICATION] The trainset of the entry not planned is not spawned", Severity.INFO)
+        return true
+    end
+    if not self:getPending() then
+        return false
+    end
+    local entry, problem = self:setTrainset(trainset)
+    if not entry then
+        self:dropPending()
+        _Com:notify(Message("entry.notPlanned", {problem = problem}), NotificationColor.RED)
+        return true
+    end
+    local message = Message("entry.planned", {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, time = entry.time:str()})
+    _Com:notify(message, NotificationColor.GREEN)
+    return true
+end
+
+---Executed before each command of the client: the trainset of an entry planned by the command `spe` comes right after it, as the command `st`.
+---Another command instead of it drops that entry, which is not planned without its trainset, and the client is told.
+---@param name string The name of the command.
+function EntrySchedule:onCommand(name)
+    if name == "st" then
+        return
+    end
+    self.trainsetRejected = false
+    local entry = self:dropPending()
+    if entry then
+        _Com:notify(Message("entry.trainsetMissing", {train = entry.timetableID}), NotificationColor.RED)
+    end
 end
 
 ---Forgets the entry planned last whose vehicles have not been given, as another command has come instead of its trainset.

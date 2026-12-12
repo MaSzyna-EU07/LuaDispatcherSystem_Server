@@ -3,6 +3,7 @@ local json = require("lua.core.json")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
+local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
 local Time = require("lua.core.Time")
@@ -283,20 +284,8 @@ local COM_COMMANDS = {
 		},
 		---@param trainset string The trainset entry to be parsed and spawned.
 		execute = function(com, trainset)
-			if com.entryRejected then
-				com.entryRejected = false
-				_Log.write("[COMMUNICATION] The trainset of the entry not planned is not spawned", Severity.INFO)
-				return
-			end
-			if _Obj.entrySchedule:getPending() then
-				local entry, problem = _Obj.entrySchedule:setTrainset(trainset)
-				if not entry then
-					_Obj.entrySchedule:dropPending()
-					com:notify(Message("entry.notPlanned", {problem = problem}), NotificationColor.RED)
-					return
-				end
-				local message = Message("entry.planned", {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, time = entry.time:str()})
-				com:notify(message, NotificationColor.GREEN)
+			local taken = _Obj.entrySchedule:takeTrainset(trainset)
+			if taken then
 				return
 			end
 			local placed = _API:spawnTrainset(trainset)
@@ -320,7 +309,7 @@ local COM_COMMANDS = {
 		execute = function(com, schematic, exitID, number, time, data)
 			local entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, time, data)
 			if not entry then
-				com.entryRejected = true
+				_Obj.entrySchedule:rejectTrainset()
 				com:notify(Message("entry.notPlannedOf", {train = number, problem = problem}), NotificationColor.RED)
 			end
 		end
@@ -387,6 +376,55 @@ local COM_COMMANDS = {
 -- Settings that should be changeable by the player!
 local COM_IO_INTERVAL = 0.25
 
+---The parsers of the parameters of the commands, by their types (see `CommandParameterManifest`): each one returns the value of the given
+---raw text, or `nil` if it is not valid. The ones of the objects throw an error if the object does not exist.
+---@type table<string, fun(raw: string, manifest: CommandParameterManifest): any?>
+local PARAMETER_PARSERS = {
+	string = function(raw) return raw end,
+	number = function(raw) return tonumber(raw) end,
+	integer = function(raw)
+		local n = tonumber(raw)
+		return n and math.floor(n)
+	end,
+	speed = function(raw) return Protocol.Command.decodeSpeed(raw) end,
+	-- The next speed, or the next semaphore.
+	next = function(raw)
+		local next = Protocol.Command.decodeNext(raw)
+		if type(next) == "string" then
+			return _Obj:assertGetSemaphore(next)
+		end
+		return next
+	end,
+	switchState = function(raw) return Protocol.Command.decodeSwitchState(raw) end,
+	pathMode = function(raw) return Protocol.Command.decodePathMode(raw) end,
+	blockadeDirection = function(raw) return Protocol.Command.decodeBlockadeDirection(raw) end,
+	enum = function(raw, manifest) return manifest.values[raw] end,
+	json = function(raw)
+		local success, data = pcall(json.decode, raw)
+		return success and data or nil
+	end,
+	track = function(raw) return _Obj:assertGetTrack(raw) end,
+	switch = function(raw) return _Obj:assertGetSwitch(raw) end,
+	semaphore = function(raw) return _Obj:assertGetSemaphore(raw) end,
+	schematic = function(raw) return _Obj:assertGetSchematic(raw) end,
+	blockade = function(raw) return _Obj:assertGetBlockade(raw) end,
+}
+
+---The opcodes which register the objects of each kind in the log file, keyed as `Communication.ids`. The objects of the kinds `adHoc`
+---are registered when they are first sent, as the server does not know them all ahead, e.g. the vehicles. The other ones must have been
+---registered by their `init*` function before they are sent.
+---@type table<string, {op: integer, adHoc: boolean?}>
+local ID_KINDS = {
+	schematics = {op = Protocol.Op.INIT_SCHEMATIC},
+	tracks = {op = Protocol.Op.INIT_TRACK},
+	switches = {op = Protocol.Op.INIT_SWITCH},
+	semaphores = {op = Protocol.Op.INIT_SEMAPHORE},
+	blockades = {op = Protocol.Op.INIT_BLOCKADE},
+	vehicles = {op = Protocol.Op.INIT_VEHICLE, adHoc = true},
+	timetables = {op = Protocol.Op.INIT_TIMETABLE, adHoc = true},
+	events = {op = Protocol.Op.INIT_SIM_EVENT, adHoc = true},
+}
+
 ---Creates the communication, with no log file started yet (see `:init()`).
 function Communication:new()
 	---The commands of the last read which wait for the next one, as they came after a command which has spawned a trainset that the simulator
@@ -396,8 +434,6 @@ function Communication:new()
 	---Set by a command which has spawned a trainset that the simulator places only later: the commands after it wait for the next read,
 	---e.g. a timetable for that train, which needs the train on its track.
 	self.spawnPending = false
-	---Set by the command `spe` which has not planned its entry: the trainset of that entry, which comes right after it, is not spawned either.
-	self.entryRejected = false
 	---The log file of the session, which this communication writes the messages to, see `LogFileWriter`.
 	self.logFile = LogFileWriter()
 	---The command file, which this communication reads the commands of the client from, see `CommandFileReader`.
@@ -411,6 +447,8 @@ function Communication:new()
 	---The consist and the length last written for each train, as one text, keyed by its timetable ID, see `Communication:setTrainConsist()`.
 	---@type table<string, string>
 	self.trainConsists = {}
+	---How many objects of each kind have been registered, keyed as `ids`: the ID of the next one is one more.
+	---@type table<string, integer>
 	self.counters = {}
 	---Whether the log file has been started (see `Communication:init()`). The inputs and the outputs of the simulator are written only after that,
 	---as nothing may come before the header.
@@ -494,7 +532,7 @@ function Communication:doCommands(commands)
 	for i, line in ipairs(lines) do
 		local success, result = pcall(function() self:doCommand(line) end)
 		if not success then
-			_Log.write("[COMMUNICATION] Error executing command `" .. line .. "`: " .. result, Severity.ERROR)
+			self:notify(Message("command.invalid", {command = line, problem = tostring(result)}), NotificationColor.RED)
 		end
 		if self.spawnPending then
 			self.spawnPending = false
@@ -525,16 +563,7 @@ function Communication:doCommand(command)
 		error("Unrecognized command: " .. tostring(name), 0)
 	end
 	local parameters = self:parseParameters(name, operands)
-	-- Only the command right after a rejected `spe` is its trainset.
-	if name ~= "st" then
-		self.entryRejected = false
-	end
-	-- The trainset of a train coming in comes right after the command `spe`: without it, the entry is not planned.
-	if name ~= "st" and _Obj.entrySchedule:getPending() then
-		local entry = assert(_Obj.entrySchedule:dropPending())
-		local message = Message("entry.trainsetMissing", {train = entry.timetableID})
-		self:notify(message, NotificationColor.RED)
-	end
+	_Obj.entrySchedule:onCommand(name)
 	manifest.execute(self, unpack(parameters, 1, #manifest.parameters))
 end
 
@@ -573,53 +602,15 @@ function Communication:parseParameters(name, operands)
 	return parameters
 end
 
----Parses a command parameter.
+---Parses a command parameter, see `PARAMETER_PARSERS`.
 ---Returns `nil` if the raw value is not valid for this parameter.
 ---Object parameters (tracks, semaphores, etc.) throw an error if the object does not exist.
 ---@param manifest CommandParameterManifest The parameter manifest.
 ---@param raw string The raw string to be parsed.
 ---@return any?
 function Communication:parseParameter(manifest, raw)
-	if manifest.type == "string" then
-		return raw
-	elseif manifest.type == "number" then
-		return tonumber(raw)
-	elseif manifest.type == "integer" then
-		local n = tonumber(raw)
-		return n and math.floor(n)
-	elseif manifest.type == "speed" then
-		return Protocol.Command.decodeSpeed(raw)
-	elseif manifest.type == "next" then
-		-- The next speed, or the next semaphore.
-		local next = Protocol.Command.decodeNext(raw)
-		if type(next) == "string" then
-			return _Obj:assertGetSemaphore(next)
-		end
-		return next
-	elseif manifest.type == "switchState" then
-		return Protocol.Command.decodeSwitchState(raw)
-	elseif manifest.type == "pathMode" then
-		return Protocol.Command.decodePathMode(raw)
-	elseif manifest.type == "blockadeDirection" then
-		return Protocol.Command.decodeBlockadeDirection(raw)
-	elseif manifest.type == "enum" then
-		return manifest.values[raw]
-	elseif manifest.type == "json" then
-		local success, data = pcall(json.decode, raw)
-		if success then
-			return data
-		end
-	elseif manifest.type == "track" then
-		return _Obj:assertGetTrack(raw)
-	elseif manifest.type == "switch" then
-		return _Obj:assertGetSwitch(raw)
-	elseif manifest.type == "semaphore" then
-		return _Obj:assertGetSemaphore(raw)
-	elseif manifest.type == "schematic" then
-		return _Obj:assertGetSchematic(raw)
-	elseif manifest.type == "blockade" then
-		return _Obj:assertGetBlockade(raw)
-	end
+	local parser = assert(PARAMETER_PARSERS[manifest.type], string.format("Unknown parameter type `%s`", tostring(manifest.type)))
+	return parser(raw, manifest)
 end
 
 ---Returns the usage of the given command, for example `s <semaphore> <speed> [next] [w24]`.
@@ -635,71 +626,116 @@ function Communication:getCommandUsage(name)
 	return usage
 end
 
----Converts a string object ID of the provided type into a list of two bytes.
----@param idTable ComIDTable The ID table for the desired object type.
----@param id string? The string object ID of that type. If not present, a null identifier `{0x00, 0x00}` will be returned.
----@return [integer, integer]
-function Communication:getObjID(idTable, id)
-	if not id or not idTable[id] then
-		if id then
-			_Log.write("[COMMUNICATION] Tried to access a nonexistent ID: " .. tostring(id), Severity.ERROR)
+---A part of a message to the log file (see `Communication:sendMessage()`): bytes, or a text, sent with its null terminator.
+---@alias ComMessagePart integer[]|string
+
+---Sends a message to the log file: its opcode, and then its parts in order.
+---The IDs of the objects in it are to be found (see `:getID()`) before it is sent, as finding one may register its object first.
+---@param op integer The opcode, see `Protocol.Op`.
+---@param parts ComMessagePart[]? The parts.
+function Communication:sendMessage(op, parts)
+	self:sendBytes({op})
+	for i, part in ipairs(parts or {}) do
+		if type(part) == "string" then
+			self:sendText(part)
+		else
+			self:sendBytes(part)
 		end
-		return {0, 0}
 	end
-	return Protocol.intToBytes(idTable[id].id, 2)
 end
 
----Registers a new object into the integer object table, used for the binary communication file.
----Sends an appropriate object registration function.
----@param typeByte integer The command opcode responsible for registering this type of object. Must match the client to recognize a new object and properly match integer IDs with string IDs.
----@param idTable ComIDTable The ID table for the desired object type.
----@param counter string The object counter ID. Each object type has its own object index namespace. Indices have 2 bytes, so they can fit a total of 65,535 objects of any type.
+---Writes an input or an output of the simulator to the log file, as `:sendMessage()`, but only once the log file has been started
+---(see `Communication.initialized`), as nothing may come before its header. A recorder which finds the IDs of objects (see `:getID()`)
+---checks that itself before finding them, as an object would be registered before the header.
+---@param op integer The opcode, see `Protocol.Op`.
+---@param parts ComMessagePart[]? The parts.
+function Communication:record(op, parts)
+	if self.initialized then
+		self:sendMessage(op, parts)
+	end
+end
+
+---Returns the number of the object of the given kind with the given name in the log file, or `nil` if it is not registered.
+---An object of a kind registered when it is first sent (see `ID_KINDS`) is registered first, if needed.
+---@param kind string The kind, a key of `Communication.ids`, e.g. `"tracks"`.
+---@param name string The name of the object.
+---@return integer?
+function Communication:getNumber(kind, name)
+	if not self.ids[kind][name] and ID_KINDS[kind].adHoc then
+		self:initObject(kind, name)
+	end
+	local object = self.ids[kind][name]
+	return object and object.id
+end
+
+---Returns the two bytes of the ID of the object of the given kind with the given name (see `:getNumber()`), or `Protocol.NO_ID` for no object.
+---An object which must have been registered and is not is logged as an error, and sent as no object.
+---@param kind string The kind, a key of `Communication.ids`, e.g. `"tracks"`.
+---@param name string? The name of the object, or `nil` for none.
+---@return integer[]
+function Communication:getID(kind, name)
+	if not name then
+		return Protocol.NO_ID
+	end
+	local number = self:getNumber(kind, name)
+	if not number then
+		_Log.write("[COMMUNICATION] Tried to access a nonexistent ID: " .. tostring(name), Severity.ERROR)
+		return Protocol.NO_ID
+	end
+	return Protocol.intToBytes(number, 2)
+end
+
+---Registers a new object of the given kind in the log file: it gets the next number of its kind, and the client is told its name.
+---Each kind has its own numbers, of 2 bytes, so that there can be 65,535 objects of each kind.
+---@param kind string The kind, a key of `Communication.ids`, e.g. `"tracks"`.
 ---@param name string The object name to be registered.
-function Communication:initObject(typeByte, idTable, counter, name)
-	self.counters[counter] = (self.counters[counter] or 0) + 1
-	idTable[name] = {id = self.counters[counter]}
-	self:sendBytes({typeByte})
-	self:sendText(name)
+---@param parts ComMessagePart[]? What is sent after the name, e.g. the type of a semaphore.
+function Communication:initObject(kind, name, parts)
+	self.counters[kind] = (self.counters[kind] or 0) + 1
+	self.ids[kind][name] = {id = self.counters[kind]}
+	local message = {name}
+	for i, part in ipairs(parts or {}) do
+		table.insert(message, part)
+	end
+	self:sendMessage(ID_KINDS[kind].op, message)
 end
 
 function Communication:initSchematic(name)
-	self:initObject(Protocol.Op.INIT_SCHEMATIC, self.ids.schematics, "schematic", name)
+	self:initObject("schematics", name)
 end
 
 function Communication:initTrack(name)
-	self:initObject(Protocol.Op.INIT_TRACK, self.ids.tracks, "track", name)
+	self:initObject("tracks", name)
 end
 
 function Communication:initSwitch(name)
-	self:initObject(Protocol.Op.INIT_SWITCH, self.ids.switches, "switch", name)
+	self:initObject("switches", name)
 end
 
+---Registers a semaphore of the given type.
+---@param name string The semaphore ID.
+---@param type SemaphoreType The type.
 function Communication:initSemaphore(name, type)
-	self:initObject(Protocol.Op.INIT_SEMAPHORE, self.ids.semaphores, "semaphore", name)
-	self:sendBytes({type})
+	self:initObject("semaphores", name, {{Protocol.encodeEnum(SemaphoreType, type)}})
 end
 
 function Communication:initBlockade(name)
-	self:initObject(Protocol.Op.INIT_BLOCKADE, self.ids.blockades, "blockade", name)
+	self:initObject("blockades", name)
 end
 
 function Communication:initVehicle(name)
-	self:initObject(Protocol.Op.INIT_VEHICLE, self.ids.vehicles, "vehicle", name)
+	self:initObject("vehicles", name)
 end
 
 ---Registers a timetable by its name (train number), unless it has already been registered.
 ---A timetable which is issued again under the same name keeps its ID.
 ---@param name string The timetable name, e.g. `"ROJ55101"`.
 function Communication:initTimetable(name)
-	if not self.ids.timetables[name] then
-		self:initObject(Protocol.Op.INIT_TIMETABLE, self.ids.timetables, "timetable", name)
-	end
+	self:getNumber("timetables", name)
 end
 
 function Communication:setTrack(id, occupied, reserved)
-	self:sendBytes({Protocol.Op.SET_TRACK})
-	self:sendBytes(self:getObjID(self.ids.tracks, id))
-	self:sendBytes({Protocol.encodeTrackState(occupied, reserved)})
+	self:sendMessage(Protocol.Op.SET_TRACK, {self:getID("tracks", id), {Protocol.encodeTrackState(occupied, reserved)}})
 end
 
 ---Sends the switch state. See `Protocol.encodeSwitchState()`.
@@ -707,9 +743,7 @@ end
 ---@param state boolean `true` for "+", `false` for "-".
 ---@param forced boolean Whether the switch is forced ("rozprucie").
 function Communication:setSwitch(id, state, forced)
-	self:sendBytes({Protocol.Op.SET_SWITCH})
-	self:sendBytes(self:getObjID(self.ids.switches, id))
-	self:sendBytes({Protocol.encodeSwitchState(state, forced)})
+	self:sendMessage(Protocol.Op.SET_SWITCH, {self:getID("switches", id), {Protocol.encodeSwitchState(state, forced)}})
 end
 
 ---Sends the state of a semaphore: its displayed speed and next speed, and its image.
@@ -718,11 +752,8 @@ end
 ---@param nextSpeed integer? The displayed speed on the next semaphore.
 ---@param image string The image.
 function Communication:setSemaphore(id, speed, nextSpeed, image)
-	self:sendBytes({Protocol.Op.SET_SEMAPHORE})
-	self:sendBytes(self:getObjID(self.ids.semaphores, id))
-	self:sendBytes({Protocol.encodeSpeed(speed), Protocol.encodeSpeed(nextSpeed)})
 	local imageByte = assert(Protocol.IMAGES[image], string.format("Semaphore %s: no image %s in the protocol", id, tostring(image)))
-	self:sendBytes({imageByte})
+	self:sendMessage(Protocol.Op.SET_SEMAPHORE, {self:getID("semaphores", id), {Protocol.encodeSpeed(speed), Protocol.encodeSpeed(nextSpeed), imageByte}})
 end
 
 ---Sends the signs a semaphore shows besides its image to the client, see `Protocol.encodeSemaphoreSigns()`.
@@ -730,64 +761,51 @@ end
 ---@param w24 boolean Whether it shows W24.
 ---@param w26 boolean? The tracks its W26 shows: `true` for the suburban ones, `false` for the long-distance ones, `nil` when it is off.
 function Communication:setSemaphoreSigns(id, w24, w26)
-	self:sendBytes({Protocol.Op.SET_SEMAPHORE_SIGNS})
-	self:sendBytes(self:getObjID(self.ids.semaphores, id))
-	self:sendBytes({Protocol.encodeSemaphoreSigns(w24, w26)})
+	self:sendMessage(Protocol.Op.SET_SEMAPHORE_SIGNS, {self:getID("semaphores", id), {Protocol.encodeSemaphoreSigns(w24, w26)}})
 end
 
+---Sends the direction of a blockade.
+---@param id string The blockade ID.
+---@param direction BlockadeDirection The direction.
 function Communication:setBlockade(id, direction)
-	self:sendBytes({Protocol.Op.SET_BLOCKADE})
-	self:sendBytes(self:getObjID(self.ids.blockades, id))
-	self:sendBytes({direction})
+	self:sendMessage(Protocol.Op.SET_BLOCKADE, {self:getID("blockades", id), {Protocol.encodeEnum(BlockadeDirection, direction)}})
 end
 
 ---Sends the trains admitted onto the closed track of a blockade, see `LineTraffic:setAdmitted()`.
 ---@param id string The blockade ID.
 ---@param timetableIDs string[] The timetable IDs of the trains, in alphabetical order.
 function Communication:setBlockadeAdmitted(id, timetableIDs)
-	self:sendBytes({Protocol.Op.SET_BLOCKADE_ADMITTED})
-	self:sendBytes(self:getObjID(self.ids.blockades, id))
-	self:sendText(table.concat(timetableIDs, ","))
+	self:sendMessage(Protocol.Op.SET_BLOCKADE_ADMITTED, {self:getID("blockades", id), table.concat(timetableIDs, ",")})
 end
 
 ---Sends the trains waiting to go onto a blockade, and why, see `LineTraffic:sendQueues()`.
 ---@param id string The blockade ID.
 ---@param text string The trains, see `Protocol.encodeLineQueue()`.
 function Communication:setBlockadeQueue(id, text)
-	self:sendBytes({Protocol.Op.SET_BLOCKADE_QUEUE})
-	self:sendBytes(self:getObjID(self.ids.blockades, id))
-	self:sendText(text)
+	self:sendMessage(Protocol.Op.SET_BLOCKADE_QUEUE, {self:getID("blockades", id), text})
 end
 
 ---Sends whether the track of a blockade is closed, see `Blockade:setClosed()`.
 ---@param id string The blockade ID.
 ---@param closed boolean Whether the track is closed.
 function Communication:setBlockadeClosed(id, closed)
-	self:sendBytes({Protocol.Op.SET_BLOCKADE_CLOSED})
-	self:sendBytes(self:getObjID(self.ids.blockades, id))
-	self:sendBytes({closed and 1 or 0})
+	self:sendMessage(Protocol.Op.SET_BLOCKADE_CLOSED, {self:getID("blockades", id), {Protocol.encodeFlag(closed)}})
 end
 
 function Communication:setTrackReservation(id, semaphoreID)
-	self:sendBytes({Protocol.Op.SET_TRACK_RESERVATION})
-	self:sendBytes(self:getObjID(self.ids.tracks, id))
-	self:sendBytes(self:getObjID(self.ids.semaphores, semaphoreID))
+	self:sendMessage(Protocol.Op.SET_TRACK_RESERVATION, {self:getID("tracks", id), self:getID("semaphores", semaphoreID)})
 end
 
+---Sends that a vehicle has entered a track. The vehicle is registered first, if needed.
+---@param id string The track ID.
+---@param vehicleID string The vehicle ID.
 function Communication:incTrackVehicle(id, vehicleID)
-	-- Register the vehicle ad-hoc when not registered yet.
-	if not self.ids.vehicles[vehicleID] then
-		self:initVehicle(vehicleID)
-	end
-	self:sendBytes({Protocol.Op.INC_TRACK_VEHICLE})
-	self:sendBytes(self:getObjID(self.ids.tracks, id))
-	self:sendBytes(self:getObjID(self.ids.vehicles, vehicleID))
+	local vehicle = self:getID("vehicles", vehicleID)
+	self:sendMessage(Protocol.Op.INC_TRACK_VEHICLE, {self:getID("tracks", id), vehicle})
 end
 
 function Communication:decTrackVehicle(id, vehicleID)
-	self:sendBytes({Protocol.Op.DEC_TRACK_VEHICLE})
-	self:sendBytes(self:getObjID(self.ids.tracks, id))
-	self:sendBytes(self:getObjID(self.ids.vehicles, vehicleID))
+	self:sendMessage(Protocol.Op.DEC_TRACK_VEHICLE, {self:getID("tracks", id), self:getID("vehicles", vehicleID)})
 end
 
 ---Converts a time into a list of three bytes, see `Protocol.encodeTime()`. A time which does not fit is logged and sent as no time.
@@ -809,13 +827,10 @@ end
 ---@param line string? The train line.
 ---@param stopCount integer The number of stops in this timetable.
 function Communication:setTimetable(id, category, name, line, stopCount)
-	self:initTimetable(id)
-	self:sendBytes({Protocol.Op.SET_TIMETABLE})
-	self:sendBytes(self:getObjID(self.ids.timetables, id))
-	self:sendText(Protocol.encodeOptionalText(category))
-	self:sendText(Protocol.encodeOptionalText(name))
-	self:sendText(Protocol.encodeOptionalText(line))
-	self:sendBytes({stopCount})
+	local timetable = self:getID("timetables", id)
+	self:sendMessage(Protocol.Op.SET_TIMETABLE, {
+		timetable, Protocol.encodeOptionalText(category), Protocol.encodeOptionalText(name), Protocol.encodeOptionalText(line), {stopCount},
+	})
 end
 
 ---Sends the planned data of a single timetable stop.
@@ -823,16 +838,11 @@ end
 ---@param index integer The stop index, starting from 1.
 ---@param entry TimetableEntry The stop data.
 function Communication:setTimetableStop(id, index, entry)
-	self:sendBytes({Protocol.Op.SET_TIMETABLE_STOP})
-	self:sendBytes(self:getObjID(self.ids.timetables, id))
-	self:sendBytes({index})
-	self:sendText(entry.name)
-	self:sendText(Protocol.encodeOptionalText(entry.track))
-	self:sendBytes(self:timeToBytes(entry.arrival))
-	self:sendBytes(self:timeToBytes(entry.departure))
-	self:sendBytes({Protocol.encodeOptionalByte(entry.speed)})
-	self:sendText(Protocol.encodeOptionalText(entry.km and tostring(entry.km)))
-	self:sendBytes({Protocol.encodeOptionalByte(entry.tracks)})
+	self:sendMessage(Protocol.Op.SET_TIMETABLE_STOP, {
+		self:getID("timetables", id), {index}, entry.name, Protocol.encodeOptionalText(entry.track),
+		self:timeToBytes(entry.arrival), self:timeToBytes(entry.departure), {Protocol.encodeOptionalByte(entry.speed)},
+		Protocol.encodeOptionalText(entry.km and tostring(entry.km)), {Protocol.encodeOptionalByte(entry.tracks)},
+	})
 end
 
 ---Sends the actual arrival and departure times of a single timetable stop.
@@ -841,20 +851,14 @@ end
 ---@param arrivalAct Time? The actual arrival time, if the train has arrived.
 ---@param departureAct Time? The actual departure time, if the train has departed.
 function Communication:setTimetableStopProgress(id, index, arrivalAct, departureAct)
-	self:sendBytes({Protocol.Op.SET_TIMETABLE_STOP_PROGRESS})
-	self:sendBytes(self:getObjID(self.ids.timetables, id))
-	self:sendBytes({index})
-	self:sendBytes(self:timeToBytes(arrivalAct))
-	self:sendBytes(self:timeToBytes(departureAct))
+	self:sendMessage(Protocol.Op.SET_TIMETABLE_STOP_PROGRESS, {self:getID("timetables", id), {index}, self:timeToBytes(arrivalAct), self:timeToBytes(departureAct)})
 end
 
 ---Sends the index of the stop the train is currently at or heading to.
 ---@param id string The timetable name (train number).
 ---@param index integer The stop index, starting from 1.
 function Communication:setTimetableCurrentStop(id, index)
-	self:sendBytes({Protocol.Op.SET_TIMETABLE_CURRENT_STOP})
-	self:sendBytes(self:getObjID(self.ids.timetables, id))
-	self:sendBytes({index})
+	self:sendMessage(Protocol.Op.SET_TIMETABLE_CURRENT_STOP, {self:getID("timetables", id), {index}})
 end
 
 ---Tells the client which timetable the given vehicle has. Only sent when it changes.
@@ -866,22 +870,17 @@ function Communication:setVehicleTimetable(vehicleID, timetableID)
 		return
 	end
 	self.vehicleTimetables[vehicleID] = timetableID or false
-	if timetableID then
-		self:initTimetable(timetableID)
-	end
-	self:sendBytes({Protocol.Op.SET_VEHICLE_TIMETABLE})
-	self:sendBytes(self:getObjID(self.ids.vehicles, vehicleID))
-	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
+	local timetable = self:getID("timetables", timetableID)
+	self:sendMessage(Protocol.Op.SET_VEHICLE_TIMETABLE, {self:getID("vehicles", vehicleID), timetable})
 end
 
 ---Marks the passing of a tick of the main loop, once per second.
 function Communication:nextTick()
-	self:sendBytes({Protocol.Op.NEXT_TICK})
+	self:sendMessage(Protocol.Op.NEXT_TICK)
 end
 
 function Communication:print(message)
-	self:sendBytes({Protocol.Op.PRINT})
-	self:sendText(message)
+	self:sendMessage(Protocol.Op.PRINT, {message})
 end
 
 ---Shows the given message in the client, in the given color: in Polish if it is a `Message`, and writes it to the log in English, once,
@@ -890,69 +889,44 @@ end
 ---@param color NotificationColor? The color, green by default.
 ---@param severity LogSeverity? The severity it is logged with: by default an error for a red one, and an information otherwise.
 function Communication:notify(message, color, severity)
-	self:sendBytes({Protocol.Op.NOTIFY})
-	self:sendBytes({Protocol.encodeNotificationColor(color or NotificationColor.GREEN)})
 	-- The client is told in Polish, and the log is in English (see `Message`).
-	self:sendText(Message.toText(message, "pl"))
+	self:sendMessage(Protocol.Op.NOTIFY, {{Protocol.encodeNotificationColor(color or NotificationColor.GREEN)}, Message.toText(message, "pl")})
 	_Log.write("[COMMUNICATION] Notification: " .. tostring(message), severity or (color == NotificationColor.RED and Severity.ERROR or Severity.INFO))
 end
 
 function Communication:highlightTile(schematicID, x, y, type)
-	self:sendBytes({Protocol.Op.HIGHLIGHT_TILE})
-	self:sendBytes(self:getObjID(self.ids.schematics, schematicID))
-	self:sendBytes({x, y, type})
+	self:sendMessage(Protocol.Op.HIGHLIGHT_TILE, {self:getID("schematics", schematicID), {x, y, type}})
 end
 
 ---Sends the seed of the random decisions of the session (see `_Random`).
 ---@param seed integer The seed.
 function Communication:setRandomSeed(seed)
-	self:sendBytes({Protocol.Op.SET_RANDOM_SEED})
-	self:sendText(tostring(seed))
+	self:sendMessage(Protocol.Op.SET_RANDOM_SEED, {tostring(seed)})
 end
 
 ---Sends the simulation time, when it changes.
 ---@param time Time The time.
 function Communication:setSimTime(time)
-	self:sendBytes({Protocol.Op.SET_SIM_TIME})
-	self:sendBytes(self:timeToBytes(time))
+	self:sendMessage(Protocol.Op.SET_SIM_TIME, {self:timeToBytes(time)})
 end
 
 --------------------------------------------------------------------------------------------
 -- The inputs and the outputs of the simulator, to replay a session (see `Protocol` and `API`).
 
----Returns the ID of the given event, registering it first if needed.
----@param name string The event name.
----@return [integer, integer]
----@private
-function Communication:getEventID(name)
-	if not self.ids.events[name] then
-		self:initObject(Protocol.Op.INIT_SIM_EVENT, self.ids.events, "event", name)
-	end
-	return self:getObjID(self.ids.events, name)
-end
-
----Returns the ID of the given vehicle, registering it first if needed, or a null ID for no vehicle.
+---Returns the ID of the given vehicle, registering it first if needed, or `Protocol.NO_ID` for no vehicle, see `:getID()`.
 ---@param vehicle TDynamicObject*? The vehicle.
----@return [integer, integer]
+---@return integer[]
 ---@private
 function Communication:getVehicleID(vehicle)
-	if not vehicle then
-		return {0, 0}
-	end
-	local name = tostring(vehicle)
-	if not self.ids.vehicles[name] then
-		self:initVehicle(name)
-	end
-	return self:getObjID(self.ids.vehicles, name)
+	return self:getID("vehicles", vehicle and tostring(vehicle))
 end
 
----Writes the given values of a memory cell or of a command for a vehicle: the text and the two numbers, each one if present.
+---Returns the parts of the given values of a memory cell or of a command for a vehicle: the text and the two numbers, each one if present.
 ---@param values MemcellValues The values.
+---@return ComMessagePart[]
 ---@private
-function Communication:sendValues(values)
-	self:sendText(Protocol.encodeOptionalText(values.str))
-	self:sendText(Protocol.encodeOptionalNumber(values.num1))
-	self:sendText(Protocol.encodeOptionalNumber(values.num2))
+function Communication.getValueParts(values)
+	return {Protocol.encodeOptionalText(values.str), Protocol.encodeOptionalNumber(values.num1), Protocol.encodeOptionalNumber(values.num2)}
 end
 
 ---Writes that an event has called the server, before it is handled.
@@ -961,56 +935,43 @@ end
 ---@param fromScenery boolean Whether the event has been created by the code of the scenery, not of the server.
 function Communication:recordSimEvent(name, activator, fromScenery)
 	if not self.initialized then return end
-	local eventID, vehicleID = self:getEventID(name), self:getVehicleID(activator)
-	self:sendBytes({Protocol.Op.SIM_EVENT})
-	self:sendBytes(eventID)
-	self:sendBytes(vehicleID)
-	self:sendBytes({fromScenery and 1 or 0})
+	local eventID, vehicleID = self:getID("events", name), self:getVehicleID(activator)
+	self:sendMessage(Protocol.Op.SIM_EVENT, {eventID, vehicleID, {Protocol.encodeFlag(fromScenery)}})
 end
 
 ---Writes that the handling of the last event which has called the server (see `self:recordSimEvent()`) has ended.
 function Communication:recordSimEventEnd()
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SIM_EVENT_END})
+	self:record(Protocol.Op.SIM_EVENT_END)
 end
 
 ---Writes the project file the server has loaded.
 ---@param path string The path to the project file.
 ---@param contents string? Its contents, or `nil` if it could not be read.
 function Communication:recordSimProjectFile(path, contents)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SIM_PROJECT_FILE})
-	self:sendText(path)
-	self:sendText(Protocol.encodeOptionalText(contents))
+	self:record(Protocol.Op.SIM_PROJECT_FILE, {path, Protocol.encodeOptionalText(contents)})
 end
 
 ---Writes that the server calls the callbacks of the given name which the code of the scenery has set, and so the code of the scenery runs
 ---until `self:recordSceneryCallbackEnd()`.
 ---@param name string The callback name.
 function Communication:recordSceneryCallback(name)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SCENERY_CALLBACK})
-	self:sendText(name)
+	self:record(Protocol.Op.SCENERY_CALLBACK, {name})
 end
 
 ---Writes that the callbacks of the code of the scenery (see `self:recordSceneryCallback()`) have ended.
 function Communication:recordSceneryCallbackEnd()
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SCENERY_CALLBACK_END})
+	self:record(Protocol.Op.SCENERY_CALLBACK_END)
 end
 
 ---Writes that the code of the scenery goes on after it has started the server, until the next event.
 function Communication:recordSceneryScriptResumed()
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SCENERY_SCRIPT_RESUMED})
+	self:record(Protocol.Op.SCENERY_SCRIPT_RESUMED)
 end
 
 ---Writes a command which is executed.
 ---@param command string The command.
 function Communication:recordClientCommand(command)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.CLIENT_COMMAND})
-	self:sendText(command)
+	self:record(Protocol.Op.CLIENT_COMMAND, {command})
 end
 
 ---Writes the timetable name the simulator has given for a vehicle, when it differs from the last one written.
@@ -1019,9 +980,7 @@ end
 function Communication:recordSimVehicleName(vehicle, name)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_NAME})
-	self:sendBytes(vehicleID)
-	self:sendText(Protocol.encodeOptionalText(name))
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_NAME, {vehicleID, Protocol.encodeOptionalText(name)})
 end
 
 ---Writes the name in the scenery the simulator has given for a vehicle, see `SessionRecorder:onVehicleSceneryName()`.
@@ -1030,9 +989,7 @@ end
 function Communication:recordSimVehicleSceneryName(vehicle, name)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_SCENERY_NAME})
-	self:sendBytes(vehicleID)
-	self:sendText(name)
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_SCENERY_NAME, {vehicleID, name})
 end
 
 ---Writes the length and the kind of drive the simulator has given for a vehicle, see `SessionRecorder:onVehicleData()`.
@@ -1042,10 +999,7 @@ end
 function Communication:recordSimVehicleData(vehicle, length, engineType)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_DATA})
-	self:sendBytes(vehicleID)
-	self:sendText(Protocol.encodeOptionalNumber(length))
-	self:sendText(Protocol.encodeOptionalText(engineType))
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_DATA, {vehicleID, Protocol.encodeOptionalNumber(length), Protocol.encodeOptionalText(engineType)})
 end
 
 ---Writes what the simulator has said to stand at an end of a vehicle, see `SessionRecorder:onVehicleCoupler()`.
@@ -1057,12 +1011,7 @@ end
 function Communication:recordSimVehicleCoupler(vehicle, vehicleEnd, other, otherEnd, couplings)
 	if not self.initialized then return end
 	local vehicleID, otherID = self:getVehicleID(vehicle), self:getVehicleID(other)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_COUPLER})
-	self:sendBytes(vehicleID)
-	self:sendBytes({vehicleEnd})
-	self:sendBytes(otherID)
-	self:sendBytes({otherEnd or 0})
-	self:sendText(Protocol.encodeOptionalNumber(couplings))
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_COUPLER, {vehicleID, {vehicleEnd}, otherID, {otherEnd or 0}, Protocol.encodeOptionalNumber(couplings)})
 end
 
 ---Writes the cabs the simulator has given for a vehicle, see `SessionRecorder:onVehicleCabs()`: a byte of the cabs (bit 1 the front one,
@@ -1074,9 +1023,7 @@ end
 function Communication:recordSimVehicleCabs(vehicle, front, rear, occupied)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_CABS})
-	self:sendBytes(vehicleID)
-	self:sendBytes({(front and 1 or 0) + (rear and 2 or 0), occupied and occupied + 1 or 0})
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_CABS, {vehicleID, {Protocol.encodeFlag(front) + 2 * Protocol.encodeFlag(rear), occupied and occupied + 1 or 0}})
 end
 
 ---Writes the isolated circuit the simulator has said to be past an end of a vehicle, see `SessionRecorder:onVehicleNextIsolated()`.
@@ -1086,20 +1033,14 @@ end
 function Communication:recordSimVehicleNextIsolated(vehicle, vehicleEnd, name)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SIM_VEHICLE_NEXT_ISOLATED})
-	self:sendBytes(vehicleID)
-	self:sendBytes({vehicleEnd})
-	self:sendText(Protocol.encodeOptionalText(name))
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_NEXT_ISOLATED, {vehicleID, {vehicleEnd}, Protocol.encodeOptionalText(name)})
 end
 
 ---Writes the length of an isolated circuit the simulator has given, see `SessionRecorder:onIsolatedLength()`.
 ---@param name string The name of the isolated circuit.
 ---@param length number? The length in metres, `nil` for none.
 function Communication:recordSimIsolatedLength(name, length)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SIM_ISOLATED_LENGTH})
-	self:sendText(name)
-	self:sendText(Protocol.encodeOptionalNumber(length))
+	self:record(Protocol.Op.SIM_ISOLATED_LENGTH, {name, Protocol.encodeOptionalNumber(length)})
 end
 
 ---Writes the vehicles of the consist of the given train in their order, and its length, when they differ from the last ones written.
@@ -1109,8 +1050,7 @@ end
 function Communication:setTrainConsist(timetableID, vehicles, length)
 	local entries = {}
 	for i, entry in ipairs(vehicles) do
-		self:getVehicleID(entry.vehicle)
-		table.insert(entries, {id = self.ids.vehicles[tostring(entry.vehicle)].id, reversed = entry.reversed})
+		table.insert(entries, {id = assert(self:getNumber("vehicles", tostring(entry.vehicle))), reversed = entry.reversed})
 	end
 	local text, lengthText = Protocol.encodeConsist(entries), Protocol.encodeOptionalNumber(length)
 	if self.trainConsists[timetableID] == text .. "\0" .. lengthText then
@@ -1121,11 +1061,8 @@ function Communication:setTrainConsist(timetableID, vehicles, length)
 		return
 	end
 	self.trainConsists[timetableID] = text .. "\0" .. lengthText
-	self:initTimetable(timetableID)
-	self:sendBytes({Protocol.Op.SET_TRAIN_CONSIST})
-	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
-	self:sendText(text)
-	self:sendText(lengthText)
+	local timetable = self:getID("timetables", timetableID)
+	self:sendMessage(Protocol.Op.SET_TRAIN_CONSIST, {timetable, text, lengthText})
 end
 
 ---Sends what the dispatcher of a schematic does with a train, or why the train waits there, see `Dispatcher:sendStatuses()`.
@@ -1134,35 +1071,29 @@ end
 ---@param entered boolean Whether the train has been on the schematic.
 ---@param status TrainStatus? The status, or `nil` if the train is no longer handled there.
 function Communication:setTrainStatus(timetableID, schematic, entered, status)
-	self:initTimetable(timetableID)
-	self:sendBytes({Protocol.Op.SET_TRAIN_STATUS})
-	self:sendBytes(self:getObjID(self.ids.timetables, timetableID))
-	self:sendText(schematic)
-	self:sendBytes({entered and 1 or 0, Protocol.encodeOptionalEnum(status and status.reason)})
-	-- E.g. why the train cannot go on, in Polish (see `Message`).
-	self:sendText(status and status.by and Message.toText(status.by, "pl") or "")
-	self:sendBytes(self:timeToBytes(status and status.time))
-	self:sendBytes(self:timeToBytes(status and Time({s = status.since})))
+	local timetable = self:getID("timetables", timetableID)
+	self:sendMessage(Protocol.Op.SET_TRAIN_STATUS, {
+		timetable, schematic, {Protocol.encodeFlag(entered), Protocol.encodeOptionalEnum(status and status.reason)},
+		-- E.g. why the train cannot go on, in Polish (see `Message`).
+		status and status.by and Message.toText(status.by, "pl") or "",
+		self:timeToBytes(status and status.time), self:timeToBytes(status and Time({s = status.since})),
+	})
 end
 
 ---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.
 ---@param name string The memory cell name.
 ---@param values MemcellValues The values.
 function Communication:recordSimMemcellValue(name, values)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SIM_MEMCELL_VALUE})
-	self:sendText(name)
-	self:sendValues(values)
+	local parts = Communication.getValueParts(values)
+	table.insert(parts, 1, name)
+	self:record(Protocol.Op.SIM_MEMCELL_VALUE, parts)
 end
 
 ---Writes whether the simulator has an event of the given name, when it differs from the last answer written.
 ---@param name string The event name.
 ---@param exists boolean Whether it exists.
 function Communication:recordSimEventExists(name, exists)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SIM_EVENT_EXISTS})
-	self:sendText(name)
-	self:sendBytes({exists and 1 or 0})
+	self:record(Protocol.Op.SIM_EVENT_EXISTS, {name, {Protocol.encodeFlag(exists)}})
 end
 
 ---Writes that the server has dispatched an event of the simulator.
@@ -1171,11 +1102,8 @@ end
 ---@param delay number? The delay.
 function Communication:recordDispatchSimEvent(name, activator, delay)
 	if not self.initialized then return end
-	local eventID, vehicleID = self:getEventID(name), self:getVehicleID(activator)
-	self:sendBytes({Protocol.Op.DISPATCH_SIM_EVENT})
-	self:sendBytes(eventID)
-	self:sendBytes(vehicleID)
-	self:sendText(Protocol.encodeOptionalNumber(delay))
+	local eventID, vehicleID = self:getID("events", name), self:getVehicleID(activator)
+	self:sendMessage(Protocol.Op.DISPATCH_SIM_EVENT, {eventID, vehicleID, Protocol.encodeOptionalNumber(delay)})
 end
 
 ---Writes that the server has sent a command to a vehicle.
@@ -1183,10 +1111,9 @@ end
 ---@param values MemcellValues The command.
 function Communication:recordSendVehicleCommand(vehicle, values)
 	if not self.initialized then return end
-	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SEND_VEHICLE_COMMAND})
-	self:sendBytes(vehicleID)
-	self:sendValues(values)
+	local parts = Communication.getValueParts(values)
+	table.insert(parts, 1, self:getVehicleID(vehicle))
+	self:sendMessage(Protocol.Op.SEND_VEHICLE_COMMAND, parts)
 end
 
 ---Writes that the server has given a vehicle a timetable as text, see `API:vehicleSetTimetable()`.
@@ -1197,39 +1124,29 @@ end
 function Communication:recordSendVehicleTimetable(vehicle, text, speed, shift)
 	if not self.initialized then return end
 	local vehicleID = self:getVehicleID(vehicle)
-	self:sendBytes({Protocol.Op.SEND_VEHICLE_TIMETABLE})
-	self:sendBytes(vehicleID)
-	self:sendText(text)
-	self:sendText(Protocol.encodeOptionalNumber(speed))
-	self:sendText(Protocol.encodeOptionalNumber(shift))
+	self:sendMessage(Protocol.Op.SEND_VEHICLE_TIMETABLE, {vehicleID, text, Protocol.encodeOptionalNumber(speed), Protocol.encodeOptionalNumber(shift)})
 end
 
 ---Writes that the server has put values into a memory cell.
 ---@param name string The memory cell name.
 ---@param values MemcellValues The values.
 function Communication:recordUpdateSimMemcell(name, values)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.UPDATE_SIM_MEMCELL})
-	self:sendText(name)
-	self:sendValues(values)
+	local parts = Communication.getValueParts(values)
+	table.insert(parts, 1, name)
+	self:record(Protocol.Op.UPDATE_SIM_MEMCELL, parts)
 end
 
 ---Writes that the server has written a file for the simulator to read.
 ---@param path string The path to the file.
 ---@param contents string The contents of the file.
 function Communication:recordWriteSimFile(path, contents)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.WRITE_SIM_FILE})
-	self:sendText(path)
-	self:sendText(contents)
+	self:record(Protocol.Op.WRITE_SIM_FILE, {path, contents})
 end
 
 ---Writes that the server has spawned a trainset.
 ---@param trainset string The trainset entry.
 function Communication:recordSpawnTrainset(trainset)
-	if not self.initialized then return end
-	self:sendBytes({Protocol.Op.SPAWN_TRAINSET})
-	self:sendText(trainset)
+	self:record(Protocol.Op.SPAWN_TRAINSET, {trainset})
 end
 
 return Communication

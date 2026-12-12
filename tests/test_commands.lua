@@ -131,4 +131,20 @@ T.test("error messages name the parameter and the usage", function()
 	assert(tostring(err):find("parameter `+|-`", 1, true) and tostring(err):find("Usage: j <switch> <+|->", 1, true), tostring(err))
 end)
 
+T.test("a command which is not executed is told to the client, with why, and the next one still runs", function()
+	local notified = {}
+	local notify = com.notify
+	---@diagnostic disable-next-line: duplicate-set-field
+	com.notify = function(_, message) table.insert(notified, message) end
+	calls = {}
+	-- An earlier `st` has left its trainset waiting for the simulator, which would keep the commands after the first one waiting.
+	com.spawnPending, com.waitingCommands = false, nil
+	com:doCommands("xyz 1\nj J1 x\ne ev1")
+	com.notify = notify
+	assert(#notified == 2 and notified[1].key == "command.invalid" and notified[1].values.command == "xyz 1", tostring(notified[1]))
+	assert(tostring(notified[1].values.problem):find("Unrecognized command", 1, true), tostring(notified[1].values.problem))
+	assert(tostring(notified[2].values.problem):find("Usage: j", 1, true))
+	assert(dump(calls) == "eventDispatch ev1", dump(calls))
+end)
+
 T.finish()
