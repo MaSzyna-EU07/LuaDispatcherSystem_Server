@@ -176,7 +176,7 @@ function Blockade:getClosingProblem()
 	end
 	for i, direction in ipairs({BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD}) do
 		local track = self:getEntryTrack(direction)
-		if track.reserved then
+		if _Obj:isOnRoute(track) then
 			return Message("blockade.routeOntoIt", {track = track.id})
 		end
 	end

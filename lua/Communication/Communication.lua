@@ -89,6 +89,7 @@ local COM_COMMANDS = {
 		execute = function(com, semaphore)
 			semaphore:stop()
 			semaphore:unreserveAllTracks()
+			_Obj.substituteWays:cancel(semaphore.id)
 		end
 	},
 	j = {
@@ -100,6 +101,12 @@ local COM_COMMANDS = {
 		---@param switch Switch The switch to be set.
 		---@param state boolean `true` for `+`, `false` for `-`.
 		execute = function(com, switch, state)
+			-- A switch on the way past a substitute signal stays as it is, as no route protects that way.
+			local lock = switch.state ~= state and _Obj.substituteWays:getSwitchLock(switch.id)
+			if lock then
+				com:notify(Message("command.switchLocked", {switch = switch.id, semaphore = lock}), NotificationColor.ORANGE)
+				return
+			end
 			local success = switch:setState(state)
 			if not success then
 				com:notify(Message("command.switchForced", {switch = switch.id}), NotificationColor.ORANGE)

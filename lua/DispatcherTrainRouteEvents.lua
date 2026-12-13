@@ -4,7 +4,8 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 
 ---The methods of `DispatcherTrain` executed when something happens to a route set for a train (see `SetRoutes`): the route is cut,
----taken by another train, or its substitute signal goes out before the train has passed it, and the train goes back in its plan.
+---or taken by another train, and the train goes back in its plan. A substitute signal which goes out before the train has passed it
+---is lit again without that, see `SubstituteWays`.
 ---Kept in a file of their own, and added to `DispatcherTrain` when it is loaded.
 ---@class DispatcherTrain
 local DispatcherTrain = {}
@@ -27,24 +28,23 @@ end
 ---is set again from there: if the route has been set out of the last step dispatched, or only partially out of the current one,
 ---the train goes back in its plan to that step, and the rest of the route is set again from that semaphore on the next tick.
 ---If routes out of later steps have been set already, e.g. as the next stop is passed without a wait, only that route is set again,
----see `:relightPending()`, as going back in the plan would set the later routes again.
+---see `:setPendingRoutes()`, as going back in the plan would set the later routes again.
 ---A train already taken back to an earlier semaphore of the same step stays there, as the route set again from that one goes
 ---through the given one too (see `:comesAfterResume()`): e.g. a train in front which has taken a route through the station passes
 ---each of its semaphores in turn.
 ---@private
 ---@param semaphoreID string The ID of the semaphore.
 ---@param stepIndex integer The step the route from it leads out of.
----@param relight boolean Whether the semaphore is to show its substitute signal again at once, see `TrainStep.relight`.
-function DispatcherTrain:takeBackTo(semaphoreID, stepIndex, relight)
+function DispatcherTrain:takeBackTo(semaphoreID, stepIndex)
 	if stepIndex == self.step and self:comesAfterResume(semaphoreID) then
 		return
 	end
 	if stepIndex >= self.step - 1 then
 		self.step = stepIndex
 		local step = self.steps[stepIndex]
-		step.resumeSemaphore, step.relight = semaphoreID, relight and semaphoreID or nil
+		step.resumeSemaphore = semaphoreID
 	else
-		self.pendingRelights[semaphoreID] = stepIndex
+		self.pendingRoutes[semaphoreID] = stepIndex
 	end
 end
 
@@ -63,29 +63,6 @@ function DispatcherTrain:comesAfterResume(semaphoreID)
 		end
 	end
 	return false
-end
-
----Lights the substitute signal of the given semaphore again, if it has gone out before this train has passed that semaphore,
----as the route from it has been unreserved: only for a route set for this train (see `:getStepOfOwnRoute()`). Nothing is done
----if any vehicle of this train is on any track of that route, as it has passed the semaphore then, and the route is forgotten.
----The train goes back in its plan to that semaphore, see `:takeBackTo()`.
----@param semaphoreID string The ID of the semaphore.
----@param trackIDs string[] The tracks of the route from it, now unreserved.
-function DispatcherTrain:onSubstituteSignalGone(semaphoreID, trackIDs)
-	local stepIndex = self:getStepOfOwnRoute(semaphoreID)
-	if not stepIndex then
-		return
-	end
-	for i, trackID in ipairs(trackIDs) do
-		local track = _Obj:getTrack(trackID)
-		if track and self:isOnTrack(track) then
-			_Obj.setRoutes:forget(semaphoreID)
-			return
-		end
-	end
-	self:takeBackTo(semaphoreID, stepIndex, true)
-	local message = Message("route.substituteRelit", {semaphore = semaphoreID, train = self.timetable.id})
-	_Com:notify(message, NotificationColor.ORANGE)
 end
 
 ---Sets the route from the given semaphore again, if it has been set for this train (see `:getStepOfOwnRoute()`) and cut before the train
@@ -112,7 +89,7 @@ function DispatcherTrain:onRouteCut(semaphoreID, trackID)
 	if semaphore then
 		semaphore:unreserveAllTracks()
 	end
-	self:takeBackTo(semaphoreID, stepIndex, false)
+	self:takeBackTo(semaphoreID, stepIndex)
 	local message = Message("route.cut", {train = self.timetable.id, semaphore = semaphoreID, track = trackID})
 	_Com:notify(message, NotificationColor.ORANGE)
 end
@@ -146,32 +123,32 @@ function DispatcherTrain:onSemaphorePassed(semaphoreID, trackID)
 	if not other then
 		return
 	end
-	self:takeBackTo(semaphoreID, stepIndex, false)
+	self:takeBackTo(semaphoreID, stepIndex)
 	local message = Message("route.taken", {other = other, semaphore = semaphoreID, train = id})
 	_Com:notify(message, NotificationColor.ORANGE)
 end
 
----Sets again the routes from the semaphores whose substitute signal has gone out before this train has passed them, when routes
----out of later steps have been set already (see `:onSubstituteSignalGone()`): each one up to the track of the step after the one
+---Sets again the routes cut or taken by another train before this train has passed them, when routes out of later steps have been set
+---already (see `:takeBackTo()`): each one up to the track of the step after the one
 ---it leads out of. Only the part of the way which is free is set, starting with the route from that semaphore, as the rest has stayed set.
 ---What cannot be set yet is tried again on the next tick.
 ---@private
-function DispatcherTrain:relightPending()
-	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.pendingRelights)) do
-		local nextStep = self.steps[self.pendingRelights[semaphoreID] + 1]
+function DispatcherTrain:setPendingRoutes()
+	for i, semaphoreID in ipairs(_Utils.tableGetSortedKeys(self.pendingRoutes)) do
+		local nextStep = self.steps[self.pendingRoutes[semaphoreID] + 1]
 		local tile = self.schematic.index:getSemaphore(semaphoreID)
 		local target = tile and nextStep and nextStep.tile.trackID and self.schematic:getPathTarget(nextStep.tile.trackID, PathMode.TRAIN)
-		local route = tile and target and self.schematic:pathfindTiles(tile, target, PathMode.TRAIN, true)
+		local route = tile and target and self.schematic:pathfindTiles(tile, target, PathMode.TRAIN, true, nil, self:getHolderKey())
 		if not target then
-			_Log.write(string.format("The substitute signal of %s cannot be lit again for train %s: its route is gone", semaphoreID, self.timetable.id), Severity.ERROR)
-			self.pendingRelights[semaphoreID] = nil
+			_Log.write(string.format("The route from %s cannot be set again for train %s: its route is gone", semaphoreID, self.timetable.id), Severity.ERROR)
+			self.pendingRoutes[semaphoreID] = nil
 		elseif route then
 			local _, dispatched = self.schematic:setRoute(route)
 			for j = 1, dispatched do
-				_Obj.setRoutes:note(route.itineraries[j].semaphore, self.timetable.id, self.schematic, self.pendingRelights[semaphoreID])
+				_Obj.setRoutes:note(route.itineraries[j].semaphore, self.timetable.id, self.schematic, self.pendingRoutes[semaphoreID])
 			end
 			if dispatched > 0 then
-				self.pendingRelights[semaphoreID] = nil
+				self.pendingRoutes[semaphoreID] = nil
 			end
 		end
 	end

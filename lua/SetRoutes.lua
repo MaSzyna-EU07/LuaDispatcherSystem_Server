@@ -3,8 +3,9 @@ local Class = require("lua.core.class")
 ---The routes the dispatchers have set for their trains, and are still to be passed: for each semaphore, the train the route set now
 ---from it is for, the schematic of its dispatcher and the step of its plan the route leads out of (see `DispatcherTrain.steps`).
 ---A route set from a semaphore in another way, e.g. by hand or for a run-around, is for no train known.
----Only the train a route is for is told when the route is cut or taken by another train, or when its substitute signal goes out
----(see `DispatcherTrain:onRouteCut()`, `DispatcherTrain:onSemaphorePassed()`, `DispatcherTrain:onSubstituteSignalGone()`).
+---Only the train a route is for is told when the route is cut or taken by another train (see `DispatcherTrain:onRouteCut()`,
+---`DispatcherTrain:onSemaphorePassed()`). A route from a semaphore showing the substitute signal is forgotten once the way past it has been
+---entered and the signal has gone out (see `Objects:onSubstituteSignalGone()`).
 ---@class SetRoutes : Class
 ---@overload fun(): SetRoutes
 local SetRoutes = Class:derive("SetRoutes")

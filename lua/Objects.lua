@@ -1,4 +1,5 @@
 local Registry = require("lua.core.Registry")
+local TrackHold = require("lua.core.TrackHold")
 local ObjectsBase = require("lua.core.ObjectsBase")
 local Schematic = require("lua.Schematic")
 local Blockade = require("lua.Blockade")
@@ -21,6 +22,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 local WrongWayTrains = require("lua.WrongWayTrains")
 local TrackHolds = require("lua.TrackHolds")
+local SubstituteWays = require("lua.SubstituteWays")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 
@@ -62,6 +64,8 @@ function Objects:new()
 	self.circulations = Circulations()
 	---The tracks the dispatcher holds without a route, see `TrackHolds`.
 	self.trackHolds = TrackHolds()
+	---The ways past the semaphores showing the substitute signal, which hold their tracks instead of reserving them, see `SubstituteWays`.
+	self.substituteWays = SubstituteWays()
 end
 
 ---Registers the devices drawn on the given schematic (see `SchematicIndex`): its tracks and switches, if they are not registered yet,
@@ -420,15 +424,46 @@ function Objects:onSemaphorePassed(semaphoreID, trackID)
 	self.trainLights:onSemaphorePassed(semaphoreID, trackID, _MapIndex:isEntranceSemaphore(semaphoreID))
 end
 
----Tells the train the route from the given semaphore has been set for (see `SetRoutes:getTrain()`) that the substitute signal (Sz)
----of that semaphore has gone out, see `DispatcherTrain:onSubstituteSignalGone()`.
+---Executed when the substitute signal (Sz) of the given semaphore has gone out: it is lit again if the way past it has not been entered yet,
+---see `SubstituteWays:onSignalGone()`. Once it has been, the route from the semaphore is no longer the one of the train it has been set for,
+---see `SetRoutes`.
 ---@param semaphoreID string The ID of the semaphore.
----@param trackIDs string[] The tracks of the route which it has led to, now unreserved.
-function Objects:onSubstituteSignalGone(semaphoreID, trackIDs)
-	local train = self.setRoutes:getTrain(semaphoreID)
-	if train then
-		train:onSubstituteSignalGone(semaphoreID, trackIDs)
+function Objects:onSubstituteSignalGone(semaphoreID)
+	if self.substituteWays:onSignalGone(semaphoreID) then
+		self.setRoutes:forget(semaphoreID)
 	end
+end
+
+---Executed when the given track has become occupied: it may be a track of the way past a semaphore showing the substitute signal,
+---see `SubstituteWays:onTrackBusy()`.
+---@param track Track The track.
+function Objects:onTrackBusy(track)
+	self.substituteWays:onTrackBusy(track.id)
+end
+
+---Executed when the given track has become free, see `SubstituteWays:onTrackFree()`.
+---@param track Track The track.
+function Objects:onTrackFree(track)
+	self.substituteWays:onTrackFree(track.id)
+end
+
+---Executed whenever the given semaphore has refreshed its signal, changed or not: the route from it may become a way past Sz,
+---or a way past Sz a route again, see `SubstituteWays:onSignalRefreshed()`.
+---@param semaphore Semaphore The semaphore.
+function Objects:onSignalRefreshed(semaphore)
+	self.substituteWays:onSignalRefreshed(semaphore)
+end
+
+---Returns whether a route is set over the given track: it is reserved, or held for the way past a semaphore showing the substitute signal,
+---which reserves nothing (see `SubstituteWays`).
+---@param track Track The track.
+---@return boolean
+function Objects:isOnRoute(track)
+	if track.reserved then
+		return true
+	end
+	local hold = self.trackHolds:get(track.id)
+	return hold ~= nil and hold.reason == TrackHoldReason.SUBSTITUTE
 end
 
 ---Starts the shunting of the locomotive standing on the given track: it takes the cars from the first given track to the second one,
@@ -468,7 +503,7 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
 	local held = self.trackHolds:findOthers({from, to}, TrackHoldHolder.SHUNTING, start.locomotive)
 	if held then
-		return nil, Message("shunting.trackHeld", {track = held.track, holder = TrackHolds.describe(held.hold)}), held
+		return nil, Message("shunting.trackHeld", {track = held.track, holder = TrackHold.describe(held.hold)}), held
 	end
 	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple, train, options)
 	local started, reason = task:start(start.driver)
@@ -587,7 +622,7 @@ end
 function Objects:holdTrackByHand(track)
 	local held, other = self.trackHolds:hold(track.id, TrackHoldHolder.DISPATCHER, TrackHolds.DISPATCHER_ID, TrackHoldReason.DISPATCHER)
 	if not held then
-		_Com:notify(Message("trackHold.alreadyHeld", {track = track.id, holder = TrackHolds.describe(assert(other))}), NotificationColor.ORANGE)
+		_Com:notify(Message("trackHold.alreadyHeld", {track = track.id, holder = TrackHold.describe(assert(other))}), NotificationColor.ORANGE)
 		return
 	end
 	_Com:notify(Message("trackHold.held", {track = track.id}), NotificationColor.GREEN)
@@ -603,7 +638,7 @@ function Objects:releaseTrackByHand(track)
 		_Com:notify(Message("trackHold.notHeld", {track = track.id}), NotificationColor.ORANGE)
 		return
 	end
-	_Com:notify(Message("trackHold.released", {track = track.id, holder = TrackHolds.describe(hold)}), NotificationColor.ORANGE)
+	_Com:notify(Message("trackHold.released", {track = track.id, holder = TrackHold.describe(hold)}), NotificationColor.ORANGE)
 	if hold.holder == TrackHoldHolder.SHUNTING then
 		local task = self.shuntingTasks[hold.id]
 		if task then
@@ -648,6 +683,7 @@ function Objects:update()
 	self.lineTraffic:update()
 	self.entrySchedule:update()
 	self.trainLights:update()
+	self.substituteWays:update()
 	self.circulations:update()
 	self.returnTimetables:update()
 end

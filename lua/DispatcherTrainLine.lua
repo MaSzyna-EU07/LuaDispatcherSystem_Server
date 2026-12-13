@@ -240,7 +240,7 @@ end
 ---@return boolean
 function DispatcherTrain:willBeCleared(track, schematic, blockade, direction)
 	local trainIDs = track:getTimetables()
-	if track.reserved or #trainIDs == 0 then
+	if _Obj:isOnRoute(track) or #trainIDs == 0 then
 		return false
 	end
 	local otherWay = LineTraffic.getOtherWay(direction)

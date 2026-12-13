@@ -88,7 +88,6 @@ function ShuntingJob:getMessage(text)
 end
 
 ---Returns the ID of the timetable the train tracker knows the train by.
----@protected
 ---@return string
 function ShuntingJob:getTrainID()
 	return self.timetableID
@@ -613,14 +612,15 @@ function ShuntingJob:setZoneSwitches(startTile)
 end
 
 ---Sets the switches on the given tiles of a switch zone (see `ShuntingJob.isZone()`) as the directions tell. Returns `false` if they cannot be
----set now: a track of the zone is occupied by something else than the train, a part of a route, or a switch is forced.
+---set now: a track of the zone is occupied by something else than the train, a part of a route, held for another move, or a switch is forced.
 ---@private
 ---@param path Path The tiles, with the directions.
 ---@return boolean
 function ShuntingJob:setSwitches(path)
 	for i, node in ipairs(path) do
 		local track = assert(_Obj:getTrack(node.tile.trackID))
-		if track.reserved or (track.occupied and not _Obj.trainTracker:isOnTrack(self:getTrainID(), track)) then
+		if track.reserved or TrackHold.isOthers(_Obj:getTrackHold(track.id), self:getHolderKey())
+			or (track.occupied and not _Obj.trainTracker:isOnTrack(self:getTrainID(), track)) then
 			return false
 		end
 	end

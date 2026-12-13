@@ -102,6 +102,7 @@ function Track:busy()
 			_Obj:onSemaphorePassed(semaphore.id, self.id)
 		end
 	end
+	_Obj:onTrackBusy(self)
 	self:call("busy")
 end
 
@@ -117,6 +118,7 @@ function Track:free()
 		self:shutSemaphore()
 	end
 	self:setSemaphore()
+	_Obj:onTrackFree(self)
 	self:call("free")
 end
 

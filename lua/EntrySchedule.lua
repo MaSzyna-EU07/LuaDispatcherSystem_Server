@@ -281,7 +281,7 @@ function EntrySchedule:getEndProblem(entry)
 	if not _Utils.tableIsEmpty(track.vehicles) then
 		return string.format("track %s of its end of the scenery is occupied", track.id)
 	end
-	if track.reserved then
+	if _Obj:isOnRoute(track) then
 		return string.format("a route is set onto track %s of its end of the scenery", track.id)
 	end
 	for i, other in ipairs(self.entries) do

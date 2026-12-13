@@ -85,17 +85,12 @@ function Semaphore:init()
 	if self.semaphoreType == SemaphoreType.SEM then
 		self:createEvent(_Utils.deviceKey(self.id) .. (self.shape and "_sr1" or "_s1"), function() self:stop() end)
 		self:createEvent(_Utils.deviceKey(self.id) .. (self.shape and "_sygsz_wyg90" or "_wyg_sz"), function()
-			local trackIDs = {}
-			for i, track in ipairs(self:getReservedTracks()) do
-				table.insert(trackIDs, track.id)
-			end
-			self:unreserveAllTracks()
 			-- Shape signals don't explicitly set themselves to Sr1 when the Sz signal expires.
 			if self.shape then
 				self:stop()
 			end
-			-- The train it has been lit for may not have passed it yet: then it is lit again, see `DispatcherTrain:onSubstituteSignalGone()`.
-			_Obj:onSubstituteSignalGone(self.id, trackIDs)
+			-- The move it has been lit for may not have passed it yet: then it is lit again, see `SubstituteWays:onSignalGone()`.
+			_Obj:onSubstituteSignalGone(self.id)
 		end)
 	end
 	if self.semaphoreType == SemaphoreType.TM then
@@ -191,10 +186,19 @@ function Semaphore:setSpeed(speed, next)
 	self:refreshImage()
 end
 
----Refreshes this Semaphore's image.
+---Refreshes this Semaphore's image, and tells that it has (see `Objects:onSignalRefreshed()`).
 ---If the image has changed, forwards it to the simulator and refreshes the previous semaphore to make sure everything is in sync.
 ---@private
 function Semaphore:refreshImage()
+	self:refreshDisplay()
+	if _Obj.onSignalRefreshed then
+		_Obj:onSignalRefreshed(self)
+	end
+end
+
+---Refreshes this Semaphore's image, see `:refreshImage()`.
+---@private
+function Semaphore:refreshDisplay()
 	local speed = self:getRequestedSpeed()
 	local nextSpeed = self:getDisplayedNextSpeed()
 	local image
@@ -215,6 +219,15 @@ function Semaphore:refreshImage()
 	self:say(string.format("Refreshing image. Speeds: this=%s, next=%s, result: %s (displayed speed: %s)", speed, nextSpeed, image, self.displayedSpeed), Severity.INFO)
 	self:refreshSim()
 	self:refreshPrev()
+end
+
+---Returns the speed this semaphore would display for the given target speed, with the next semaphore as it is now: e.g. `Speed.SZ`
+---if it cannot display that speed.
+---@param speed integer The target speed.
+---@return integer
+function Semaphore:findDisplayedSpeed(speed)
+	local _, displayed = self:findImage(self:getRequestedSpeed(speed), self:getDisplayedNextSpeed())
+	return displayed
 end
 
 ---Returns the image to display for the given speeds, and the speed it displays.
@@ -326,7 +339,6 @@ function Semaphore:getStopSpeed()
 end
 
 ---Returns whether the given speed means that the train must not go: a stop signal, or a dimmed semaphore.
----@private
 ---@param speed integer The speed.
 ---@return boolean
 function Semaphore:isStopSpeed(speed)
@@ -339,11 +351,12 @@ function Semaphore:isStop()
 	return self.displayedSpeed == Speed.STOP or self.displayedSpeed == Speed.S1A or self.displayedSpeed == Speed.MS1
 end
 
----Returns the speed to be displayed on this semaphore: the target speed, lowered by the short speed if needed.
+---Returns the speed to be displayed on this semaphore: the given target speed or the one set, lowered by the short speed if needed.
 ---@private
+---@param speed integer? The target speed, or the semaphore's current speed if not given.
 ---@return integer
-function Semaphore:getRequestedSpeed()
-	return math.min(self.speed, self.shortSpeed and SpeedUtils.getFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
+function Semaphore:getRequestedSpeed(speed)
+	return math.min(speed or self.speed, self.shortSpeed and SpeedUtils.getFutureValue(self.shortSpeed, self:getNextSpeed()) or math.huge)
 end
 
 ---Returns the speed actually displayed on this semaphore, e.g. `Speed.SZ` if the semaphore cannot display the target speed.

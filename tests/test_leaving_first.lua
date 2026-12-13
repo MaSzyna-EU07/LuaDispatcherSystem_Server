@@ -100,6 +100,7 @@ T.test("a train coming in whose distance is not known is not held", function()
 end)
 
 T.test("a train leaves onto a blockade only if it is set its way, or can be turned so", function()
+	_Obj = {isOnRoute = function(_, track) return track.reserved == true end}
 	local traffic = LineTraffic()
 	local free, reserved = true, false
 	local blockade = {id = "B", direction = BlockadeDirection.FORWARD, bidirectional = true,

@@ -60,7 +60,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
 		return
 	end
 	-- Set up an expedition for the train.
-	-- The scan stops at the first unreserved switch, as that's the switch the train may go a different direction in
+	-- The scan stops at the first switch with no route over it (see `Tile:isTrackOnRoute()`), as that's the switch the train may go a different direction in
 	-- (we're basically not guaranteed the train will go towards our schematic specifically).
 	local follower = TrackFollower(tile, _Dir.invertDir(dir))
 	-- Abort the scan if the switch is switched the other way, so we don't "slide" into another path.
@@ -83,7 +83,7 @@ function Dispatcher:getApproachingTrainTimetableForExit(tile)
 			if scanTile.trackID and not self.schematic.index:getTrack(scanTile.trackID) then
 				scanned[scanTile.trackID] = true
 			end
-			return (scanTile:isTrackOccupied() and not passed[scanTile.trackID]) or (scanTile:isSwitch() and not scanTile:isTrackReserved())
+			return (scanTile:isTrackOccupied() and not passed[scanTile.trackID]) or (scanTile:isSwitch() and not scanTile:isTrackOnRoute())
 		end)
 		-- The track the scan has stopped on, with the train approaching the exit, if any.
 		local foundTile = follower:getTile()

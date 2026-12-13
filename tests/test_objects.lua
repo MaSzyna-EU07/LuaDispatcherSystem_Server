@@ -20,7 +20,7 @@ _API = {
 	trainGetName = function(_, vehicle) return trainNames[vehicle] end,
 	vehicleGetSceneryName = function() return nil end,
 }
-_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, onSubstituteSignalGone = function() end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
+_Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, onSubstituteSignalGone = function() end, onTrackBusy = function() end, onTrackFree = function() end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
 local Track = require("lua.Track")
 local Semaphore = require("lua.Semaphore")
 local Blockade = require("lua.Blockade")
@@ -146,15 +146,17 @@ T.test("reloading a semaphore does not create its events again", function()
 	assert(eventHandlers["c_s1"] and eventHandlers["c_wyg_sz"] and eventHandlers["c_uszk"])
 end)
 
-T.test("shape semaphore: one Sz-expiry handler both unreserves and stops", function()
+T.test("shape semaphore: one Sz-expiry handler both stops it and tells the objects", function()
 	eventHandlers = {}
 	local s = Semaphore("D", {shape = true})
 	assert(#eventHandlers["d_sygsz_wyg90"] == 1)
-	local unreserved = false
-	s.unreserveAllTracks = function() unreserved = true end
+	local told = nil
+	local onGone = _Obj.onSubstituteSignalGone
+	_Obj.onSubstituteSignalGone = function(_, semaphoreID) told = semaphoreID end
 	s.speed = 7
 	eventHandlers["d_sygsz_wyg90"][1]()
-	assert(unreserved and s.speed == s:getStopSpeed())
+	_Obj.onSubstituteSignalGone = onGone
+	assert(s.speed == s:getStopSpeed() and told == "D")
 end)
 
 T.test("whether a semaphore can show only the substitute signal for a train going on is asked of the simulator once, and again after it is loaded again", function()
@@ -182,19 +184,16 @@ T.test("whether a semaphore can show only the substitute signal for a train goin
 	_API.eventExists = eventExists
 end)
 
-T.test("a substitute signal going out frees its tracks in the order of their IDs and tells the dispatchers which ones", function()
+T.test("a light semaphore is not stopped when its substitute signal goes out, as the simulator does it, and the objects are told", function()
 	eventHandlers = {}
 	local s = Semaphore("E", {})
-	local freed, told = {}, nil
-	for _, id in ipairs({"T3", "T1", "T2"}) do
-		s:reserveTrack({id = id, unreserve = function() table.insert(freed, id) end})
-	end
+	local told = nil
 	local onGone = _Obj.onSubstituteSignalGone
-	_Obj.onSubstituteSignalGone = function(_, semaphoreID, trackIDs) told = semaphoreID .. ":" .. table.concat(trackIDs, ",") end
+	_Obj.onSubstituteSignalGone = function(_, semaphoreID) told = semaphoreID end
+	s.speed = 7
 	eventHandlers["e_wyg_sz"][1]()
 	_Obj.onSubstituteSignalGone = onGone
-	assert(table.concat(freed, ",") == "T1,T2,T3", table.concat(freed, ","))
-	assert(told == "E:T1,T2,T3", tostring(told))
+	assert(s.speed == 7 and told == "E", tostring(told))
 end)
 
 -------------------------------------------------- Blockades and reloading

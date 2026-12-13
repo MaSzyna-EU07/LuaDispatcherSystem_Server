@@ -1,4 +1,5 @@
 local ShuntingJob = require("lua.ShuntingJob")
+local TrackHold = require("lua.core.TrackHold")
 local ShuntingLength = require("lua.ShuntingLength")
 local ServerTimetable = require("lua.ServerTimetable")
 local DispatcherTrain = require("lua.DispatcherTrain")
@@ -871,7 +872,7 @@ function ShuntingTask:waitForTrack(wait)
 	if not self.trackWaitTold and _Ticks - self.trackWaitSince >= TrackHolds.WAIT_LIMIT then
 		self.trackWaitTold = true
 		local minutes = math.floor((_Ticks - self.trackWaitSince) / 60)
-		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHolds.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
+		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHold.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
 	end
 end
 

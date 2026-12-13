@@ -14,7 +14,7 @@ local FORWARD, BACKWARD, OFF = BlockadeDirection.FORWARD, BlockadeDirection.BACK
 -- The queues told to the client, in their order, as the blockade ID and the trains.
 local sent = {}
 _Com = {setBlockadeQueue = function(_, id, text) table.insert(sent, {id = id, entries = Protocol.decodeLineQueue(text)}) end}
-_Obj = {getBlockade = function() return nil end}
+_Obj = {getBlockade = function() return nil end, isOnRoute = function(_, track) return track.reserved == true end}
 
 ---Returns the blockade B, set forward, free, leading both ways, with no route set onto it from either end.
 local function blockade()

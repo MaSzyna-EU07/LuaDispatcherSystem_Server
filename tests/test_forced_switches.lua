@@ -31,7 +31,7 @@ end)
 T.test("the `j` command reports a forced switch", function()
 	local com = require("lua.Communication.Communication")()
 	local switch = Switch("J2")
-	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")()}
+	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")(), substituteWays = {getSwitchLock = function() return nil end}}
 	local notified
 	local notify = com.notify
 	-- Catches the notification, and is put back below.
@@ -59,6 +59,7 @@ _Obj = {
 	getSwitch = function(_, id) return switches[id] end,
 	assertGetSwitch = function(_, id) return assert(switches[id]) end,
 	assertGetSemaphore = function() return {isStop = function() return true end} end,
+	substituteWays = {getSwitchLock = function() return nil end},
 }
 
 T.test("no itinerary is dispatched over a forced switch", function()

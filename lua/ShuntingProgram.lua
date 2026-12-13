@@ -1,4 +1,5 @@
 local Class = require("lua.core.class")
+local TrackHold = require("lua.core.TrackHold")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
@@ -518,7 +519,7 @@ function ShuntingProgram:waitForTrack(wait)
 	if not self.trackWaitTold and _Ticks - self.trackWaitSince >= TrackHolds.WAIT_LIMIT then
 		self.trackWaitTold = true
 		local minutes = math.floor((_Ticks - self.trackWaitSince) / 60)
-		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHolds.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
+		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHold.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
 	end
 end
 

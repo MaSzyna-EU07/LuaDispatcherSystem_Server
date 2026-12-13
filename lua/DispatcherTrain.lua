@@ -32,7 +32,6 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@field entry TimetableEntry? The timetable entry of the station the train stops at on this track, if any.
 ---@field resumeSemaphore string? Set when the route out of this step has been set only partially: the rest starts on this semaphore.
 ---@field resumeFrom string? The last track of the part of the route set, in front of `resumeSemaphore`.
----@field relight string? Set to `resumeSemaphore` when it is to show its substitute signal again at once, see `DispatcherTrain:onSubstituteSignalGone()`.
 ---@field hold TrainHold? Set when the train waits on this step to let a faster train pass, see `Overtaking`.
 ---@field waitingSince number? Set while the train waits for the best way out of this step to be cleared by a passing train, see `DispatcherTrain:mayTakeWorseWay()`.
 ---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
@@ -125,10 +124,10 @@ function DispatcherTrain:new(schematic, timetable)
 	self.returnExit = nil
 	---Whether it has been decided if the train waits on the station to let a faster train pass, see `:decideOvertaking()`.
 	self.overtakingDecided = false
-	---The semaphores whose substitute signal has gone out before this train has passed them, to be lit again, keyed by their IDs,
-	---with the step the route from each one leads out of, see `:onSubstituteSignalGone()`.
+	---The semaphores whose routes, cut or taken by another train before this train has passed them, are to be set again, keyed by their IDs,
+	---with the step the route from each one leads out of, see `:takeBackTo()`.
 	---@type table<string, integer>
-	self.pendingRelights = {}
+	self.pendingRoutes = {}
 	---The change of the train tracker when the plan has been made (see `TrainTracker:getChange()`), to tell the tracks the front
 	---of the train has entered since, see `:hasPassedStart()`.
 	self.plannedChange = 0
@@ -1011,7 +1010,7 @@ function DispatcherTrain:dispatch()
 		return
 	end
 	_Log.write(string.format("Dispatching train %s", self.timetable.id), Severity.INFO)
-	self:relightPending()
+	self:setPendingRoutes()
 	for i = 1, 10 do
 		local completed = self:dispatchStep()
 		if not completed then
@@ -1327,14 +1326,13 @@ function DispatcherTrain:dispatchRoute(route, reason)
 		end
 	end
 	if success and not part.rest then
-		step.resumeSemaphore, step.resumeFrom, step.relight = nil, nil, nil
+		step.resumeSemaphore, step.resumeFrom = nil, nil
 		self.step = self.step + 1
 		return true
 	end
 	if dispatched > 0 then
 		step.resumeSemaphore = success and part.rest or part.itineraries[dispatched + 1].semaphore
 		step.resumeFrom = part:getLastTrackOf(dispatched)
-		step.relight = nil
 		_Log.write(string.format("Route of train %s set up to semaphore %s%s; the rest will be set from there", id, step.resumeSemaphore, reason and (", as " .. reason) or ""), Severity.INFO)
 	end
 	return false
@@ -1351,7 +1349,7 @@ end
 function DispatcherTrain:cutAtSubstitute(route, step)
 	for i, itinerary in ipairs(route.itineraries) do
 		local semaphore = _Obj:getSemaphore(itinerary.semaphore)
-		if step.relight ~= itinerary.semaphore and semaphore and semaphore:showsOnlySubstitute() then
+		if semaphore and semaphore:showsOnlySubstitute() then
 			local before
 			if i > 1 then
 				before = route:getLastTrackOf(i - 1)
@@ -1701,7 +1699,7 @@ function DispatcherTrain:getPassingTrain(route)
 	local passing = nil
 	for i, trackID in ipairs(route:getTrackList()) do
 		local track = _Obj:getTrack(trackID)
-		if track and track.reserved then
+		if track and _Obj:isOnRoute(track) then
 			return nil
 		end
 		if track and track.occupied then

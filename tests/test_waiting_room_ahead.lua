@@ -41,6 +41,7 @@ _MapIndex = {getBlockadeEntry = function(_, trackID) if trackID == "outE" then r
 local needed = {}
 local timetables = {IC1 = {getPriority = function() return 3 end}}
 _Obj = {
+	isOnRoute = function(_, track) return track.reserved == true end,
 	lineTraffic = {
 		canEnter = function() return canEnter end,
 		noteRequest = function(_, blockade, id, direction, priority, ready, speed, reason, by) noted = {blockade.id, id, ready, reason, by} end,

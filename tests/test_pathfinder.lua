@@ -29,6 +29,7 @@ local function M(name, opts)
 		isSemaphore = function(self) return self.sem ~= nil end,
 		isEmpty = function() return false end,
 		isTrackClear = function() return true end,
+		getTrackHold = function() return nil end,
 		isPathModeAllowed = function() return true end,
 		isSwitch = function() return false end,
 		isDoubleSwitch = function() return false end,

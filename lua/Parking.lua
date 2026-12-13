@@ -245,7 +245,6 @@ function Parking:getMessage(text)
 end
 
 ---Returns the ID of the timetable the train tracker knows the train by: the finished one, until the train has its next timetable.
----@protected
 ---@return string
 function Parking:getTrainID()
 	return self.next and self.next.previousID or self.timetableID

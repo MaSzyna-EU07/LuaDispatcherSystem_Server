@@ -322,7 +322,7 @@ function LineTraffic:getEntryProblem(blockade, direction, admitted)
 		return LineWaitReason.ONE_WAY
 	elseif not blockade:isFree() then
 		return LineWaitReason.OTHER_WAY
-	elseif blockade:getEntryTrack(LineTraffic.getOtherWay(direction)).reserved then
+	elseif _Obj:isOnRoute(blockade:getEntryTrack(LineTraffic.getOtherWay(direction))) then
 		return LineWaitReason.ROUTE_FROM_OTHER_END
 	end
 	return nil
@@ -462,7 +462,7 @@ function LineTraffic:canFollow(blockade, request)
 	if not front or front.direction ~= request.direction or front.priority <= request.priority or request.speed < front.speed then
 		return false
 	end
-	return not blockade:isFree() or blockade:getEntryTrack(request.direction).reserved
+	return not blockade:isFree() or _Obj:isOnRoute(blockade:getEntryTrack(request.direction))
 end
 
 ---Returns a train waiting to go onto the given free blockade the given way, which goes first instead of the given train, which would turn
@@ -512,7 +512,7 @@ function LineTraffic:countTrainsOnWay(blockade, direction, counts)
 		end
 	end
 	local count = _Utils.tableCountKeys(trains)
-	if blockade:getEntryTrack(direction).reserved then
+	if _Obj:isOnRoute(blockade:getEntryTrack(direction)) then
 		count = count + 1
 	end
 	return count

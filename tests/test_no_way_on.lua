@@ -8,6 +8,7 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _TileDB = require("lua.core.TileDatabase")()
 local Time = require("lua.core.Time")
+local Speed = require("lua.core.Enums.Speed")
 _CurrentTime = Time.hm(10, 0)
 
 local notifications = {}
@@ -19,6 +20,9 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
+local PathMode = require("lua.core.Enums.PathMode")
+local TrackHold = require("lua.core.TrackHold")
+local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local MapIndex = require("lua.core.MapIndex")
 
 -- The train goes east: line LW, station ST, line LE, and the final station FIN.
@@ -243,89 +247,178 @@ local function substituteOnly()
 	end
 end
 
-T.test("a route over a semaphore which can show only the substitute signal is set up to it, and the rest when the train is in front of it", function()
+---Runs the given command of the client, its notifications noted as the ones of `_Com`.
+local function runCommand(command)
+	local com = require("lua.Communication.Communication")()
+	com.notify = function(_, text) table.insert(notifications, tostring(text)) end
+	com:doCommand(command)
+end
+
+---Returns the key of the holder of the given track, or `"-"` if it is not held, and whether it is held for the way past a substitute signal.
+local function holdOf(trackID)
+	local hold = _Obj:getTrackHold(trackID)
+	return hold and TrackHold.getKey(hold.holder, hold.id) or "-", hold ~= nil and hold.reason == TrackHoldReason.SUBSTITUTE
+end
+
+---A vehicle of the given train, R1 if not given, enters the given track, which becomes occupied, and the track is returned.
+local function enter(trackID, timetableID)
+	local track = _Obj:assertGetTrack(trackID)
+	track.vehicles[{timetable = timetableID or "R1"}] = 1
+	track:busy()
+	return track
+end
+
+---Sets the train R1 going over S_E1, which can show only the substitute signal, with its front in front of it, and returns the train.
+local function inFrontOfSubstitute()
+	setup("TX")
+	substituteOnly()
+	local train = register()
+	train:dispatch()
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	train:dispatch()
+	return train
+end
+
+T.test("a route over a semaphore which can show only the substitute signal is set up to it, and the way past it is held when the train is in front of it", function()
 	setup("TX")
 	substituteOnly()
 	local train = register()
 	train:dispatch()
 	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1", "resume from " .. tostring(train.steps[1].resumeSemaphore))
-	assert(_Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("TW2").reserved, "the substitute signal is lit before the train is in front of it")
+	assert(_Obj:assertGetTrack("T1").reserved and not _Obj:assertGetTrack("TW2").reserved and holdOf("TW2") == "-", "the substitute signal is lit before the train is in front of it")
 	-- The front of the train is on track 1, in front of S_E1.
 	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
 	train:dispatch()
-	assert(train.step == 2 and _Obj:assertGetTrack("TW2").reserved, "the rest of the route is not set")
 	local semaphore = _Obj:assertGetSemaphore("S_E1")
-	assert(semaphore.image == "sz1", tostring(semaphore.image))
+	assert(train.step == 2 and semaphore.image == "sz1" and semaphore.speed == Speed.SZ, tostring(semaphore.image))
+	-- No route is set past the substitute signal: its tracks are held for the train instead.
+	for _, trackID in ipairs({"TW2", "TX"}) do
+		local key, substitute = holdOf(trackID)
+		assert(not _Obj:assertGetTrack(trackID).reserved and key == "0:R1" and substitute and _Obj:isOnRoute(_Obj:assertGetTrack(trackID)), trackID .. " " .. key)
+	end
+	assert(_Obj.substituteWays:getSwitchLock("W2") == "S_E1" and not _Obj.substituteWays:getSwitchLock("W1"), "the switch of the way is not locked")
 	allEvents()
 end)
 
-T.test("a substitute signal which goes out before the train has passed it is lit again, and not after", function()
-	setup("TX")
-	substituteOnly()
-	local train = register()
-	train:dispatch()
-	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
-	train:dispatch()
-	assert(train.step == 2)
-	-- The signal goes out: the simulator frees the route from it, and shows stop.
-	local semaphore = _Obj:assertGetSemaphore("S_E1")
-	semaphore:unreserveAllTracks()
-	semaphore:stop()
-	_Obj:onSubstituteSignalGone("S_E1", {"TW2", "TX"})
-	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1" and not _Obj:assertGetTrack("TW2").reserved)
-	assert(notifications[#notifications]:find("lit again", 1, true), notifications[#notifications])
-	train:dispatch()
-	assert(train.step == 2 and _Obj:assertGetTrack("TW2").reserved, "it is not lit again")
-	-- The train has passed it: nothing is set again.
-	local tw2 = _Obj:assertGetTrack("TW2")
-	tw2.vehicles[{timetable = "R1"}] = 1
-	tw2.occupied = true
-	semaphore:unreserveAllTracks()
-	semaphore:stop()
-	_Obj:onSubstituteSignalGone("S_E1", {"TW2", "TX"})
-	assert(train.step == 2, "lit again after the train has passed it")
-	allEvents()
-end)
-
-T.test("a substitute signal which goes out while the route out of the step is set only partially is lit again", function()
-	setup("TX")
-	substituteOnly()
-	local train = register()
-	-- The route is set up to S_E1, which can show only the substitute signal: the rest is set from there.
-	train:dispatch()
-	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1" and _Obj:assertGetTrack("T1").reserved)
-	-- The signal of S_W goes out before the train has passed it, as if it had shown the substitute signal too.
-	local semaphore = _Obj:assertGetSemaphore("S_W")
-	semaphore:unreserveAllTracks()
-	semaphore:stop()
-	_Obj:onSubstituteSignalGone("S_W", {"TW1", "T1"})
-	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_W" and train.steps[1].relight == "S_W", tostring(train.steps[1].resumeSemaphore))
-	train:dispatch()
-	assert(_Obj:assertGetTrack("T1").reserved and train.steps[1].resumeSemaphore == "S_E1", "the route from S_W is not set again")
-	allEvents()
-end)
-
-T.test("a substitute signal which goes out after routes out of later steps have been set is lit again, without going back in the plan", function()
-	setup("TX")
-	local train = register()
-	train:dispatch()
-	assert(train.step == 2 and _Obj:assertGetTrack("TX").reserved, "the route through the station is set")
-	-- As if the train stopped on track 1 without a wait, and the route out of it had been set already, from S_E1.
+T.test("nothing else is set over the way past a substitute signal, and its switch is not thrown, not even by hand", function()
+	inFrontOfSubstitute()
 	local st = _Obj:assertGetSchematic("ST")
-	table.insert(train.steps, 2, {tile = assert(st.index:getTrack("T1")).trainTarget})
-	train.step = 3
-	_Obj.setRoutes:note("S_E1", "IC1", st, 2)
-	-- The signal of S_W goes out before the train has passed it.
-	local semaphore = _Obj:assertGetSemaphore("S_W")
-	semaphore:unreserveAllTracks()
-	semaphore:stop()
-	assert(not _Obj:assertGetTrack("T1").reserved and _Obj:assertGetTrack("TX").reserved)
-	_Obj:onSubstituteSignalGone("S_W", {"TW1", "T1"})
-	assert(train.step == 3 and train.pendingRelights.S_W == 1, "goes back in the plan")
+	local route = assert(st:pathfindTiles(assert(st.index:getSemaphore("S_E4")), assert(st:getPathTarget("TX", PathMode.TRAIN)), PathMode.TRAIN, true))
+	local texts = {}
+	for _, problem in ipairs(route:getProblems()) do
+		table.insert(texts, tostring(problem.text))
+	end
+	local text = table.concat(texts, "; ")
+	assert(text:find("TW2", 1, true) and text:find("W2", 1, true) and #texts >= 3, text)
+	local switch = _Obj:assertGetSwitch("W2")
+	local state = switch.state
+	runCommand("j W2 " .. (state and "-" or "+"))
+	assert(switch.state == state and notifications[#notifications]:find("W2", 1, true), notifications[#notifications])
+	allEvents()
+end)
+
+T.test("a substitute signal which goes out before the way past it is entered is lit again without going back in the plan, and not after", function()
+	local train = inFrontOfSubstitute()
+	local semaphore = _Obj:assertGetSemaphore("S_E1")
+	local events = {}
+	rawset(_API, "eventDispatch", function(_, name) table.insert(events, name) end)
+	-- The signal goes out: a light semaphore keeps its image, as the simulator shows stop by itself.
+	_Obj:onSubstituteSignalGone("S_E1")
 	assert(notifications[#notifications]:find("lit again", 1, true), notifications[#notifications])
-	train:dispatch()
-	assert(_Obj:assertGetTrack("T1").reserved and not semaphore:isStop() and next(train.pendingRelights) == nil, "S_W is not lit again")
-	assert(train.step == 3, "the plan has changed")
+	assert(train.step == 2 and holdOf("TW2") == "0:R1", "the way is not held")
+	_Obj.substituteWays:update()
+	assert(table.concat(events, ","):find("s_e1_sz1", 1, true), table.concat(events, ","))
+	-- A shape semaphore shows its stop signal: it is lit again with the same signal.
+	events = {}
+	semaphore:stop()
+	assert(semaphore:isStop())
+	_Obj:onSubstituteSignalGone("S_E1")
+	_Obj.substituteWays:update()
+	assert(semaphore.image == "sz1" and semaphore.speed == Speed.SZ and not semaphore:isStop(), tostring(semaphore.image))
+	assert(train.step == 2, "the plan has changed")
+	-- The train has passed it: it is not lit again, and the route is forgotten.
+	enter("TW2")
+	local count = #notifications
+	_Obj:onSubstituteSignalGone("S_E1")
+	assert(#notifications == count and not _Obj.substituteWays:get("S_E1").relight, "lit again after the train has passed it")
+	assert(_Obj.setRoutes:getTrain("S_E1") == nil, "the route is not forgotten")
+	rawset(_API, "eventDispatch", nil)
+	allEvents()
+end)
+
+T.test("the way past a substitute signal is released track by track behind the train, and its last track once the train is on it", function()
+	inFrontOfSubstitute()
+	-- The way leads out of the station onto the line track M1.
+	assert(holdOf("M1") == "0:R1" and _Obj:isOnRoute(_Obj:assertGetTrack("M1")), "the line track is not held")
+	local tw2, tx = enter("TW2"), enter("TX")
+	assert(holdOf("TW2") == "0:R1" and holdOf("TX") == "0:R1" and holdOf("M1") == "0:R1")
+	enter("M1")
+	assert(holdOf("M1") == "-", "the last track is held while the train is on it")
+	tw2:free()
+	assert(holdOf("TW2") == "-" and holdOf("TX") == "0:R1" and not _Obj.substituteWays:getSwitchLock("W2"), "the switch is locked behind the train")
+	tx:free()
+	assert(holdOf("TX") == "-" and not _Obj.substituteWays:get("S_E1"), "the way is still held")
+	allEvents()
+end)
+
+T.test("a track of the way past a substitute signal which the simulator does not see is released once the train has passed it", function()
+	inFrontOfSubstitute()
+	-- The front of the train on a track which is not on the way, while the way has not been gone over: nothing is released.
+	_Obj.trainTracker.heads.R1 = {track = "T4", from = "TW1"}
+	_Obj:assertGetTrack("T4"):busy()
+	_Obj:assertGetTrack("T4"):free()
+	assert(holdOf("TW2") == "0:R1" and holdOf("TX") == "0:R1" and holdOf("M1") == "0:R1", "released before the train has gone over the way")
+	-- TW2 is not seen: it is released once the train is on TX, as it is not occupied.
+	enter("TX")
+	assert(holdOf("TW2") == "-" and holdOf("TX") == "0:R1" and holdOf("M1") == "0:R1", holdOf("TW2"))
+	-- Neither is the line track M1: it is released once the front of the train is on a track after the way.
+	_Obj.trainTracker.heads.R1 = {track = "F1", from = "F0"}
+	_Obj:assertGetTrack("F1"):busy()
+	assert(holdOf("M1") == "-" and holdOf("TX") == "0:R1", "the line track is still held")
+	allEvents()
+end)
+
+T.test("another move running onto the way past a substitute signal does not enter it: the way stays held, and its signal is lit again", function()
+	inFrontOfSubstitute()
+	local events = {}
+	rawset(_API, "eventDispatch", function(_, name) table.insert(events, name) end)
+	-- A shunting move runs onto TX and back.
+	local tx = enter("TX", "SM42")
+	assert(holdOf("TW2") == "0:R1" and holdOf("TX") == "0:R1" and holdOf("M1") == "0:R1" and not _Obj.substituteWays.isEntered(assert(_Obj.substituteWays:get("S_E1"))), "entered by another move")
+	tx:free()
+	assert(holdOf("TX") == "0:R1", "released behind another move")
+	_Obj:onSubstituteSignalGone("S_E1")
+	_Obj.substituteWays:update()
+	assert(table.concat(events, ","):find("s_e1_sz1", 1, true), "not lit again: " .. table.concat(events, ","))
+	-- A track another move stands on while the train goes over it is released once it is left.
+	tx = enter("TX", "SM42")
+	enter("TW2")
+	enter("M1")
+	assert(holdOf("TX") == "0:R1", "released under another move")
+	tx:free()
+	assert(holdOf("TX") == "-", "still held behind the train")
+	rawset(_API, "eventDispatch", nil)
+	allEvents()
+end)
+
+T.test("a way past a substitute signal set by hand is held for the dispatcher, released when the signal goes out before it is entered, and by `su`", function()
+	setup("TX")
+	substituteOnly()
+	local st = _Obj:assertGetSchematic("ST")
+	local function setByHand()
+		_Obj:assertGetSemaphore("S_E1"):stop()
+		local route = assert(st:pathfindTiles(assert(st.index:getSemaphore("S_E1")), assert(st:getPathTarget("TX", PathMode.TRAIN)), PathMode.TRAIN))
+		assert(st:setRoute(route, "TX"))
+		assert(holdOf("TW2") == "3:dyspozytor" and holdOf("TX") == "3:dyspozytor", holdOf("TW2"))
+	end
+	setByHand()
+	local count = #notifications
+	_Obj:onSubstituteSignalGone("S_E1")
+	assert(holdOf("TW2") == "-" and holdOf("TX") == "-" and #notifications == count, "lit again")
+	setByHand()
+	runCommand("su S_E1")
+	assert(holdOf("TW2") == "-" and holdOf("TX") == "-" and _Obj:assertGetSemaphore("S_E1"):isStop())
+	allEvents()
 end)
 
 T.finish()

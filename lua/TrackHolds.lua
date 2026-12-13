@@ -13,14 +13,6 @@ local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 ---@overload fun(): TrackHolds
 local TrackHolds = Class:derive("TrackHolds")
 
----The texts of the holders, see `TrackHolds.describe()`.
-local HOLDER_TEXTS = {
-	[TrackHoldHolder.TRAIN] = "trackHold.holder.train",
-	[TrackHoldHolder.SHUNTING] = "trackHold.holder.shunting",
-	[TrackHoldHolder.PARKING] = "trackHold.holder.parking",
-	[TrackHoldHolder.DISPATCHER] = "trackHold.holder.dispatcher",
-}
-
 ---A track held for someone else, which a move waits for (see `ShuntingWaitReason.TRACK_HELD`), and its hold.
 ---@alias TrackHoldWait {track: string, hold: TrackHold}
 
@@ -36,18 +28,11 @@ function TrackHolds:new()
 	self.holds = {}
 end
 
----Returns the message telling who the given hold is for, e.g. "manewry SM42-550".
----@param hold TrackHold The hold.
----@return Message
-function TrackHolds.describe(hold)
-	return Message(HOLDER_TEXTS[hold.holder], {id = hold.id})
-end
-
 ---Returns the text of what the given wait waits for, as the client is told it (`ShuntingWaitReason.TRACK_HELD`), e.g. `"T1 (manewry SM42-550)"`.
 ---@param wait TrackHoldWait The wait.
 ---@return string
 function TrackHolds.getWaitText(wait)
-	return string.format("%s (%s)", wait.track, Message.toText(TrackHolds.describe(wait.hold), "pl"))
+	return string.format("%s (%s)", wait.track, Message.toText(TrackHold.describe(wait.hold), "pl"))
 end
 
 ---Returns the first of the given tracks held for someone else than the given holder, and its hold, or `nil` if none is.
@@ -102,7 +87,7 @@ function TrackHolds:hold(trackID, holder, id, reason)
 		return true
 	end
 	self.holds[trackID] = {holder = holder, id = id, reason = reason}
-	_Log.write(string.format("Track %s held for %s", trackID, tostring(TrackHolds.describe(self.holds[trackID]))), Severity.INFO)
+	_Log.write(string.format("Track %s held for %s", trackID, tostring(TrackHold.describe(self.holds[trackID]))), Severity.INFO)
 	_Com:setTrackHold(trackID, self.holds[trackID])
 	return true
 end
@@ -117,7 +102,7 @@ function TrackHolds:remove(trackID)
 		return nil
 	end
 	self.holds[trackID] = nil
-	_Log.write(string.format("Track %s released, held for %s", trackID, tostring(TrackHolds.describe(hold))), Severity.INFO)
+	_Log.write(string.format("Track %s released, held for %s", trackID, tostring(TrackHold.describe(hold))), Severity.INFO)
 	_Com:setTrackHold(trackID, nil)
 	return hold
 end

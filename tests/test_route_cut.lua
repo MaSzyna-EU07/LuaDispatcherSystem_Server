@@ -173,7 +173,7 @@ T.test("a route the train has passed is forgotten, so that a substitute signal g
 	-- IC1 has gone on, and the substitute signal of S_W goes out, e.g. after a route by hand.
 	tw1.vehicles = {}
 	tw1:free()
-	_Obj:onSubstituteSignalGone("S_W", {"TW1", "T1W", "T1"})
+	_Obj:onSubstituteSignalGone("S_W")
 	assert(train.step == 2 and not train.steps[1].resumeSemaphore, "not taken back")
 end)
 

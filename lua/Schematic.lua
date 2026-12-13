@@ -121,6 +121,24 @@ end
 ---@param byHandTo string? What the route asked for by hand leads to, e.g. the track ID, for the client.
 ---@return boolean, integer, ItineraryProblem?
 function Schematic:setRoute(route, byHandTo)
+	-- A semaphore of the route may show Sz only until the semaphores after it have been set: only one which still shows it then
+	-- has its route taken as a way past Sz.
+	if _Obj.substituteWays then
+		_Obj.substituteWays:defer()
+	end
+	local success, dispatched, problem = self:dispatchItineraries(route, byHandTo)
+	if _Obj.substituteWays then
+		_Obj.substituteWays:resume()
+	end
+	return success, dispatched, problem
+end
+
+---Dispatches the itineraries of the given route, see `:setRoute()`.
+---@private
+---@param route Route The route to be set.
+---@param byHandTo string? What the route asked for by hand leads to, for the client.
+---@return boolean, integer, ItineraryProblem?
+function Schematic:dispatchItineraries(route, byHandTo)
 	local dispatched = 0
 	for i, itinerary in ipairs(route.itineraries) do
 		-- Itineraries are dispatched in order until the first one which cannot be dispatched,
@@ -138,6 +156,9 @@ function Schematic:setRoute(route, byHandTo)
 		-- A new route from the semaphore: it is no longer for the train the route before has been set for, see `SetRoutes`.
 		_Obj.setRoutes:forget(itinerary.semaphore)
 		_Obj.trainLights:onRouteSet(itinerary.semaphore, itinerary.pc2)
+		if _Obj.substituteWays then
+			_Obj.substituteWays:onRouteSet(itinerary)
+		end
 		dispatched = dispatched + 1
 	end
 	return true, dispatched

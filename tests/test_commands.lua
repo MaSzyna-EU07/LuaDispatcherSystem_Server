@@ -28,7 +28,8 @@ TrainCommands.giveTimetable = function(track, ...) record("TrainCommands.giveTim
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
 local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
 _Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end, setBlockadeAdmitted = function(_, blockade, id, admitted) record("setBlockadeAdmitted", blockade, id, admitted) end,
-	entrySchedule = require("lua.EntrySchedule")()}
+	entrySchedule = require("lua.EntrySchedule")(),
+	substituteWays = {cancel = function(_, id) record("substituteWays:cancel", id) end, getSwitchLock = function() return nil end}}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end
 _SetRandomSeed = function(seed) record("setRandomSeed", seed) end
@@ -68,7 +69,7 @@ test("s A 1 1 w23", E)         -- invalid flag
 test("s A 1 1 w24 extra", E)   -- too many parameters
 test("s Nope 1", E)            -- unknown semaphore
 -- su, j, ju, t, tr, tc, nt
-test("su A", {{"semaphore:stop", "A"}, {"semaphore:unreserveAllTracks", "A"}})
+test("su A", {{"semaphore:stop", "A"}, {"semaphore:unreserveAllTracks", "A"}, {"substituteWays:cancel", "A"}})
 test("j J1 +", {{"switch:setState", "J1", true}})
 test("j J1 -", {{"switch:setState", "J1", false}})
 test("j J1 x", E)
