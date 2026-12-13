@@ -65,6 +65,10 @@ function session.createSimulator()
 		files = {},
 		---Whether each event exists, keyed by its name.
 		existing = {},
+		---Whether each event exists, as the simulator has answered anywhere in the session, keyed by its name: the answer when the replay
+		---asks before it has come to the answer written, e.g. as the server asks in another order than in the session. The events
+		---of the scenery do not change during the session.
+		existingAnywhere = {},
 		---The stand-ins for the vehicles, keyed by their names.
 		vehicles = {},
 		---The lines the server has written to the log of the simulator (`log.txt`). The simulator writes there the lines of the log
@@ -93,6 +97,9 @@ function session.createSimulator()
 		event_getname = function(event) return event.name end,
 		event_exists = function(name)
 			if sim.existing[name] == nil then
+				if sim.existingAnywhere[name] ~= nil then
+					return sim.existingAnywhere[name]
+				end
 				unanswered("event_exists " .. name)
 				return false
 			end
@@ -441,6 +448,11 @@ function session.replay(projectPath, messages, scenario, version)
 		if message.op == Op.SIM_ISOLATED_LENGTH then
 			sim.tellTrackLengths()
 			break
+		end
+	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_EVENT_EXISTS and sim.existingAnywhere[message[1]] == nil then
+			sim.existingAnywhere[message[1]] = message[2] == 1
 		end
 	end
 	local Random = require("lua.core.Random")
