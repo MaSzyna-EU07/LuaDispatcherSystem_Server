@@ -27,8 +27,12 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---
 ---The shunting gives way to the trains: the route of a move is set only if no train needs any of its tracks soon
 ---(see `DispatcherTrain.findTrainNeedingTrack()`), and the target track is taken for the trains meanwhile (see `Objects:isShuntingTarget()`).
+---
+---The shunting may be tied to a train standing on the track of the cars or on the target track (see `train`), e.g. by a shunting program
+---(see `ShuntingProgram`): the locomotive comes to that track from the end away from the front of the train, where its locomotive is, to take
+---its cars, or to bring the cars to it, and it does not give way to that train.
 ---@class ShuntingTask : ShuntingJob
----@overload fun(schematic: Schematic, trackID: string, locomotive: string, from: string, to: string, couplers: integer, count: integer?, couple: boolean?): ShuntingTask
+---@overload fun(schematic: Schematic, trackID: string, locomotive: string, from: string, to: string, couplers: integer, count: integer?, couple: boolean?, train: string?): ShuntingTask
 local ShuntingTask = ShuntingJob:derive("ShuntingTask")
 
 ShuntingTask.CANNOT_SEND = "shunting.cannotSend"
@@ -123,7 +127,8 @@ end
 ---@param couplers integer The couplers the locomotive couples to the cars with, see `FREIGHT_COUPLERS`, `PASSENGER_COUPLERS`.
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones standing on the target track, if there are any; `true` by default.
-function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, count, couple)
+---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
+function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, count, couple, train)
 	ShuntingJob.new(self, schematic, trackID, locomotive)
 	self.from = from
 	self.to = to
@@ -134,6 +139,13 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, co
 	self.count = count
 	---Whether the cars are coupled to the ones standing on the target track, if there are any.
 	self.couple = couple ~= false
+	---The train standing on the track of the cars or on the target track, which the shunting is tied to, see `ShuntingTask`.
+	---@type string?
+	self.train = train
+	---Where the train is entered from the end away from its front, as the moves are planned (see `:plan()`): its track, and the first tile of it
+	---there on the schematic.
+	---@type {track: string, tile: Tile}?
+	self.trainEnd = nil
 	---Whether the cars brought are being coupled to the ones on the target track (see `couple`), and how many vehicles the consist
 	---of the locomotive has then.
 	self.joining = false
@@ -223,6 +235,33 @@ function ShuntingTask:getTarget()
 	return not self:isDone() and self.to or nil
 end
 
+---Returns whether a move arriving as given comes to the track of the train of the shunting from the end away from its front (see `trainEnd`),
+---or does not go to that track, or the shunting has no train.
+---@private
+---@param arrival TrainHead Where the front of the locomotive arrives.
+---@return boolean
+function ShuntingTask:arrivesAtTrainEnd(arrival)
+	local trainEnd = self.trainEnd
+	return not trainEnd or arrival.track ~= trainEnd.track or arrival.tile == trainEnd.tile
+end
+
+---Finds where the train of the shunting is entered from the end away from its front, on the schematic of the shunting (see `trainEnd`).
+---Returns whether it is known, or whether the shunting has no train; `nil` if the direction of the train is not known yet.
+---@private
+---@return boolean?
+function ShuntingTask:findTrainEnd()
+	if not self.train then
+		return true
+	end
+	local head = _Obj.trainTracker:getHead(self.train)
+	local boundary = (head and head.from) and self.schematic.index:getBoundary(head.from, head.track)
+	if not (head and boundary) then
+		return nil
+	end
+	self.trainEnd = {track = head.track, tile = boundary.tile}
+	return true
+end
+
 ---Returns the steps of the cars from their track, where the front of the locomotive arrives as given, to the target track,
 ---and of the locomotive back to its track, or `nil` if there are none. Tried in this order:
 ---1. pushing them on through the other end of their track, and going back from the target track the way the locomotive has come, unless
@@ -233,6 +272,7 @@ end
 ---   going back the way it has come.
 ---The occupancy of the tracks is ignored, as the cars and the locomotive move meanwhile: the routes are set only when they are free.
 ---If allowed, the locomotive may pull them, and go back alone, without a semaphore (see `ShuntingWay`), where no route leads.
+---The cars are brought to a train standing on the target track only from the end away from its front (see `:arrivesAtTrainEnd()`).
 ---@param arrival TrainHead Where the front of the locomotive arrives on the track of the cars.
 ---@param allowWay boolean Whether ways without a semaphore may be gone.
 ---@return ShuntingStep[]?
@@ -241,7 +281,7 @@ function ShuntingTask:findTransfer(arrival, allowWay)
 	-- 1. Pushing them on.
 	for i, ahead in ipairs(self.count and {} or ShuntingJob.getSemaphoresAhead(schematic, self.from, arrival)) do
 		local _, arrivalTo = ShuntingJob.findMove(schematic, ahead.tile, self.to, true)
-		local back = arrivalTo and self:findBack(arrivalTo, allowWay)
+		local back = (arrivalTo and self:arrivesAtTrainEnd(arrivalTo)) and self:findBack(arrivalTo, allowWay)
 		if back then
 			return {newStep(ahead.tile, self.to, false, "transfer"), back}
 		end
@@ -264,7 +304,7 @@ function ShuntingTask:findTransfer(arrival, allowWay)
 			for i, pull in ipairs(self:findPulls(arrival, head, allowWay)) do
 				for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, head, pull.arrival)) do
 					local _, arrivalTo = ShuntingJob.findMove(schematic, start2, self.to, true)
-					local back = arrivalTo and self:findBack(arrivalTo, allowWay)
+					local back = (arrivalTo and self:arrivesAtTrainEnd(arrivalTo)) and self:findBack(arrivalTo, allowWay)
 					if back then
 						return {pull.step, newStep(start2, self.to, true, "transfer"), back}
 					end
@@ -378,19 +418,24 @@ function ShuntingTask:faceStep(step, trackID)
 	end
 end
 
----Plans the moves, see `ShuntingTask`: the first move to the cars which the rest can follow, going the way the locomotive faces if it can.
----Returns `false` and why if they cannot be planned; `nil` if the direction of the locomotive is not known yet.
+---Plans the moves, see `ShuntingTask`: the first move to the cars which the rest can follow, going the way the locomotive faces if it can,
+---and coming to the cars of a train from the end away from its front (see `:arrivesAtTrainEnd()`). Returns `false` and why if they cannot
+---be planned; `nil` if the direction of the locomotive, or of the train, is not known yet.
 ---@return boolean?, Message?
 function ShuntingTask:plan()
 	local starts = self:getStarts()
 	if not starts then
 		return nil, Message("shunting.directionUnknown")
 	end
+	local trainEndFound = self:findTrainEnd()
+	if not trainEndFound then
+		return nil, Message("shunting.trainDirectionUnknown", {train = tostring(self.train)})
+	end
 	-- The moves by signals first; only then the locomotive may go back without a semaphore.
 	for pass = 1, 2 do
 		for i, start in ipairs(starts) do
 			local _, arrival = ShuntingJob.findMove(self.schematic, start.tile, self.from, true)
-			local rest = arrival and self:findTransfer(arrival, pass == 2)
+			local rest = (arrival and self:arrivesAtTrainEnd(arrival)) and self:findTransfer(arrival, pass == 2)
 			if rest then
 				self.steps = {newStep(start.tile, self.from, not start.ahead, "fetch")}
 				for j, step in ipairs(rest) do
@@ -474,6 +519,7 @@ function ShuntingTask:updateMove()
 		return
 	end
 	self:stopWatching(move)
+	self:releaseTarget(move)
 	if move.way then
 		self:stopOnWay(move)
 	end
@@ -614,13 +660,14 @@ function ShuntingTask:updateUncoupling()
 end
 
 ---Returns whether the given route of a move may be set now: no train needs any of its tracks soon, as the trains go first
----(see `DispatcherTrain.findTrainNeedingTrack()`). The route waits otherwise, and the log is told which train it waits for, once for each one.
+---(see `DispatcherTrain.findTrainNeedingTrack()`), but the train of the shunting (see `train`), which waits for it. The route waits otherwise,
+---and the log is told which train it waits for, once for each one.
 ---@protected
 ---@param route Route The route.
 ---@return boolean
 function ShuntingTask:mayUseRoute(route)
 	for i, trackID in ipairs(_Utils.tableGetSortedKeys(route:getTracks())) do
-		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic)
+		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, self.train)
 		if train then
 			if train ~= self.waitingFor then
 				self.waitingFor = train
@@ -644,7 +691,7 @@ function ShuntingTask:mayUseWay(way, target)
 		table.insert(trackIDs, trackID)
 	end
 	for i, trackID in ipairs(trackIDs) do
-		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic)
+		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, self.train)
 		if train then
 			if train ~= self.waitingFor then
 				self.waitingFor = train

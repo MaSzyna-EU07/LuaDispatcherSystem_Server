@@ -994,6 +994,13 @@ function DispatcherTrain:dispatch()
 		self:setStatus(TrainWaitReason.PARKED, parking:getParkingTrack(), parking.backAt)
 		return
 	end
+	local shunting = _Obj:getShuntingHold(self.timetable.id)
+	if shunting then
+		-- A shunting locomotive brings the cars to the train, see `ShuntingProgram`.
+		_Log.write(string.format("Train %s not dispatched: it waits for the cars brought by %s", self.timetable.id, shunting), Severity.INFO)
+		self:setStatus(TrainWaitReason.SHUNTING, shunting)
+		return
+	end
 	if _Obj:getRunAround(self.timetable.id) then
 		-- The locomotive is running around the train, and the run-around sets its own routes.
 		_Log.write(string.format("Train %s not dispatched: its locomotive is running around it", self.timetable.id), Severity.INFO)

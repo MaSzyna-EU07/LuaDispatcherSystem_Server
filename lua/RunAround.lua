@@ -311,6 +311,7 @@ function RunAround:update()
 			return
 		end
 		self:stopWatching(move)
+		self:releaseTarget(move)
 		if self.move == #self.moves then
 			self.state = "coupling"
 			self:updateCoupling()

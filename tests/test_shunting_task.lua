@@ -290,6 +290,17 @@ local function describeSteps(task)
 	return table.concat(texts, " ")
 end
 
+T.test("the track of the cars, reserved by the route though occupied, is released once the locomotive is there, so that cars can be brought back to it", function()
+	setUp()
+	local task = assert(start())
+	wait(1)
+	assert(untilRoute("S_X"))
+	assert(track("TA").reserved, "the route reserves the track of the cars, which is occupied, so entering it does not release it")
+	go(task.steps[1].move, "TW1")
+	wait(1)
+	assert(task.state == "coupling" and not track("TA").reserved, task.state)
+end)
+
 T.test("a number of the cars is taken: the locomotive is uncoupled from the rest, which stays on their track, and pulls the ones it has", function()
 	setUp()
 	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 1)
@@ -408,6 +419,55 @@ T.test("cars on the target track keep the locomotive from pulling the cars strai
 	wait(1)
 	local plan = describeSteps(task)
 	assert(not plan:find("S_A>T1< S_1E>TX", 1, true), plan)
+end)
+
+T.test("the locomotive comes to the cars of a train from the end away from its front, and does not give way to that train", function()
+	setUp()
+	-- The train R1 on T1 has come from the east, so its front, with its locomotive, is at the west end.
+	free("TA")
+	enter("T1", {timetable = "R1"})
+	enter("T1", car1)
+	_Obj.trainTracker:setHead("R1", track("T1"), "TW2")
+	local dispatcher = _Obj:assertGetSchematic("ST").dispatcher
+	dispatcher.trains.R1 = {willGoOver = function() return true end}
+	local task = assert(_Obj:createShuntingTask(track("TX"), "T1", "TA", false, 1, true, "R1"))
+	wait(1)
+	assert(describeSteps(task):find("^S_X>T1<"), describeSteps(task))
+	assert(untilRoute("S_X") and task.waitingFor == nil, "R1 waits for the shunting")
+	-- Another train needing the tracks goes first.
+	dispatcher.trains.R1, dispatcher.trains.R2 = nil, {willGoOver = function() return true end}
+	go(task.steps[1].move, "TW2")
+	consistLength = 3
+	wait(12)
+	assert(task.state == "cutting", task.state)
+	wait(12)
+	consistLength = 2
+	for _ = 1, 120 do
+		if task.waitingFor then
+			break
+		end
+		wait(1)
+	end
+	assert(task.waitingFor == "R2" and _Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, tostring(task.waitingFor))
+	-- Come from the west, the train has its front at the east end, the only one the locomotive can come to from TX.
+	setUp()
+	free("TA")
+	enter("T1", {timetable = "R1"})
+	_Obj.trainTracker:setHead("R1", track("T1"), "TW1")
+	local other = assert(_Obj:createShuntingTask(track("TX"), "T1", "TA", false, 1, true, "R1"))
+	wait(1)
+	assert(other:isDone() and other.problem and other.problem.key == "shunting.noWay", notifications[#notifications])
+end)
+
+T.test("the shunting tied to a train waits for the direction of the train, and stops if it is not known", function()
+	setUp()
+	free("TA")
+	enter("T1", {timetable = "R1"})
+	local task = assert(_Obj:createShuntingTask(track("TX"), "TA", "T1", false, nil, true, "R9"))
+	wait(30)
+	assert(task.state == "planning" and #task.steps == 0)
+	wait(40)
+	assert(task:isDone() and task.problem and task.problem.key == "shunting.trainDirectionUnknown", tostring(task.problem))
 end)
 
 T.test("a shunting program of the file starts its task from the home track of the locomotive, and is paused once the task is stopped", function()

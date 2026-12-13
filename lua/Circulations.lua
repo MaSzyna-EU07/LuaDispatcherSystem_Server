@@ -134,6 +134,9 @@ function Circulations:check()
 		getShuntingSchematic = function(trackID)
 			return _MapIndex:getShuntingSchematicForTrack(trackID)
 		end,
+		getStationForTrack = function(trackID)
+			return _MapIndex:getStationForTrack(trackID)
+		end,
 		checkTimetable = function(number, data)
 			if not TrainWays.getTarget(Circulations.preview(number, data)) then
 				return Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)})
@@ -283,6 +286,18 @@ function Circulations:update()
 	for i, program in ipairs(self.shuntingPrograms) do
 		program:update()
 	end
+end
+
+---Returns the shunting program which the given train waits for before its departure (see `ShuntingProgram:holdsTrain()`), or `nil`.
+---@param timetableID string The timetable ID of the train.
+---@return ShuntingProgram?
+function Circulations:findShuntingHold(timetableID)
+	for i, program in ipairs(self.shuntingPrograms) do
+		if program:holdsTrain(timetableID) then
+			return program
+		end
+	end
+	return nil
 end
 
 ---Returns the shunting program which has the given track (see `ShuntingProgram:hasTrack()`), or `nil`.

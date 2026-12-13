@@ -713,6 +713,18 @@ function ShuntingJob:stopWatching(move)
 	end
 end
 
+---Releases the target track of the given move once it is done, if it is still reserved: a track occupied already when the route has been set,
+---e.g. by the cars the train couples to, is not freed of the reservation by the train entering it (see `Track:busy()`), and the reservation
+---would keep the next routes from being set there, e.g. the next move of a shunting bringing the cars back to that track.
+---@protected
+---@param move ShuntingMove The move.
+function ShuntingJob:releaseTarget(move)
+	local target = _Obj:getTrack(move.target)
+	if target and target.reserved and target.occupied then
+		target:unreserve()
+	end
+end
+
 ---Returns whether the train has cleared the route of the given move: the target track is occupied, and all the other tracks of the route
 ---have been occupied and are free again, e.g. the switches it goes back through. The target track alone does not tell it,
 ---as e.g. on the last move of a run-around the cars of the train keep it occupied all the time.

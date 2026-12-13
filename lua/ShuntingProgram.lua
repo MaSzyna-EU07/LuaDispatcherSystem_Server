@@ -5,6 +5,7 @@ local Message = require("lua.core.Message")
 local TimetableFile = require("lua.core.TimetableFile")
 local Utils = require("lua.core.utils")
 local TrainCommands = require("lua.TrainCommands")
+local ServerTimetable = require("lua.ServerTimetable")
 
 ---A shunting program of the file of the timetables (see `TimetableFile`): one shunting locomotive, found by its vehicle name in the scenery,
 ---which stands on its home track and does the tasks one after another, from the first one, each taking the cars from a track to another and
@@ -12,12 +13,23 @@ local TrainCommands = require("lua.TrainCommands")
 ---before it has finished and the locomotive stands on its home track; a late task starts at once. A task which fails or is stopped
 ---(see `Objects:stopShunting()`) pauses the program, as the cars may not stand where the next tasks expect them: it is resumed from that task,
 ---or the task is skipped, by a command (see `:resume()`, `:skip()`).
+---
+---A task may be tied to a train (see `TimetableFile.isTrainTask()`), standing at the station of the home track (see `:checkTrain()`):
+---- after its arrival, the given minutes after it has entered its track there, the cars are taken from that track: all its vehicles but its
+---  locomotive, which stays there, the shunting locomotive coming from the other end (`"stays"`); or, once its locomotive has left the track,
+---  the cars left there (`"leaves"`); the track is remembered, so that several tasks can take the cars of one train;
+---- before its departure, from the given minutes before its planned departure, the cars are brought to its track and coupled to it, from the end
+---  away from its locomotive; the train waits for it (see `:holdsTrain()`), unless the program is paused.
+---The client is told once if the train has not come `TRAIN_WAIT_LIMIT` after its time, and the program is paused if it has left without the task.
 ---@class ShuntingProgram : Class
 ---@overload fun(data: table): ShuntingProgram
 local ShuntingProgram = Class:derive("ShuntingProgram")
 
 ---After how many seconds without the locomotive on its home track, when a task could start, the client is told, once.
 local LOCOMOTIVE_WAIT_LIMIT = 2 * 60
+---After how many seconds of the simulation after the time of a task tied to a train, or after it could start if that is not known, without
+---the train, the client is told, once.
+local TRAIN_WAIT_LIMIT = 30 * 60
 
 ---Creates the program of the given data of the file. It starts on the first update, see `:update()`.
 ---@param data table The program, see `TimetableFile`.
@@ -50,6 +62,261 @@ function ShuntingProgram:new(data)
 	self.waitTold = false
 	---Whether the client has been told that the locomotive stands on its home track.
 	self.locomotiveFound = false
+	---The tracks of the current task while it goes on, see `:hasTrack()`, and the train it is tied to, if any.
+	---@type {from: string, to: string}?
+	self.taskTracks = nil
+	---@type string?
+	self.taskTrain = nil
+	---What has been seen of the train of the current task, if it is tied to one (see `:checkTrain()`): the track it has stood on at the station
+	---before its departure, since when it has been waited for, as the seconds of `_CurrentTime`, and whether the client has been told.
+	---@type string?
+	self.trainTrack = nil
+	---@type integer?
+	self.trainWaitSince = nil
+	self.trainWaitTold = false
+	---The trains of the tasks seen at the station after their arrival, by their timetable IDs: the track each has stood on, and when it has
+	---arrived, as the seconds of `_CurrentTime`. Kept for all the tasks, so that the next ones take the cars left on that track, also after
+	---the locomotive of the train has left them (see `:checkArrived()`).
+	---@type table<string, {track: string, time: integer}>
+	self.arrivals = {}
+end
+
+---Returns the schematic where the home track of this program has a shunting target, if any.
+---@return Schematic?
+function ShuntingProgram:getSchematic()
+	return _MapIndex:getShuntingSchematicForTrack(self.home)
+end
+
+---Returns the name of the station of this program, where the trains of its tasks stop: of its home track, or of the tracks of its tasks
+---(see `TimetableFile.getShuntingStation()`), or `nil` if there is none.
+---@return string?
+function ShuntingProgram:getStation()
+	return TimetableFile.getShuntingStation({home = self.home, tasks = self.tasks}, function(trackID) return _MapIndex:getStationForTrack(trackID) end)
+end
+
+---Returns the index of the stop of the given timetable at the station of this program which its train has not left yet: after its arrival
+---(`"arrival"`), at a station where it stands, not the first one, or before its departure (`"departure"`), where the dispatcher waits for it;
+---or `nil` if there is none.
+---@param timetable ServerTimetable The timetable.
+---@param at "arrival"|"departure" Which.
+---@return integer?
+function ShuntingProgram:findStop(timetable, at)
+	local station = self:getStation()
+	for i, entry in ipairs(timetable.stations) do
+		if entry.name == station and not entry.departureAct then
+			if (at == "arrival" and i > 1 and ServerTimetable.isStop(entry)) or (at == "departure" and ServerTimetable.waitsForDeparture(timetable, entry)) then
+				return i
+			end
+		end
+	end
+	return nil
+end
+
+---Returns the track the train of the given timetable stands on at the given stop, at the station of this program, if it stands there: it has
+---arrived, or starts there, has not departed, and its front is on a track with a shunting target on the schematic of this program.
+---@private
+---@param timetable ServerTimetable The timetable.
+---@param index integer The index of the stop.
+---@return string?
+function ShuntingProgram:findTrainTrack(timetable, index)
+	local entry = timetable.stations[index]
+	if timetable.currentStation ~= index or entry.departureAct or not (entry.arrivalAct or index == 1) then
+		return nil
+	end
+	local head = _Obj.trainTracker:getHead(timetable.id)
+	if not head or _MapIndex:getShuntingSchematicForTrack(head.track) ~= self:getSchematic() then
+		return nil
+	end
+	return head.track
+end
+
+---Returns the number of the cars of the given train standing on the given track: the vehicles of its consist without a drive, or, if the consist
+---is not known, the vehicles on the track but its locomotive.
+---@private
+---@param trainID string The timetable ID of the train.
+---@param trackID string The track.
+---@return integer
+function ShuntingProgram:countTrainCars(trainID, trackID)
+	local consist = _Obj.trainTracker:getConsist(trainID)
+	if not consist then
+		local track = _Obj:getTrack(trackID)
+		return track and #track:getVehicles() - 1 or 0
+	end
+	local cars = 0
+	for i, entry in ipairs(consist) do
+		local _, engineType = _API:vehicleGetData(entry.vehicle)
+		if engineType == nil or engineType == "None" then
+			cars = cars + 1
+		end
+	end
+	return cars
+end
+
+---Returns the tracks of the current task, which is tied to a train, once it can start, see `ShuntingProgram`: the track of the cars, the target track,
+---how many cars are taken, if not all of them, and whether its train is still there, so that the shunting locomotive comes to it from the end
+---away from its locomotive. A train seen after its arrival is remembered (see `arrivals`, `:checkArrived()`). Returns `nil` while it waits,
+---or `nil` and why the task cannot be done: no station is known, the train has left without it, or no cars are left.
+---@private
+---@param task table The task.
+---@return {from: string, to: string, count: integer?, train: string?}?, Message?
+function ShuntingProgram:checkTrain(task)
+	local trainID = tostring(task.train)
+	local seconds = (tonumber(task.minutes) or 0) * 60
+	if not self:getStation() then
+		return nil, Message("shunting.program.noStation")
+	end
+	local timetable = _Obj:getTimetable(trainID)
+	local index = timetable and self:findStop(timetable, task.at)
+	local trackID = (timetable and index) and self:findTrainTrack(timetable, index) or nil
+	local arrived = task.at == "arrival" and self:noteArrival(trainID) or nil
+	if arrived then
+		return self:checkArrived(task, trainID, arrived, trackID == arrived.track and trackID or nil, seconds)
+	end
+	if self.trainTrack and not trackID then
+		return nil, Message("shunting.program.trainGone", {train = trainID})
+	elseif timetable and not index then
+		return nil, Message("shunting.program.trainGone", {train = trainID})
+	end
+	local entry = (timetable and index) and timetable.stations[index] or nil
+	local time = nil
+	if entry and task.at == "arrival" then
+		time = entry.arrival and entry.arrival:getInt() + seconds
+	elseif entry and entry.departure then
+		time = entry.departure:getInt() - seconds
+	end
+	if not trackID then
+		self:waitForTrain(trainID, time)
+		return nil
+	end
+	self.trainTrack = trackID
+	if not time or _CurrentTime:getInt() < time then
+		return nil
+	end
+	return {from = tostring(task.from), to = trackID, train = trainID}
+end
+
+---Notes where the given train stands after its arrival at the station of this program, if it has not been seen there yet (see `arrivals`),
+---and returns where it has been seen, or `nil` if it has not.
+---@private
+---@param trainID string The timetable ID of the train.
+---@return {track: string, time: integer}?
+function ShuntingProgram:noteArrival(trainID)
+	local arrived = self.arrivals[trainID]
+	if arrived then
+		return arrived
+	end
+	local timetable = _Obj:getTimetable(trainID)
+	local index = timetable and self:findStop(timetable, "arrival")
+	local trackID = (timetable and index) and self:findTrainTrack(timetable, index) or nil
+	if not (timetable and index and trackID) then
+		return nil
+	end
+	local entry = timetable.stations[index]
+	arrived = {track = trackID, time = (entry.arrivalAct or _CurrentTime):getInt()}
+	self.arrivals[trainID] = arrived
+	return arrived
+end
+
+---Notes the arrivals of the trains of the tasks after their arrival not done yet, also while another task goes on, so that their tracks are known
+---if their locomotives leave them before their tasks start (see `:noteArrival()`).
+---@private
+function ShuntingProgram:watchArrivals()
+	for k = self.index, #self.tasks do
+		local task = self.tasks[k]
+		if TimetableFile.isTrainTask(task) and task.at == "arrival" then
+			self:noteArrival(tostring(task.train))
+		end
+	end
+end
+
+---Returns whether a vehicle with a driver is on the given track, of any train, also of one under another name, e.g. a locomotive which has got
+---the next timetable of its circulation there.
+---@private
+---@param track Track The track.
+---@return boolean
+function ShuntingProgram.hasDriver(track)
+	for i, vehicle in ipairs(track:getVehicles()) do
+		if _API:trainGetName(vehicle) then
+			return true
+		end
+	end
+	return false
+end
+
+---Returns the tracks of the current task after the arrival of its train, which has been seen on the given track (see `arrivals`), the given
+---seconds after it has arrived, see `:checkTrain()`. While the train stands there, and its locomotive stays (`"stays"`), the cars are taken from it;
+---once the locomotive has left them, or if it is to (`"leaves"`), the ones left there, as soon as no driver is on the track. So the cars of a train
+---can be taken by several tasks, one after another, e.g. a number of them each time.
+---@private
+---@param task table The task.
+---@param trainID string The timetable ID of the train.
+---@param arrived {track: string, time: integer} Where it has stood after its arrival, and when it has arrived.
+---@param standing string? The track it stands on now, if it is the same one.
+---@param seconds integer How many seconds after its arrival the task starts.
+---@return {from: string, to: string, count: integer?, train: string?}?, Message?
+function ShuntingProgram:checkArrived(task, trainID, arrived, standing, seconds)
+	if _CurrentTime:getInt() < arrived.time + seconds then
+		return nil
+	end
+	local count = tonumber(task.count)
+	if standing and task.trainLocomotive ~= "leaves" then
+		local cars = self:countTrainCars(trainID, standing)
+		if cars < 1 then
+			return nil, Message("shunting.program.noTrainCars", {train = trainID, track = standing})
+		end
+		return {from = standing, to = tostring(task.to), count = count and math.min(count, cars) or cars, train = trainID}
+	end
+	local track = _Obj:getTrack(arrived.track)
+	if not track or standing or ShuntingProgram.hasDriver(track) then
+		return nil
+	elseif not track.occupied then
+		return nil, Message("shunting.program.noTrainCars", {train = trainID, track = arrived.track})
+	end
+	return {from = arrived.track, to = tostring(task.to), count = count}
+end
+
+---Notes that the train of the current task is waited for, and tells the client once if it has not come `TRAIN_WAIT_LIMIT` after the given time,
+---or after it has been waited for since, if that is not known.
+---@private
+---@param trainID string The timetable ID of the train.
+---@param time integer? When it is to be there, as the seconds of `_CurrentTime`.
+function ShuntingProgram:waitForTrain(trainID, time)
+	self.trainWaitSince = self.trainWaitSince or _CurrentTime:getInt()
+	local since = time or self.trainWaitSince
+	local now = _CurrentTime:getInt()
+	if not self.trainWaitTold and now >= since + TRAIN_WAIT_LIMIT then
+		self.trainWaitTold = true
+		self:say(Message("shunting.program.waitsForTrain", {task = self.index, train = trainID, minutes = math.floor((now - since) / 60)}), NotificationColor.ORANGE)
+	end
+end
+
+---Returns whether the train of the given timetable waits for this program before its departure (see `ShuntingProgram`): the current task,
+---going on, is tied to it, or a task not done yet is to bring the cars to it, from the given minutes before its planned departure from
+---the station where it stands now. A paused, stopped or finished program does not hold it.
+---@param trainID string The timetable ID of the train.
+---@return boolean
+function ShuntingProgram:holdsTrain(trainID)
+	if self.state == "running" and self.taskTrain == trainID then
+		return true
+	elseif self.state ~= "ready" and self.state ~= "running" then
+		return false
+	end
+	local timetable = _Obj:getTimetable(trainID)
+	local index = timetable and self:findStop(timetable, "departure")
+	if not (timetable and index and self:findTrainTrack(timetable, index)) then
+		return false
+	end
+	local departure = timetable.stations[index].departure
+	for k = self.index, #self.tasks do
+		local task = self.tasks[k]
+		if TimetableFile.isTrainTask(task) and tostring(task.train) == trainID and task.at == "departure" then
+			local seconds = (tonumber(task.minutes) or 0) * 60
+			if departure and _CurrentTime:getInt() >= departure:getInt() - seconds then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 ---Tells the client the given message about this program, in the given color, or only writes it to the log without one.
@@ -91,6 +358,9 @@ end
 ---Advances the program: starts the current task once it is time and the locomotive stands on its home track, and goes on to the next one once
 ---it has finished, or pauses. Called every second, once the session runs.
 function ShuntingProgram:update()
+	if self.state == "ready" or self.state == "running" or self.state == "paused" then
+		self:watchArrivals()
+	end
 	if self.state == "ready" then
 		self:updateReady()
 	elseif self.state == "running" then
@@ -107,8 +377,23 @@ function ShuntingProgram:updateReady()
 		self.state = "stopped"
 		return
 	end
-	if _CurrentTime:getInt() < self.times[self.index]:getInt() then
-		return
+	local task = self.tasks[self.index]
+	local tracks
+	if TimetableFile.isTrainTask(task) then
+		local found, trainProblem = self:checkTrain(task)
+		if trainProblem then
+			self:pause(trainProblem)
+			return
+		elseif not found then
+			return
+		end
+		tracks = found
+	else
+		local time = self.times[self.index]
+		if not time or _CurrentTime:getInt() < time:getInt() then
+			return
+		end
+		tracks = {from = tostring(task.from), to = tostring(task.to), count = tonumber(task.count)}
 	end
 	local track = self:findLocomotive()
 	if not track then
@@ -124,15 +409,28 @@ function ShuntingProgram:updateReady()
 		self.locomotiveFound = true
 		self:say(Message("shunting.program.started", {locomotive = self.locomotive, track = self.home}), NotificationColor.GREEN)
 	end
-	local task = self.tasks[self.index]
-	self:say(Message("shunting.program.task", {task = self.index, tasks = #self.tasks, from = tostring(task.from), to = tostring(task.to)}))
+	if TimetableFile.isTrainTask(task) then
+		self:say(Message("shunting.program.trainTask", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to, train = tostring(task.train)}))
+	else
+		self:say(Message("shunting.program.task", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to}))
+	end
 	local passenger = TimetableFile.SHUNTING_CARS[task.cars] == true
-	local started, problem = _Obj:createShuntingTask(track, tostring(task.from), tostring(task.to), passenger, tonumber(task.count), task.couple ~= false)
+	-- The cars brought to a train are coupled to it.
+	local couple = task.couple ~= false or task.at == "departure"
+	local started, problem = _Obj:createShuntingTask(track, tracks.from, tracks.to, passenger, tracks.count, couple, tracks.train)
 	if not started then
 		self:pause(assert(problem))
 		return
 	end
 	self.task, self.state = started, "running"
+	self.taskTracks, self.taskTrain = {from = tracks.from, to = tracks.to}, tracks.train
+end
+
+---Forgets what has been seen of the current task: its tracks, its train and the waiting for it.
+---@private
+function ShuntingProgram:resetTask()
+	self.taskTracks, self.taskTrain = nil, nil
+	self.trainTrack, self.trainWaitSince, self.trainWaitTold = nil, nil, false
 end
 
 ---Goes on to the next task once the current one has finished, or pauses the program if it has failed or been stopped, see `:update()`.
@@ -143,6 +441,7 @@ function ShuntingProgram:updateRunning()
 		return
 	end
 	self.task = nil
+	self.taskTrain = nil
 	if not task.succeeded then
 		self:pause(task.problem or Message("shunting.program.taskStopped"))
 		return
@@ -153,6 +452,7 @@ end
 ---Goes on to the next task, or finishes the program after the last one.
 ---@private
 function ShuntingProgram:next()
+	self:resetTask()
 	self.index = self.index + 1
 	if self.index > #self.tasks then
 		self.state = "done"
@@ -177,6 +477,7 @@ function ShuntingProgram:resume()
 		return false
 	end
 	self.state = "ready"
+	self:resetTask()
 	self:say(Message("shunting.program.resumed", {task = self.index}), NotificationColor.GREEN)
 	return true
 end
@@ -199,16 +500,21 @@ function ShuntingProgram:stop()
 		_Obj.shuntingTasks[self.task.timetableID] = nil
 		self.task = nil
 	end
+	self.taskTrain = nil
 	self.state = "stopped"
 	self:say(Message("shunting.program.stopped"), NotificationColor.ORANGE)
 end
 
----Returns whether the given track is one of this program: its home track, the tracks of its current task, or a track its locomotive is on.
+---Returns whether the given track is one of this program: its home track, the tracks of its current task, also the track of its train
+---once it has started, or a track its locomotive is on.
 ---@param track Track The track.
 ---@return boolean
 function ShuntingProgram:hasTrack(track)
 	local task = self.tasks[self.index]
+	local tracks = self.taskTracks
 	if track.id == self.home or (task and (task.from == track.id or task.to == track.id)) then
+		return true
+	elseif tracks and (tracks.from == track.id or tracks.to == track.id) then
 		return true
 	end
 	return _Obj.trainTracker:isOnTrack(self:getName(), track)

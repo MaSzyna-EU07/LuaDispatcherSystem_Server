@@ -49,7 +49,7 @@ _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	getSemaphore = function(_, id) return semaphores[id] end,
 	trainTracker = T.simpleTrainTracker(),
-	getRunAround = function() return nil end, getParking = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 	isShuntingTarget = function() return false end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}

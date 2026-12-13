@@ -448,14 +448,15 @@ end
 ---@param passenger boolean Whether the cars are passenger cars.
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones on the target track, if there are any; `true` by default.
+---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
 ---@return ShuntingTask?, Message?
-function Objects:createShuntingTask(track, from, to, passenger, count, couple)
+function Objects:createShuntingTask(track, from, to, passenger, count, couple, train)
 	local start, problem = ShuntingTask.check(track, from, to, self.shuntingTasks)
 	if not start then
 		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
-	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple)
+	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple, train)
 	local started, reason = task:start(start.driver)
 	if not started then
 		return nil, reason
@@ -506,6 +507,15 @@ function Objects:controlShuntingProgram(track, action)
 	if not done then
 		_Com:notify(Message("shunting.program.message", {program = program.id, text = Message("shunting.program.notPaused")}), NotificationColor.ORANGE)
 	end
+end
+
+---Returns the name of the locomotive of the shunting program which the given train waits for before its departure, or `nil` if there is none
+---(see `ShuntingProgram:holdsTrain()`).
+---@param timetableID string The timetable ID of the train.
+---@return string?
+function Objects:getShuntingHold(timetableID)
+	local program = self.circulations:findShuntingHold(timetableID)
+	return program and program.locomotive
 end
 
 ---Returns whether the given track is the one a shunting locomotive takes cars to, so that no train is sent there meanwhile

@@ -27,7 +27,7 @@ local stationTracks = {st_kotun = "Kotuń"}
 local serverObj = {
 	getSchematicList = function() return {"S"} end,
 	assertGetSchematic = function() return {index = {getTrack = function(_, id) return stationTracks[id] and {stationID = stationTracks[id]} or {} end}} end,
-	getRunAround = function() return nil end, getParking = function() return nil end,
+	getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end,
 }
 -- Typed as a table, so that LuaLS does not check it against the server's `Objects`.
 local clientObj = Objects() --[[@as table]]

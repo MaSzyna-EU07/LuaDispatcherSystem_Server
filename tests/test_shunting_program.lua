@@ -13,7 +13,14 @@ local vehicles = {}
 _API = setmetatable({
 	trainGetName = function(_, vehicle) return vehicle.timetable end,
 	vehicleGetSceneryName = function(_, vehicle) return vehicle.scenery end,
+	vehicleGetData = function(_, vehicle) return 10, vehicle.engine or "None" end,
 }, {__index = function() return function() end end})
+-- All the tracks have shunting targets on one schematic, at the station S, but the one off it, and the home track H, a siding.
+local offSchematic = nil
+_MapIndex = {
+	getShuntingSchematicForTrack = function(_, trackID) return trackID ~= offSchematic and "SCH" or nil end,
+	getStationForTrack = function(_, trackID) return trackID ~= "H" and "S" or nil end,
+} --[[@as MapIndex]]
 _Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 
 ---A task started by the program, which finishes as the test says.
@@ -22,30 +29,54 @@ local function newTask(from, to, passenger)
 		isDone = function(self) return self.done end, stop = function(self) self.done = true end}
 end
 
+-- The train R1: from A through S, where it stops from 09:10 to 10:00, to B; where it is, its front and its consist.
+local train, head, consist
+
+---Makes the train arrive at S, on the track T, with its locomotive and two cars.
+local function arrive()
+	train.currentStation = 2
+	train.stations[2].arrivalAct = _CurrentTime
+	head = {track = "T", from = "X"}
+	local locomotive = {scenery = "EU07-001", timetable = "R1", engine = "ElectricSeriesMotor"}
+	consist = {{vehicle = locomotive}, {vehicle = {}}, {vehicle = {}}}
+	vehicles.T = {locomotive, {scenery = "car1"}, {scenery = "car2"}}
+end
+
 ---Sets up the program of the given tasks, with the locomotive on its home track H, at the given time. Each task started is kept in `started`,
 ---unless `refuse` says why it is not.
 local refuse
 local function setUp(tasks, now)
 	notifications, started, refuse = {}, {}, nil
+	train = {id = "R1", currentStation = 1, stations = {
+		{name = "A", departure = Time.hm(8, 0)},
+		{name = "S", arrival = Time.hm(9, 10), departure = Time.hm(10, 0)},
+		{name = "B", arrival = Time.hm(11, 0)},
+	}}
+	head, consist = nil, nil
 	loco.scenery, loco.timetable = "SM42-550", "SM42-550"
 	vehicles = {H = {loco}}
 	_CurrentTime = now or Time.hm(9, 0)
 	_Ticks = 0
 	_Obj = {
 		shuntingTasks = {},
-		getTrack = function(_, id) return {id = id, getVehicles = function() return vehicles[id] or {} end} end,
-		createShuntingTask = function(self, track, from, to, passenger, count, couple)
+		getTrack = function(_, id) return {id = id, occupied = #(vehicles[id] or {}) > 0, getVehicles = function() return vehicles[id] or {} end} end,
+		getTimetable = function(_, id) return id == "R1" and train or nil end,
+		createShuntingTask = function(self, track, from, to, passenger, count, couple, trainID)
 			if refuse then
 				return nil, refuse
 			end
 			assert(track.id == "H", "from the home track: " .. track.id)
 			local task = newTask(from, to, passenger)
-			task.count, task.couple = count, couple
+			task.count, task.couple, task.train = count, couple, trainID
 			table.insert(started, task)
 			self.shuntingTasks[loco.scenery] = task
 			return task
 		end,
-		trainTracker = {isOnTrack = function(_, name, track) return name == loco.scenery and track.id == "L" end},
+		trainTracker = {
+			isOnTrack = function(_, name, track) return name == loco.scenery and track.id == "L" end,
+			getHead = function(_, id) return id == "R1" and head or nil end,
+			getConsist = function(_, id) return id == "R1" and consist or nil end,
+		},
 	}
 	return ShuntingProgram({id = "P1", locomotive = "SM42-550", home = "H", tasks = tasks})
 end
@@ -179,6 +210,128 @@ T.test("a stopped program stops its task and starts no more", function()
 	assert(started[1].done and _Obj.shuntingTasks["SM42-550"] == nil and program.state == "stopped")
 	wait(program, 60)
 	assert(#started == 1 and not program:resume())
+end)
+
+T.test("a task after the arrival of a train starts the given minutes after it, taking all its vehicles but its locomotive from its track", function()
+	local program = setUp({{train = "R1", at = "arrival", minutes = 10, to = "B"}, {start = "09:00", from = "B", to = "C"}})
+	wait(program, 600)
+	assert(#started == 0, "not arrived")
+	arrive()
+	wait(program, 599)
+	assert(#started == 0, "10 minutes after the arrival")
+	wait(program, 1)
+	local task = started[1]
+	assert(task and task.from == "T" and task.to == "B" and task.count == 2 and task.train == "R1", task and tostring(task.count))
+	assert(program:holdsTrain("R1") and program:hasTrack({id = "T"}), "the train does not leave meanwhile")
+	finish(true)
+	wait(program, 2)
+	assert(not program:holdsTrain("R1") and #started == 2 and started[2].train == nil, "the next task at once, as it is late")
+end)
+
+T.test("several tasks take the cars of one train: from it while its locomotive stays, then the ones left on its track once it has gone", function()
+	local task = {train = "R1", at = "arrival", to = "B", count = 1}
+	local program = setUp({task, {train = "R1", at = "arrival", to = "C", count = 1}, {train = "R1", at = "arrival", to = "D"}, {train = "R1", at = "arrival", to = "E"}})
+	arrive()
+	wait(program, 1)
+	assert(#started == 1 and started[1].from == "T" and started[1].count == 1 and started[1].train == "R1")
+	finish(true)
+	consist[3] = nil
+	wait(program, 2)
+	assert(#started == 2 and started[2].from == "T" and started[2].to == "C" and started[2].count == 1 and started[2].train == "R1", "the train still there")
+	finish(true)
+	-- The locomotive of the train leaves the last car on T.
+	head, consist = nil, nil
+	vehicles.T = {{scenery = "car1"}}
+	wait(program, 2)
+	assert(#started == 3 and started[3].from == "T" and started[3].to == "D" and started[3].count == nil and started[3].train == nil, "the cars left")
+	finish(true)
+	vehicles.T = {}
+	wait(program, 2)
+	assert(program.state == "paused" and #started == 3, "no cars left: " .. program.state)
+end)
+
+T.test("the arrival of the train of a task is noted while an earlier task goes on, so that its cars are found after its locomotive has left", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}, {train = "R1", at = "arrival", to = "B", trainLocomotive = "leaves"}})
+	wait(program, 1)
+	assert(#started == 1)
+	arrive()
+	wait(program, 1)
+	-- The locomotive leaves for good, under its own name, before the first task has finished.
+	head = nil
+	table.remove(vehicles.T, 1)
+	finish(true)
+	wait(program, 2)
+	assert(#started == 2 and started[2].from == "T" and started[2].to == "B", tostring(#started))
+end)
+
+T.test("a task tied to a train pauses the program if no station of the program is known", function()
+	local program = setUp({{train = "R1", at = "arrival"}})
+	wait(program, 1)
+	assert(program.state == "paused" and (last():find("station", 1, true) or last():find("stacji", 1, true)), last())
+end)
+
+T.test("a task after the arrival of a train whose locomotive leaves starts once no driver is on its track, and takes all the cars", function()
+	local program = setUp({{train = "R1", at = "arrival", to = "B", trainLocomotive = "leaves"}})
+	arrive()
+	wait(program, 5)
+	assert(#started == 0, "the locomotive is there")
+	-- The next timetable of its circulation, under another name, on the same track.
+	vehicles.T[1].timetable, head = "R2", nil
+	wait(program, 5)
+	assert(#started == 0, "another driver is there")
+	table.remove(vehicles.T, 1)
+	wait(program, 1)
+	assert(#started == 1 and started[1].from == "T" and started[1].count == nil and started[1].train == nil)
+end)
+
+T.test("a task before the departure of a train starts the given minutes before it, once the train stands there, and the train waits for it", function()
+	local program = setUp({{train = "R1", at = "departure", minutes = 20, from = "A", cars = "o", couple = false}})
+	_CurrentTime = Time.hm(9, 5)
+	arrive()
+	wait(program, 30 * 60)
+	assert(#started == 0 and not program:holdsTrain("R1"), "not before 09:40")
+	wait(program, 5 * 60)
+	local task = started[1]
+	assert(task and task.from == "A" and task.to == "T" and task.couple == true and task.passenger and task.train == "R1", "coupled to the train")
+	assert(program:holdsTrain("R1"))
+	-- Failed: the program is paused, and the train goes.
+	finish(false, Message("shunting.sameTrack"))
+	wait(program, 1)
+	assert(program.state == "paused" and not program:holdsTrain("R1"))
+	assert(program:resume())
+	assert(program:holdsTrain("R1"), "held again, past 09:40")
+	wait(program, 1)
+	finish(true)
+	wait(program, 1)
+	assert(program.state == "done" and not program:holdsTrain("R1"))
+end)
+
+T.test("the train is held only at the station of the program, from the minutes before its departure, also while an earlier task goes on", function()
+	local program = setUp({{start = "09:30", from = "A", to = "B"}, {train = "R1", at = "departure", minutes = 20, from = "B"}})
+	wait(program, 50 * 60)
+	assert(#started == 1 and not program:holdsTrain("R1"), "not there yet")
+	arrive()
+	assert(program:holdsTrain("R1"), "past 09:40")
+	head, offSchematic = {track = "Q", from = "X"}, "Q"
+	assert(not program:holdsTrain("R1"), "not on a track of the schematic")
+	offSchematic = nil
+end)
+
+T.test("the client is told once if the train does not come, and the program is paused if the train has left without the task", function()
+	local program = setUp({{train = "R1", at = "departure", minutes = 20, from = "A"}})
+	-- 30 minutes after 09:40.
+	wait(program, 69 * 60 + 59)
+	assert(#notifications == 0, notifications[1])
+	wait(program, 1)
+	assert(#notifications == 1 and notifications[1]:find("R1", 1, true), notifications[1])
+	wait(program, 60)
+	assert(#notifications == 1, "once")
+	-- It has passed S.
+	train.currentStation = 3
+	train.stations[2].departureAct = _CurrentTime
+	wait(program, 1)
+	assert(program.state == "paused" and #started == 0, program.state)
+	assert(last():find("R1", 1, true), last())
 end)
 
 T.finish()

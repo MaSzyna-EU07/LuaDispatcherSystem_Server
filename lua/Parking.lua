@@ -437,6 +437,7 @@ function Parking:update()
 			return
 		end
 		self:stopWatching(move)
+		self:releaseTarget(move)
 		if self.state == "out" then
 			-- The way back is found once the train has its next timetable, see `:planBack()`.
 			self.state = "timetable"

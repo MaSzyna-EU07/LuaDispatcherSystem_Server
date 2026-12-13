@@ -31,7 +31,9 @@ local schematic = {
 	doesPathExist = function() return true end,
 }
 T.routeSchematic(schematic)
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, isShuntingTarget = function() return false end, getSemaphore = function() return nil end}
+-- The shunting locomotives the trains wait for, see `Objects:getShuntingHold()`.
+local shuntingHolds = {}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function(_, id) return shuntingHolds[id] end, isShuntingTarget = function() return false end, getSemaphore = function() return nil end}
 _Com = T.noop()
 
 local function entry(name, arrival, departure)
@@ -68,6 +70,22 @@ T.test("the route out is set only when the train stands there and 1 minute befor
 	at(10, 24)
 	d.trains[tt.id]:dispatch()
 	assert(routes() == "exitW->st1,st1->exitE" and d.trains.R1.step == 3, routes())
+end)
+
+T.test("a train waiting for the cars a shunting locomotive brings to it gets no route out, and says so", function()
+	local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
+	local d = newDispatcher()
+	local stop = entry("X", Time.hm(10, 20), Time.hm(10, 25))
+	local tt = train(d, "R3", {{"exitW"}, {"st1", stop}, {"exitE"}}, {entry("A", Time.hm(10, 0), Time.hm(10, 1)), stop})
+	occupants.st1 = "R3"
+	at(10, 30)
+	shuntingHolds.R3 = "SM42-550"
+	d.trains[tt.id]:dispatch()
+	local status = assert(d.trains[tt.id].status)
+	assert(routes() == "" and status.reason == TrainWaitReason.SHUNTING and status.by == "SM42-550", routes())
+	shuntingHolds.R3 = nil
+	d.trains[tt.id]:dispatch()
+	assert(routes() == "exitW->st1,st1->exitE", routes())
 end)
 
 T.test("a delayed train gets the route out as soon as it stands on the track", function()
