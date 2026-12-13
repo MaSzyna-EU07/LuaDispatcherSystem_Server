@@ -179,25 +179,32 @@ local COM_COMMANDS = {
 		end
 	},
 	mn = {
-		description = "Makes the shunting locomotive standing on the first track take the cars, all of them or the given number of the ones nearest to it, from the second track to the third one, coupling them to the cars there, and go back: `t` - freight cars, `o` - passenger cars.",
+		description = "Makes the shunting locomotive standing on the first track take the cars, all of them (`w` or nothing), the given number of the ones nearest to it, or as many as fit on the target track (`z`), from the second track to the third one, coupling them to the cars there, and go back: `t` - freight cars, `o` - passenger cars; `k` - in pieces, if they fit on no head track.",
 		parameters = {
 			{name = "locomotive track", type = "track"},
 			{name = "cars track", type = "track"},
 			{name = "target track", type = "track"},
 			{name = "t|o", type = "enum", values = {t = false, o = true}, optional = true, default = false},
-			{name = "count", type = "integer", optional = true}
+			{name = "count|w|z", type = "string", optional = true},
+			{name = "k", type = "enum", values = {k = true}, optional = true, default = false}
 		},
 		---@param track Track The track the locomotive stands on.
 		---@param from Track The track the cars stand on.
 		---@param to Track The track the cars are taken to.
 		---@param passenger boolean Whether the cars are passenger cars.
-		---@param count integer? How many cars are taken, or `nil` for all of them.
-		execute = function(com, track, from, to, passenger, count)
-			if count and count < 1 then
+		---@param countText string? How many cars are taken, `z` for as many as fit, or `w` or `nil` for all of them.
+		---@param pieces boolean Whether they may be taken in pieces.
+		execute = function(com, track, from, to, passenger, countText, pieces)
+			local fill = countText == "z"
+			if countText == "w" then
+				countText = nil
+			end
+			local count = (countText and not fill) and tonumber(countText) or nil
+			if countText and not fill and not (count and count >= 1 and count % 1 == 0) then
 				com:notify(Message("shunting.notStarted", {track = track.id, problem = Message("shunting.program.badCount")}), NotificationColor.RED)
 				return
 			end
-			_Obj:startShunting(track, from, to, passenger, count)
+			_Obj:startShunting(track, from, to, passenger, count, {fill = fill, pieces = pieces})
 		end
 	},
 	mnx = {

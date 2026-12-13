@@ -129,6 +129,15 @@ test("mnpp p", E)
 test("mnpg 3 Rem 1", {{"startShuntingProgram", "Rem 1", 3}})
 test("mnpg x P1", E)
 test("mnr", {{"reloadShunting"}})
+-- mn: all the cars, a number of them, or as many as fit, and in pieces
+_Obj.startShunting = function(_, track, from, to, passenger, count, options) record("startShunting", passenger, count, options.fill, options.pieces) end
+test("mn T1 T1 T1", {{"startShunting", false, nil, false, false}})
+test("mn T1 T1 T1 o 3", {{"startShunting", true, 3, false, false}})
+test("mn T1 T1 T1 t z k", {{"startShunting", false, nil, true, true}})
+test("mn T1 T1 T1 t 2 k", {{"startShunting", false, 2, false, true}})
+test("mn T1 T1 T1 t w k", {{"startShunting", false, nil, false, true}})
+test("mn T1 T1 T1 t 0", {})
+test("mn T1 T1 T1 t x", {})
 -- general
 test("", {})
 test("j J1 +\r", {{"switch:setState", "J1", true}}) -- Windows line ending

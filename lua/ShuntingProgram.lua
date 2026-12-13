@@ -482,7 +482,8 @@ function ShuntingProgram:updateReady()
 	local passenger = TimetableFile.SHUNTING_CARS[task.cars] == true
 	-- The cars brought to a train are coupled to it.
 	local couple = task.couple ~= false or task.at == "departure"
-	local started, problem = _Obj:createShuntingTask(track, tracks.from, tracks.to, passenger, tracks.count, couple, tracks.train)
+	local options = {fill = task.count == TimetableFile.SHUNTING_FILL, pieces = task.pieces == true}
+	local started, problem = _Obj:createShuntingTask(track, tracks.from, tracks.to, passenger, tracks.count, couple, tracks.train, options)
 	if not started then
 		self:pause(assert(problem))
 		return

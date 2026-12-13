@@ -1,4 +1,5 @@
 local ShuntingJob = require("lua.ShuntingJob")
+local ShuntingLength = require("lua.ShuntingLength")
 local ServerTimetable = require("lua.ServerTimetable")
 local DispatcherTrain = require("lua.DispatcherTrain")
 local TrainCommands = require("lua.TrainCommands")
@@ -25,6 +26,13 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---3. Once they stand there, the locomotive is uncoupled (`Shunt 0 0`), and goes back to the track it has come from.
 ---The driver goes the way it faces: before a move the other way, it is told to change the direction (`Change_direction`).
 ---
+---The lengths are checked (see `ShuntingLength`): the cars with the locomotive, which is uncoupled there, have to fit on the free part
+---of the target track, and on the head track the cars are pulled to. Before the locomotive has coupled to them, the cars taken are not known,
+---so the longest ones are counted. The cars may be as many as fit on the target track (see `fill`), counted once the locomotive has coupled
+---to them, by its consist. If the cars fit on no head track, they may be taken in pieces (see `pieces`): as many as fit there each time, or
+---the fewest pieces of about the same number of the cars, as chosen at random; each piece is coupled to the one before it on the target
+---track, and the locomotive goes back for the next one from there. A length which is not known is taken to fit.
+---
 ---The shunting gives way to the trains: the route of a move is set only if no train needs any of its tracks soon
 ---(see `DispatcherTrain.findTrainNeedingTrack()`), and the target track is taken for the trains meanwhile (see `Objects:isShuntingTarget()`).
 ---
@@ -32,7 +40,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---(see `ShuntingProgram`): the locomotive comes to that track from the end away from the front of the train, where its locomotive is, to take
 ---its cars, or to bring the cars to it, and it does not give way to that train.
 ---@class ShuntingTask : ShuntingJob
----@overload fun(schematic: Schematic, trackID: string, locomotive: string, from: string, to: string, couplers: integer, count: integer?, couple: boolean?, train: string?): ShuntingTask
+---@overload fun(schematic: Schematic, trackID: string, locomotive: string, from: string, to: string, couplers: integer, count: integer?, couple: boolean?, train: string?, options: ShuntingTaskOptions?): ShuntingTask
 local ShuntingTask = ShuntingJob:derive("ShuntingTask")
 
 ShuntingTask.CANNOT_SEND = "shunting.cannotSend"
@@ -54,6 +62,17 @@ local COUPLING_LIMIT = 300
 local DIRECTION_LIMIT = 60
 ---How many seconds to wait for the locomotive to be uncoupled from the cars which stay on their track before the shunting stops.
 local CUT_LIMIT = 120
+---How likely the cars taken in pieces are split into the fewest pieces of about the same number of the cars, rather than as many cars
+---as fit each time (see `ShuntingLength.split()`).
+local EQUAL_PIECES_CHANCE = 0.75
+
+---The options of a shunting: whether it takes as many cars as fit on the target track (`fill`), and whether it may take them in pieces
+---when they fit on no head track (`pieces`).
+---@alias ShuntingTaskOptions {fill: boolean?, pieces: boolean?}
+
+---A step of the shunting kept to be done again for the next piece (see `pieces`): its semaphore or way, its target track, whether
+---the driver changes the direction before it, and what it is for.
+---@alias ShuntingStepTemplate {start: string?, target: string, way: ShuntingWay?, changeDirection: boolean, role: "fetch"|"transfer"|"back"}
 
 ---A move of the shunting: the move itself, whether the driver changes the direction before it, and what it is for:
 ---to the cars (`fetch`), with them (`transfer`), or back to the track the locomotive has come from (`back`).
@@ -128,7 +147,8 @@ end
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones standing on the target track, if there are any; `true` by default.
 ---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
-function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, count, couple, train)
+---@param options ShuntingTaskOptions? Whether it takes as many cars as fit, and whether it may take them in pieces.
+function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, count, couple, train, options)
 	ShuntingJob.new(self, schematic, trackID, locomotive)
 	self.from = from
 	self.to = to
@@ -142,6 +162,45 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, co
 	---The train standing on the track of the cars or on the target track, which the shunting is tied to, see `ShuntingTask`.
 	---@type string?
 	self.train = train
+	---Whether as many cars are taken as fit on the target track, at most `count` if given, and on the head track if they are pulled there
+	---without `pieces`; once the locomotive has coupled to them, `count` is how many (see `:countCars()`).
+	self.fill = options ~= nil and options.fill == true
+	---Whether the cars may be taken in pieces if they fit on no head track, see `ShuntingTask`.
+	self.pieces = options ~= nil and options.pieces == true
+	---Whether some cars stay on their track as not all of them fit (see `fill`), so that they are not pushed on through its other end.
+	self.fillLimited = false
+	---The length of the locomotive, the free part of the target track, and the cars taken with the locomotive, in meters, once the moves
+	---are planned, if known (see `:checkLengths()`).
+	---@type number?
+	self.locomotiveLength = nil
+	---@type number?
+	self.targetSpace = nil
+	---@type number?
+	self.groupLength = nil
+	---Why the moves cannot be planned, if it is the length of the head tracks (see `:findTransfer()`).
+	---@type Message?
+	self.lengthProblem = nil
+	---The head track the cars are pulled to, and its length, when they are taken in pieces or as many as fit there.
+	---@type string?
+	self.headTrack = nil
+	---@type number?
+	self.headSpace = nil
+	---Whether the cars are taken in pieces, as planned (see `pieces`), how many cars each piece has, once the locomotive has coupled to them,
+	---the number of the current piece, how many cars have been brought, and how many in all.
+	self.pieceMode = false
+	---@type integer[]?
+	self.pieceCounts = nil
+	self.piece = 1
+	self.moved = 0
+	---@type integer?
+	self.total = nil
+	---The steps after the move to the cars, done again for each piece, and where the front of the locomotive arrives on the track of the cars.
+	---@type ShuntingStepTemplate[]?
+	self.template = nil
+	---@type Tile?
+	self.fetchTile = nil
+	---Since when the moves have been planned, as `_Ticks`, see `:updatePlanning()`.
+	self.planningSince = 0
 	---Where the train is entered from the end away from its front, as the moves are planned (see `:plan()`): its track, and the first tile of it
 	---there on the schematic.
 	---@type {track: string, tile: Tile}?
@@ -223,7 +282,7 @@ function ShuntingTask:start(driver)
 		local wait = TrainCommands.SHUNTING_WAIT
 		TrainCommands.sendTo(driver, track.id, wait.str, wait.num1, wait.num2, self.timetableID)
 	end
-	self.startedAt = _Ticks
+	self.startedAt, self.planningSince = _Ticks, _Ticks
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY
 	self:say(started, NotificationColor.GREEN)
 	return true
@@ -279,7 +338,7 @@ end
 function ShuntingTask:findTransfer(arrival, allowWay)
 	local schematic = self.schematic
 	-- 1. Pushing them on.
-	for i, ahead in ipairs(self.count and {} or ShuntingJob.getSemaphoresAhead(schematic, self.from, arrival)) do
+	for i, ahead in ipairs(self:leavesCars() and {} or ShuntingJob.getSemaphoresAhead(schematic, self.from, arrival)) do
 		local _, arrivalTo = ShuntingJob.findMove(schematic, ahead.tile, self.to, true)
 		local back = (arrivalTo and self:arrivesAtTrainEnd(arrivalTo)) and self:findBack(arrivalTo, allowWay)
 		if back then
@@ -297,22 +356,105 @@ function ShuntingTask:findTransfer(arrival, allowWay)
 		end
 	end
 	-- 3. Pulling them to a head track, and pushing them from there. The track of the locomotive is free by then, as it has left it for the cars.
+	-- The first head track they fit on, or else the longest one, if they may be taken in pieces, or as many of them as fit there.
 	local except = {[self.from] = true, [self.to] = true}
+	local longest = nil
 	for j, head in ipairs(ShuntingJob.getShuntingTracks(schematic, except)) do
 		local headTrack = _Obj:getTrack(head)
-		if head == self.trackID or not (headTrack and headTrack.occupied) then
-			for i, pull in ipairs(self:findPulls(arrival, head, allowWay)) do
-				for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, head, pull.arrival)) do
-					local _, arrivalTo = ShuntingJob.findMove(schematic, start2, self.to, true)
-					local back = (arrivalTo and self:arrivesAtTrainEnd(arrivalTo)) and self:findBack(arrivalTo, allowWay)
-					if back then
-						return {pull.step, newStep(start2, self.to, true, "transfer"), back}
-					end
-				end
+		local steps = (head == self.trackID or not (headTrack and headTrack.occupied)) and self:findThroughHead(arrival, head, allowWay)
+		if steps then
+			local space = ShuntingLength.getSpace(head, head == self.trackID)
+			if not space or not self.groupLength or self.groupLength <= space then
+				return steps
+			elseif not longest or space > longest.space then
+				longest = {steps = steps, space = space, head = head}
+			end
+		end
+	end
+	if not longest then
+		return nil
+	elseif self.pieces or self.fill then
+		self.headTrack, self.headSpace = longest.head, longest.space
+		self.pieceMode = self.pieces
+		self.fillLimited = self.fillLimited or not self.pieces
+		return longest.steps
+	end
+	self.lengthProblem = Message("shunting.noHeadTrack", {length = ShuntingLength.round(assert(self.groupLength)), track = longest.head, space = ShuntingLength.round(longest.space)})
+	return nil
+end
+
+---Returns the steps of pulling the cars back from their track, where the front of the locomotive arrives as given, to the given head track,
+---pushing them from there to the target track, and going back, or `nil` if there are none, see `:findTransfer()`.
+---@private
+---@param arrival TrainHead Where the front of the locomotive arrives on the track of the cars.
+---@param head string The head track.
+---@param allowWay boolean Whether ways without a semaphore may be gone.
+---@return ShuntingStep[]?
+function ShuntingTask:findThroughHead(arrival, head, allowWay)
+	for i, pull in ipairs(self:findPulls(arrival, head, allowWay)) do
+		for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(self.schematic, head, pull.arrival)) do
+			local _, arrivalTo = ShuntingJob.findMove(self.schematic, start2, self.to, true)
+			local back = (arrivalTo and self:arrivesAtTrainEnd(arrivalTo)) and self:findBack(arrivalTo, allowWay)
+			if back then
+				return {pull.step, newStep(start2, self.to, true, "transfer"), back}
 			end
 		end
 	end
 	return nil
+end
+
+---Returns whether some cars stay on their track: only a given number of them is taken, or as many as fit (see `fillLimited`).
+---@private
+---@return boolean
+function ShuntingTask:leavesCars()
+	return self.count ~= nil or self.fillLimited
+end
+
+---Returns the cars standing on their track which may be taken: all the vehicles there, but the ones with a drive of the train of the shunting
+---standing there, e.g. its locomotive.
+---@private
+---@return TDynamicObject*[]
+function ShuntingTask:getCarsOnTrack()
+	local track = _Obj:getTrack(self.from)
+	local trainThere = self.trainEnd ~= nil and self.trainEnd.track == self.from
+	local cars = {}
+	for i, vehicle in ipairs(track and track:getVehicles() or {}) do
+		local _, engineType = _API:vehicleGetData(vehicle)
+		if not trainThere or engineType == nil or engineType == "None" then
+			table.insert(cars, vehicle)
+		end
+	end
+	return cars
+end
+
+---Checks whether the cars with the locomotive fit on the free part of the target track, see `ShuntingTask`: the longest ones of the given
+---number, or all of them, or, taking as many as fit (see `fill`), at least one. Returns why not, if they do not.
+---@private
+---@return Message?
+function ShuntingTask:checkLengths()
+	self.locomotiveLength = _Obj.trainTracker:getLength(self.timetableID)
+	self.targetSpace = ShuntingLength.getSpace(self.to)
+	self.groupLength, self.fillLimited, self.lengthProblem = nil, false, nil
+	local locomotive, space = self.locomotiveLength, self.targetSpace
+	local cars = self:getCarsOnTrack()
+	local length = self.count and ShuntingLength.sumLongest(cars, self.count) or ShuntingLength.sum(cars)
+	if not locomotive or not length then
+		return nil
+	end
+	self.groupLength = locomotive + length
+	if not space or self.groupLength <= space then
+		return nil
+	elseif self.fill then
+		local shortest = ShuntingLength.shortest(cars)
+		if shortest and locomotive + shortest > space then
+			return Message("shunting.noRoom", {track = self.to, free = ShuntingLength.round(space)})
+		end
+		-- The most the cars taken may be.
+		self.groupLength, self.fillLimited = space, true
+		return nil
+	end
+	local values = {count = self.count, length = ShuntingLength.round(self.groupLength), track = self.to, free = ShuntingLength.round(space)}
+	return Message(self.count and "shunting.tooLong" or "shunting.allTooLong", values)
 end
 
 ---Returns the ways of pulling the cars back from their track, where the front of the locomotive arrives as given, to the given track: the steps,
@@ -431,21 +573,52 @@ function ShuntingTask:plan()
 	if not trainEndFound then
 		return nil, Message("shunting.trainDirectionUnknown", {train = tostring(self.train)})
 	end
+	local lengthProblem = self:checkLengths()
+	if lengthProblem then
+		return false, lengthProblem
+	end
 	-- The moves by signals first; only then the locomotive may go back without a semaphore.
 	for pass = 1, 2 do
 		for i, start in ipairs(starts) do
 			local _, arrival = ShuntingJob.findMove(self.schematic, start.tile, self.from, true)
 			local rest = (arrival and self:arrivesAtTrainEnd(arrival)) and self:findTransfer(arrival, pass == 2)
-			if rest then
+			if rest and arrival then
 				self.steps = {newStep(start.tile, self.from, not start.ahead, "fetch")}
+				self.template, self.fetchTile = {}, arrival.tile
 				for j, step in ipairs(rest) do
 					table.insert(self.steps, step)
+					local move = step.move
+					table.insert(self.template, {start = move.start, target = move.target, way = move.way, changeDirection = step.changeDirection, role = step.role})
 				end
 				return true
 			end
 		end
 	end
-	return false, Message("shunting.noWay", {from = self.from, to = self.to, track = self.trackID})
+	return false, self.lengthProblem or Message("shunting.noWay", {from = self.from, to = self.to, track = self.trackID})
+end
+
+---Plans the moves of the next piece (see `pieces`) from the target track, where the locomotive stands: to the cars, coming to them where it
+---has come before, and then as for the first piece. Returns `false` and why if they cannot be planned; `nil` if the direction of
+---the locomotive is not known yet.
+---@private
+---@return boolean?, Message?
+function ShuntingTask:planPiece()
+	local starts = self:getStartsOn(self.to, self.from)
+	if not starts then
+		return nil, Message("shunting.directionUnknown")
+	end
+	for i, start in ipairs(starts) do
+		local _, arrival = ShuntingJob.findMove(self.schematic, start.tile, self.from, true)
+		if arrival and arrival.tile == self.fetchTile then
+			self.steps = {newStep(start.tile, self.from, not start.ahead, "fetch")}
+			for j, template in ipairs(assert(self.template)) do
+				table.insert(self.steps, {move = ShuntingJob.newMove(template.start, template.target, template.way), changeDirection = template.changeDirection, role = template.role})
+			end
+			self.step = 0
+			return true
+		end
+	end
+	return false, Message("shunting.noWay", {from = self.from, to = self.to, track = self.to})
 end
 
 ---Goes on to the next step, after the given number of seconds.
@@ -477,8 +650,13 @@ end
 ---Plans the moves once the direction of the locomotive is known, see `:plan()`, and stops the shunting if they cannot be planned.
 ---@private
 function ShuntingTask:updatePlanning()
-	local planned, problem = self:plan()
-	if planned == nil and _Ticks < self.startedAt + DIRECTION_LIMIT then
+	local planned, problem
+	if self.piece > 1 then
+		planned, problem = self:planPiece()
+	else
+		planned, problem = self:plan()
+	end
+	if planned == nil and _Ticks < self.planningSince + DIRECTION_LIMIT then
 		return
 	end
 	if not planned then
@@ -565,6 +743,9 @@ function ShuntingTask:updateCoupling()
 		else
 			self.carsCoupled = (consist and self.consistLength) and #consist - self.consistLength or nil
 			self:say(Message("shunting.coupled", {track = self.from}))
+			if self.piece == 1 and not self:countCars() then
+				return
+			end
 		end
 	end
 	if _Ticks < self.coupledAt + COUPLING_DELAY then
@@ -654,9 +835,103 @@ function ShuntingTask:updateUncoupling()
 	end
 	if _Ticks >= self.coupledAt + COUPLING_DELAY then
 		_Obj.trainTracker:findDirectionByCab(self.timetableID)
+		local counts = self.pieceCounts
+		if counts and self.piece < #counts then
+			-- The next piece: from the target track back to the cars.
+			self.moved = self.moved + counts[self.piece]
+			self.piece = self.piece + 1
+			self.count = counts[self.piece]
+			self.state, self.planningSince = "planning", _Ticks
+			self:say(Message("shunting.piece", {piece = self.piece, pieces = #counts, count = self.count}), NotificationColor.GREEN)
+			return
+		end
 		self:nextStep(0)
 		self:faceStep(self.steps[self.step], self.to)
 	end
+end
+
+---Returns the cars the locomotive has coupled to, in their order from it, by its consist (see `consistLength`), or `nil` if it is not known.
+---@private
+---@return TDynamicObject*[]?
+function ShuntingTask:getCoupledCars()
+	local consist = _Obj.trainTracker:getConsist(self.timetableID)
+	local own = self.consistLength
+	if not consist or not own then
+		return nil
+	end
+	local cars = {}
+	if _API:trainGetName(consist[1].vehicle) == self.timetableID then
+		for i = own + 1, #consist do
+			table.insert(cars, consist[i].vehicle)
+		end
+	elseif _API:trainGetName(consist[#consist].vehicle) == self.timetableID then
+		for i = #consist - own, 1, -1 do
+			table.insert(cars, consist[i].vehicle)
+		end
+	else
+		return nil
+	end
+	return cars
+end
+
+---Finds how many cars are taken, once the locomotive has coupled to them, by their lengths: as many as fit (see `fill`), and the pieces
+---(see `pieces`), as many cars as fit on the head track each, or about the same number of the cars each, as chosen at random. Returns whether
+---the shunting goes on; it stops if not even one car fits.
+---@private
+---@return boolean
+function ShuntingTask:countCars()
+	if not self.fill and not self.pieceMode then
+		return true
+	end
+	local cars = self:getCoupledCars()
+	if not cars then
+		return true
+	end
+	local locomotive = self.locomotiveLength
+	local total = math.min(self.count or #cars, #cars)
+	if self.fill then
+		total = ShuntingLength.countFitting(cars, total, locomotive, self.targetSpace)
+		if not self.pieceMode and self.headSpace then
+			total = ShuntingLength.countFitting(cars, total, locomotive, self.headSpace)
+		end
+		if total < 1 then
+			self:fail(Message("shunting.noRoom", {track = self.to, free = ShuntingLength.round(self.targetSpace or 0)}))
+			return false
+		end
+		self:say(Message("shunting.fillCount", {track = self.to, count = total}), NotificationColor.GREEN)
+		self.count = total
+	end
+	if not self.pieceMode or total < 1 then
+		return true
+	end
+	local most, equal = ShuntingLength.split(cars, total, locomotive, self.headSpace)
+	if not most then
+		self:fail(Message("shunting.noHeadRoom", {track = tostring(self.headTrack), space = ShuntingLength.round(self.headSpace or 0)}))
+		return false
+	end
+	local counts = most
+	if equal and _Random:derive("shunting_pieces", self.timetableID, self.from, self.to, self.startedAt):float() < EQUAL_PIECES_CHANCE then
+		counts = equal
+	end
+	self.pieceCounts, self.total, self.count = counts, total, counts[1]
+	if #counts > 1 then
+		local texts = {}
+		for i, count in ipairs(counts) do
+			texts[i] = tostring(count)
+		end
+		self:say(Message("shunting.pieces", {track = tostring(self.headTrack), counts = table.concat(texts, " + ")}), NotificationColor.GREEN)
+	end
+	return true
+end
+
+---Stops the shunting for the given reason, see `ShuntingJob:fail()`, telling how many cars have been brought if it takes them in pieces.
+---@protected
+---@param problem Message Why.
+function ShuntingTask:fail(problem)
+	if self.pieceCounts and self.moved > 0 then
+		problem = Message("shunting.piecesMoved", {moved = self.moved, total = self.total, problem = problem})
+	end
+	ShuntingJob.fail(self, problem)
 end
 
 ---Returns whether the given route of a move may be set now: no train needs any of its tracks soon, as the trains go first
@@ -711,7 +986,8 @@ end
 ---@param move ShuntingMove The move.
 function ShuntingTask:onRouteSet(move)
 	local step = self.steps[self.step]
-	if step.role == "transfer" and move.target == self.to and self.couple then
+	-- Each piece after the first one is coupled to the one before it.
+	if step.role == "transfer" and move.target == self.to and (self.couple or self.piece > 1) then
 		local target = _Obj:getTrack(self.to)
 		local consist = _Obj.trainTracker:getConsist(self.timetableID)
 		if target and target.occupied and not _Obj.trainTracker:isOnTrack(self.timetableID, target) then

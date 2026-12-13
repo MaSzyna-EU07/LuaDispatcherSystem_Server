@@ -20,6 +20,8 @@ _API = setmetatable({
 		return true
 	end,
 	dynobjCommand = function(_, vehicle, values) table.insert(commands, string.format("%s %s %s", values.str, values.num1, values.num2)) end,
+	-- The length of a vehicle, if the test gives it.
+	vehicleGetData = function(_, vehicle) return vehicle.length end,
 }, {__index = function() return function() end end})
 _Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
@@ -67,8 +69,9 @@ local function enter(trackID, vehicle)
 	end
 end
 local function free(trackID) track(trackID):free() end
--- The number of vehicles of the consist of the locomotive, as the simulator tells them by the couplers.
-local consistLength
+-- The number of vehicles of the consist of the locomotive, as the simulator tells them by the couplers, and the cars coupled to it,
+-- in their order from it, if the test gives them.
+local consistLength, consistCars
 
 -- The same station, with the sidings TX and TY left to the west only through the switch zone TZ, which has no semaphore of its own:
 -- the route from S_X does not set its switch W3.
@@ -109,12 +112,12 @@ local function setUp(name, zone)
 	end
 	enter("TA", car1)
 	enter("TA", car2)
-	consistLength = 1
+	consistLength, consistCars = 1, nil
 	-- Only the length counts, the locomotive first.
 	_Obj.trainTracker.getConsist = function(self, id)
 		local consist, set = {}, {}
 		for i = 1, consistLength do
-			local vehicle = i == 1 and loco or {}
+			local vehicle = i == 1 and loco or (consistCars and consistCars[i - 1]) or {}
 			table.insert(consist, {vehicle = vehicle, reversed = false})
 			set[vehicle] = true
 		end
@@ -667,6 +670,124 @@ T.test("a stopped shunting does nothing more", function()
 	commands = {}
 	wait(60)
 	assert(#commands == 0 and _Obj:assertGetSemaphore("S_X").speed == Speed.STOP)
+end)
+
+---Gives the vehicles and the tracks the given lengths for the given function, see `ShuntingLength`: the locomotive 14 m, the cars standing
+---on TA, as many as given, 14 m each, and the tracks by the given table.
+local function withLengths(cars, trackLengths, fn)
+	loco.length = 14
+	free("TA")
+	local list = {}
+	for i = 1, cars do
+		list[i] = {scenery = "c" .. i, length = 14}
+		enter("TA", list[i])
+	end
+	_MapIndex.getTrackLength = function(_, trackID) return trackLengths[trackID] end
+	local ok, problem = pcall(fn, list)
+	_MapIndex.getTrackLength = nil
+	assert(ok, problem)
+end
+
+T.test("cars which do not fit on the target track with the locomotive are not taken: the shunting stops, telling the lengths", function()
+	setUp()
+	withLengths(3, {T1 = 60}, function()
+		start()
+		wait(1)
+		assert(_Obj.shuntingTasks["SM42-550"] == nil, "stopped")
+		local text = notifications[#notifications]
+		assert(text:find("56 m", 1, true) and text:find("50 m", 1, true), text)
+	end)
+	-- A number of them: the longest ones are counted.
+	setUp()
+	withLengths(3, {T1 = 60}, function(cars)
+		cars[3].length = 30
+		_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 2)
+		wait(1)
+		assert(_Obj.shuntingTasks["SM42-550"] == nil and notifications[#notifications]:find("58 m", 1, true), notifications[#notifications])
+	end)
+	-- With the lengths not known, they are taken to fit.
+	setUp()
+	withLengths(3, {}, function()
+		local task = assert(start())
+		wait(1)
+		assert(#task.steps == 3 and task.state == "moving")
+	end)
+end)
+
+T.test("as many cars as fit on the target track are taken, counted once the locomotive has coupled to them, and the rest stays", function()
+	setUp()
+	withLengths(3, {T1 = 60}, function(cars)
+		_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, nil, {fill = true})
+		local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+		wait(1)
+		assert(task.fillLimited and describeSteps(task) == "S_X>TA< S_A>T1< S_1E>TX", describeSteps(task))
+		assert(untilRoute("S_X"))
+		go(task.steps[1].move, "TW1")
+		consistLength, consistCars = 4, cars
+		wait(13)
+		assert(task.count == 2 and task.state == "cutting" and commands[#commands] == "Shunt 2 0", table.concat(commands, ","))
+	end)
+	-- Not even one car fits.
+	setUp()
+	withLengths(3, {T1 = 37}, function()
+		_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, nil, {fill = true})
+		wait(1)
+		assert(_Obj.shuntingTasks["SM42-550"] == nil, "stopped")
+	end)
+end)
+
+T.test("cars which fit on no head track are taken in pieces, if the task allows: each one is coupled to the one before it on the target track", function()
+	-- Without pieces: no head track holds them.
+	setUp()
+	enter("T1", {scenery = "car3", length = 14})
+	withLengths(7, {T1 = 300, TX = 74}, function()
+		start()
+		wait(1)
+		local text = notifications[#notifications]
+		assert(_Obj.shuntingTasks["SM42-550"] == nil and text:find("TX", 1, true) and text:find("64 m", 1, true), text)
+	end)
+	setUp()
+	enter("T1", {scenery = "car3", length = 14})
+	withLengths(7, {T1 = 300, TX = 74}, function(cars)
+		_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, nil, {pieces = true})
+		local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+		wait(1)
+		assert(task.pieceMode and task.headTrack == "TX", describeSteps(task))
+		local plan = describeSteps(task)
+		assert(untilRoute("S_X"))
+		go(task.steps[1].move, "TW1")
+		consistLength, consistCars = 8, cars
+		wait(13)
+		-- Three cars each time, or 3 + 2 + 2.
+		local counts = table.concat(assert(task.pieceCounts), "+")
+		assert(counts == "3+3+1" or counts == "3+2+2", counts)
+		assert(task.count == 3 and commands[#commands] == "Shunt 3 0", table.concat(commands, ","))
+		consistLength = 4
+		wait(13)
+		assert(task.state == "moving" and task.step == 2)
+		-- Pulled to TX, pushed to T1 and coupled to the car there.
+		assert(untilRoute(task.steps[2].move.start))
+		go(task.steps[2].move, "TW1")
+		wait(1)
+		assert(untilRoute(task.steps[3].move.start))
+		assert(task.joining)
+		go(task.steps[3].move, "TW2")
+		consistLength = 5
+		wait(12)
+		wait(1)
+		consistLength = 1
+		wait(12)
+		-- The next piece, from T1 back to the cars.
+		assert(task.piece == 2 and task.moved == 3 and task.count == assert(task.pieceCounts)[2], task.state)
+		wait(1)
+		assert(task.state == "moving" and task.steps[1].move.target == "TA" and #task.steps == #task.template + 1, describeSteps(task))
+		assert(describeSteps(task):gsub("^%S+ ", "") == plan:gsub("^%S+ ", ""), describeSteps(task) .. " / " .. plan)
+		assert(notifications[#notifications]:find("2 z 3", 1, true) or notifications[#notifications]:find("2 of 3", 1, true), notifications[#notifications])
+		-- A problem now tells how many cars have been moved.
+		---@diagnostic disable-next-line: invisible
+		task:fail(require("lua.core.Message")("shunting.directionUnknown"))
+		assert(notifications[#notifications]:find("3 z 7", 1, true) or notifications[#notifications]:find("3 of 7", 1, true), notifications[#notifications])
+	end)
 end)
 
 T.finish()

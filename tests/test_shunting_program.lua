@@ -70,14 +70,14 @@ local function setUp(tasks, now)
 		shuntingTasks = {},
 		getTrack = function(_, id) return {id = id, occupied = #(vehicles[id] or {}) > 0, getVehicles = function() return vehicles[id] or {} end} end,
 		getTimetable = function(_, id) return id == "R1" and train or nil end,
-		createShuntingTask = function(self, track, from, to, passenger, count, couple, trainID)
+		createShuntingTask = function(self, track, from, to, passenger, count, couple, trainID, options)
 			if refuse then
 				return nil, refuse
 			end
 			assert(track.id == "H", "from the home track: " .. track.id)
 			local task = newTask(from, to, passenger)
 			task.state, task.current = "moving", {target = to}
-			task.count, task.couple, task.train = count, couple, trainID
+			task.count, task.couple, task.train, task.options = count, couple, trainID, options
 			table.insert(started, task)
 			self.shuntingTasks[loco.scenery] = task
 			return task
@@ -142,6 +142,15 @@ T.test("a task takes the number of the cars given, and couples them on the targe
 	finish(true)
 	wait(program, 2)
 	assert(started[2].count == nil and started[2].couple == true)
+end)
+
+T.test("a task takes as many cars as fit on the target track, and in pieces, if it says so", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B", count = "fill", pieces = true}, {start = "09:00", from = "B", to = "C"}})
+	wait(program, 1)
+	assert(started[1].count == nil and started[1].options.fill and started[1].options.pieces)
+	finish(true)
+	wait(program, 2)
+	assert(not started[2].options.fill and not started[2].options.pieces)
 end)
 
 T.test("a session starting after the time of the first task starts it at once", function()
