@@ -8,6 +8,7 @@ local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Parking")
 local EntrySchedule = require("lua.EntrySchedule")
 local TrainCommands = require("lua.TrainCommands")
+local ShuntingProgram = require("lua.ShuntingProgram")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -20,7 +21,8 @@ local TrainCommands = require("lua.TrainCommands")
 ---A circulation: `{"id": "EN57-1", "start": <start>, "timetables": [<number>, ...]}`, where the start is the track the train stands on,
 ---`{"track": "WWO_It5"}`, also with its trainset, `{"track": ..., "trainset": "trainset ... endtrainset"}`, which the server puts on the tracks
 ---then, or an end of the scenery it comes in through, `{"sceneryEnd": "Nmo E_N", "trainset": ...}` (see `EntrySchedule`).
----The file may also have `"trainsets"`: the trainsets of no circulation, e.g. of a shunting locomotive, put on the tracks when the session starts.
+---The file may also have `"trainsets"`: the trainsets of no circulation, e.g. of a shunting locomotive, put on the tracks when the session starts,
+---and `"shunting"`: the shunting programs (see `ShuntingProgram`).
 ---@class Circulations : Class
 ---@overload fun(): Circulations
 local Circulations = Class:derive("Circulations")
@@ -37,7 +39,7 @@ function Circulations:new()
 	---The data of each timetable of the file, keyed by its number.
 	---@type table<string, table>
 	self.timetables = {}
-	---The circulations of the file, in its order.
+	---The circulations of the file which are not disabled, in its order.
 	---@type Circulation[]
 	self.circulations = {}
 	---The circulation of each timetable and its place there, keyed by the number of the timetable.
@@ -55,6 +57,11 @@ function Circulations:new()
 	self.trainsets = {}
 	---Whether those trainsets have been put on the tracks.
 	self.trainsetsSpawned = false
+	---The data of the shunting programs of the file, and the programs, in its order, see `ShuntingProgram`.
+	---@type table[]
+	self.shunting = {}
+	---@type ShuntingProgram[]
+	self.shuntingPrograms = {}
 end
 
 ---Returns the path of the file of the timetables of the given project file, e.g. `scenery/luascript/lk2dev_timetables.json`.
@@ -96,12 +103,19 @@ function Circulations:load(projectPath)
 	_Com:notify(message, NotificationColor.GREEN, Severity.SUCCESS)
 end
 
----Takes the timetables and the circulations of the given data of the file.
+---Takes the timetables, the circulations which are not disabled (see `TimetableFile.isDisabled()`), the trainsets and the shunting programs
+---of the given data of the file.
 ---@param data table The data of the file.
 function Circulations:setData(data)
 	self.timetables = _Utils.asTable(data.timetables)
-	self.circulations = _Utils.asTable(data.circulations)
+	-- A disabled circulation is as if it was not there: not checked, not started, and giving no next timetables.
+	self.circulations = TimetableFile.getEnabledCirculations(data)
 	self.trainsets = _Utils.asTable(data.trainsets)
+	self.shunting = _Utils.asTable(data.shunting)
+	self.shuntingPrograms = {}
+	for i, program in ipairs(self.shunting) do
+		table.insert(self.shuntingPrograms, ShuntingProgram(_Utils.asTable(program)))
+	end
 	self.byTimetable = {}
 	for i, circulation in ipairs(self.circulations) do
 		for j, number in ipairs(_Utils.asTable(circulation.timetables)) do
@@ -110,12 +124,16 @@ function Circulations:setData(data)
 	end
 end
 
----Returns what is wrong with the timetables and the circulations, see `TimetableFile.check()`, and on the map: the final station of each timetable
----or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), and the start of each circulation is a track which exists,
----or an end of the scenery letting the trains in, with the track behind it.
+---Returns what is wrong with the timetables, the circulations and the shunting programs, see `TimetableFile.check()`, and on the map: the final
+---station of each timetable or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), the start of each circulation is a track
+---which exists, or an end of the scenery letting the trains in, with the track behind it, and the tracks of each task of a shunting program
+---have shunting targets on one schematic.
 ---@return Message[]
 function Circulations:check()
-	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations}, {
+	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations, shunting = self.shunting}, {
+		getShuntingSchematic = function(trackID)
+			return _MapIndex:getShuntingSchematicForTrack(trackID)
+		end,
 		checkTimetable = function(number, data)
 			if not TrainWays.getTarget(Circulations.preview(number, data)) then
 				return Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)})
@@ -237,7 +255,8 @@ end
 ---Starts the circulations once the session runs: from the timetable going on or coming next (see `:pickStart()`). A train coming in through
 ---an end of the scenery is planned to (see `EntrySchedule:plan()`). The trainset of a train on a track is put on the tracks, and the train
 ---standing there gets its timetable, once its driver is found there (see `TrainCommands.giveTimetable()`). The client is told once if no train comes there
----within `START_WAIT_LIMIT` seconds. The trainsets of no circulation are put on the tracks at first. Called every second.
+---within `START_WAIT_LIMIT` seconds. The trainsets of no circulation are put on the tracks at first, and the shunting programs are advanced
+---last (see `ShuntingProgram:update()`). Called every second.
 function Circulations:update()
 	if not _CurrentTime then
 		return
@@ -261,6 +280,21 @@ function Circulations:update()
 			self:startCirculation(circulation, state, times)
 		end
 	end
+	for i, program in ipairs(self.shuntingPrograms) do
+		program:update()
+	end
+end
+
+---Returns the shunting program which has the given track (see `ShuntingProgram:hasTrack()`), or `nil`.
+---@param track Track The track.
+---@return ShuntingProgram?
+function Circulations:findShuntingProgram(track)
+	for i, program in ipairs(self.shuntingPrograms) do
+		if program:hasTrack(track) then
+			return program
+		end
+	end
+	return nil
 end
 
 ---Starts the given circulation, or goes on waiting for its train, see `:update()`.

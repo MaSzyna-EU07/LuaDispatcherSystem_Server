@@ -204,6 +204,18 @@ local COM_COMMANDS = {
 			_Obj:stopShunting(track)
 		end
 	},
+	mnp = {
+		description = "Controls the shunting program of a track: its home track, a track of its current task, or a track its locomotive is on: `w` - resumes the paused program from its task, `p` - skips the task of the paused program, `x` - stops the program.",
+		parameters = {
+			{name = "track", type = "track"},
+			{name = "w|p|x", type = "enum", values = {w = "resume", p = "skip", x = "stop"}}
+		},
+		---@param track Track The track.
+		---@param action "resume"|"skip"|"stop" What to do.
+		execute = function(com, track, action)
+			_Obj:controlShuntingProgram(track, action)
+		end
+	},
 	b = {
 		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
 		parameters = {

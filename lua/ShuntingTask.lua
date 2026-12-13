@@ -147,6 +147,9 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers)
 	---The train the route of the current move waits for, see `:mayUseRoute()`.
 	---@type string?
 	self.waitingFor = nil
+	---Whether the shunting has finished: the cars are on the target track, and the locomotive is back. Not set if it has been stopped
+	---or has failed (see `problem`).
+	self.succeeded = false
 end
 
 ---Returns the message about this shunting which tells the given one.
@@ -400,8 +403,7 @@ function ShuntingTask:updatePlanning()
 		return
 	end
 	if not planned then
-		self:say(assert(problem), NotificationColor.RED)
-		self:stop()
+		self:fail(assert(problem))
 		return
 	end
 	local consist = _Obj.trainTracker:getConsist(self.timetableID)
@@ -445,7 +447,7 @@ function ShuntingTask:updateMove()
 	if step.role == "fetch" then
 		self.state, self.waitingSince, self.coupledAt = "coupling", _Ticks, nil
 	elseif step.role == "back" then
-		self.state = "done"
+		self.state, self.succeeded = "done", true
 		self:say(Message("shunting.done", {to = self.to, track = self.trackID}), NotificationColor.GREEN)
 	elseif nextStep.role == "back" then
 		self.state, self.uncoupleAt, self.uncoupleSent = "uncoupling", _Ticks + STOP_DELAY, false

@@ -167,6 +167,25 @@ T.test("a circulation on a track starts once its train is there, its trainset pu
 	assert(notifications[#notifications] == "Circulation C1 starts with R1 at 09:40", tostring(notifications[#notifications]))
 end)
 
+T.test("a disabled circulation is as if it was not there: not checked, its trainset not put on the tracks, and no timetables given", function()
+	local data = file()
+	data.circulations[1].start.trainset = "trainset none TA 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"
+	data.circulations[1].disabled = true
+	-- Its problems do not count either: an unknown track, and a timetable of another circulation.
+	data.circulations[1].start.track = "TX"
+	table.insert(data.circulations, {id = "C2", start = {track = "TD"}, timetables = {"R2"}})
+	local circulations = load(data)
+	assert(#circulations:check() == 0, tostring(circulations:check()[1]))
+	_CurrentTime = Time.hm(9, 0)
+	putTrain("TA")
+	circulations:update()
+	circulations:update()
+	assert(#spawned == 0 and #given == 0 and _Obj:getTimetable("R1") == nil, "nothing of C1")
+	local r1 = _Obj:addTimetable("R1", file().timetables.R1, Time.hm(9, 40))
+	r1["return"] = nil
+	assert(not ReturnTimetables.hasNext(r1), "R1 is of no circulation")
+end)
+
 T.test("the trainsets of no circulation are put on the tracks once when the session starts", function()
 	local data = file()
 	data.trainsets = {"trainset none T1 0 0 node -1 0 sm42 dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}

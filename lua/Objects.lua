@@ -433,19 +433,32 @@ end
 ---@param to Track The track the cars are taken to.
 ---@param passenger boolean Whether the cars are passenger cars, which the locomotive couples to with the air pipe and the heating too.
 function Objects:startShunting(track, from, to, passenger)
-	local start, problem = ShuntingTask.check(track, from.id, to.id, self.shuntingTasks)
-	if not start then
+	local task, problem = self:createShuntingTask(track, from.id, to.id, passenger)
+	if not task then
 		_Com:notify(Message("shunting.notStarted", {track = track.id, problem = problem}), NotificationColor.RED)
-		return
+	end
+end
+
+---Starts the shunting of the locomotive standing on the given track, see `:startShunting()`, and returns it, or `nil` and why it has not started,
+---which the client is not told: e.g. for a task of a shunting program (see `ShuntingProgram`), which tells it itself.
+---@param track Track The track the locomotive stands on, and goes back to.
+---@param from string The track the cars stand on.
+---@param to string The track the cars are taken to.
+---@param passenger boolean Whether the cars are passenger cars.
+---@return ShuntingTask?, Message?
+function Objects:createShuntingTask(track, from, to, passenger)
+	local start, problem = ShuntingTask.check(track, from, to, self.shuntingTasks)
+	if not start then
+		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
-	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from.id, to.id, couplers)
+	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers)
 	local started, reason = task:start(start.driver)
 	if not started then
-		_Com:notify(Message("shunting.notStarted", {track = track.id, problem = reason}), NotificationColor.RED)
-		return
+		return nil, reason
 	end
 	self.shuntingTasks[start.locomotive] = task
+	return task
 end
 
 ---Stops the shunting of the locomotive which is on the given track, or which has started there, or takes the cars from or to it.
@@ -464,6 +477,31 @@ function Objects:stopShunting(track)
 	end
 	if not stopped then
 		_Com:notify(Message("shunting.notStopped", {track = track.id}), NotificationColor.ORANGE)
+	end
+end
+
+---Resumes, skips the task of, or stops the shunting program of the given track (see `Circulations:findShuntingProgram()`). Problems are reported
+---to the client.
+---@param track Track The track.
+---@param action "resume"|"skip"|"stop" What to do.
+function Objects:controlShuntingProgram(track, action)
+	local program = self.circulations:findShuntingProgram(track)
+	if not program then
+		_Com:notify(Message("shunting.program.notFound", {track = track.id}), NotificationColor.ORANGE)
+		return
+	end
+	if action == "stop" then
+		program:stop()
+		return
+	end
+	local done = false
+	if action == "resume" then
+		done = program:resume()
+	else
+		done = program:skip()
+	end
+	if not done then
+		_Com:notify(Message("shunting.program.message", {program = program.id, text = Message("shunting.program.notPaused")}), NotificationColor.ORANGE)
 	end
 end
 

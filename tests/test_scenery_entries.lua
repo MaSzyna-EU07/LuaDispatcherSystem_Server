@@ -127,6 +127,18 @@ T.test("a train coming in is put on the tracks before its first station on the m
 	assert(#spawned == 1, "put on the tracks once")
 end)
 
+T.test("the driver of a train put on the tracks is known by the name of its vehicle in lower case, as the simulator gives it", function()
+	load()
+	com:doCommand("spe ST E IN1 10:00 " .. TIMETABLE)
+	-- The trainset names the locomotive in upper case; the simulator gives it as `loco1`.
+	com:doCommand((TRAINSET:gsub("loco1", "LOCO1")))
+	_CurrentTime = Time.hm(10, 8)
+	_Obj.entrySchedule:update()
+	placeOnEndTrack()
+	_Obj.entrySchedule:update()
+	assert(#given == 1 and given[1] == "loco1", "given to the driver")
+end)
+
 T.test("a train put on the tracks gets its timetable once its driver is on the track of its end, and the dispatcher leads it in", function()
 	load()
 	plan()

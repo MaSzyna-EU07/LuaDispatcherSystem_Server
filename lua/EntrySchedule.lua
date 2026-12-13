@@ -40,7 +40,7 @@ EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 ---@field velocity string? The velocity of the trainset, from its header.
 ---@field vehicles string? The rest of the trainset: its vehicles, up to `endtrainset`.
 ---@field reversed boolean? Whether the trainset is to be put on the tracks the other way (`reversed` after its header).
----@field vehicleNames table<string, true>? The names of its vehicles.
+---@field vehicleNames table<string, true>? The names of its vehicles, in lower case, as the simulator gives them (see `API:vehicleGetSceneryName()`).
 ---@field spawnedAt Time? When the trainset has been put on the tracks.
 ---@field waitReported string? Why the train, whose time has come, waits to be put on the tracks, as last written to the log, see `:update()`.
 
@@ -185,7 +185,8 @@ function EntrySchedule:setTrainset(trainset)
 	local names = {}
 	for i, word in ipairs(words) do
 		if word == "node" and words[i + 3] then
-			names[words[i + 3]] = true
+			-- The simulator gives the names in lower case, e.g. `en57-1` for `EN57-1` in the trainset.
+			names[words[i + 3]:lower()] = true
 		end
 	end
 	if next(names) == nil then
@@ -306,7 +307,7 @@ function EntrySchedule:spawn(entry, tile)
 end
 
 ---Gives the train of the given entry, put on the tracks, its timetable, once its driver is on the track of its end of the scenery: a vehicle
----of the trainset of the entry (see `SceneryEntry.vehicleNames`). Returns whether the entry is done: the timetable has been given, or not
+---of the trainset of the entry (see `SceneryEntry.vehicleNames`), its name compared without regard to the case of the letters. Returns whether the entry is done: the timetable has been given, or not
 ---taken by the simulator, or the driver has not come within `SPAWN_TIMEOUT`, e.g. as the trainset has been put outside that track.
 ---@private
 ---@param entry SceneryEntry The entry.
@@ -315,7 +316,8 @@ end
 function EntrySchedule:giveTimetable(entry, tile)
 	local track = tile:getTrack()
 	local driver = track and TrainCommands.findDriver(track)
-	if track and driver and assert(entry.vehicleNames)[_API:vehicleGetSceneryName(driver) or ""] then
+	local name = driver and _API:vehicleGetSceneryName(driver)
+	if track and name and assert(entry.vehicleNames)[name:lower()] then
 		local given, problem = TrainCommands.giveTimetable(track, entry.timetableID, entry.data, entry.startTime, driver, false, true)
 		local values = {train = entry.timetableID, exit = entry.exitID, schematic = entry.schematic.shortcut, problem = problem}
 		local message = Message(given and "entry.cameIn" or "entry.timetableNotTaken", values)

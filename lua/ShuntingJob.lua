@@ -63,6 +63,9 @@ function ShuntingJob:new(schematic, trackID, timetableID)
 	---The tracks of a way without a semaphore which have been reserved for it, see `:setWay()`.
 	---@type string[]?
 	self.wayTracks = nil
+	---Why the moves have stopped before they have finished, e.g. a command not sent, if they have, see `:fail()`.
+	---@type Message?
+	self.problem = nil
 end
 
 ---Returns a new move from the given semaphore, or the given way without a semaphore, to the given track.
@@ -495,7 +498,15 @@ end
 ---@param num2 number The second parameter.
 ---@param problem (string|Message)? Why it has not been sent, see `TrainCommands.send()`.
 function ShuntingJob:tellNotSent(str, num1, num2, problem)
-	self:say(Message(self.CANNOT_SEND, {command = string.format("%s %s %s", str, num1, num2), problem = problem}), NotificationColor.RED)
+	self:fail(Message(self.CANNOT_SEND, {command = string.format("%s %s %s", str, num1, num2), problem = problem}))
+end
+
+---Stops the moves before they have finished, for the given reason, which the client is told, and which is kept (see `problem`).
+---@protected
+---@param problem Message Why the moves stop.
+function ShuntingJob:fail(problem)
+	self.problem = problem
+	self:say(problem, NotificationColor.RED)
 	self:stop()
 end
 
