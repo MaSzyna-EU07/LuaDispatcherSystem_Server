@@ -640,9 +640,27 @@ function TrainTracker:getHead(timetableID)
 	if not data then
 		return nil
 	end
+	return self:toHead(data)
+end
+
+---Returns the front of a train as given, with the tile and the direction it has entered its track with, if the track behind it is known.
+---@private
+---@param data TrainHeadData The front.
+---@return TrainHead
+function TrainTracker:toHead(data)
 	-- The boundary is looked up each time, as the schematics and their tiles are recreated when they are reloaded.
 	local boundary = data.from and self:findBoundary(data.from, data.track)
 	return {track = data.track, from = data.from, tile = boundary and boundary.tile, dir = boundary and boundary.dir}
+end
+
+---Returns where the front of the given train would be if it went the other way, see `:reverseHead()`, without turning it around,
+---e.g. to plan the run-around of a locomotive which pushes the train, at its rear end (see `RunAround:plan()`). Returns `nil` if the front
+---or its direction is not known.
+---@param timetableID string The timetable ID of the train.
+---@return TrainHead?
+function TrainTracker:getReversedHead(timetableID)
+	local reversed = self:findReversedHead(timetableID)
+	return reversed and reversed.from and self:toHead(reversed) or nil
 end
 
 ---Sets where the front of the given train is, when it is known otherwise than from its vehicles entering tracks.
@@ -1094,9 +1112,20 @@ end
 ---has its front on that track, coming from the track it has been going to. If that is not found, the direction is forgotten.
 ---@param timetableID string The timetable ID of the train.
 function TrainTracker:reverseHead(timetableID)
+	local reversed = self:findReversedHead(timetableID)
+	if reversed then
+		self:setHead(timetableID, _Obj:assertGetTrack(reversed.track), reversed.from)
+	end
+end
+
+---Returns where the front of the given train is when it is turned around, see `:reverseHead()`, or `nil` if its front is not known.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return TrainHeadData?
+function TrainTracker:findReversedHead(timetableID)
 	local data = self.heads[timetableID]
 	if not data then
-		return
+		return nil
 	end
 	local tracks = {data.track}
 	local boundary = data.from and self:findBoundary(data.track, data.from)
@@ -1108,8 +1137,7 @@ function TrainTracker:reverseHead(timetableID)
 		end
 	end
 	if #tracks >= 2 then
-		self:setHead(timetableID, _Obj:assertGetTrack(tracks[#tracks]), tracks[#tracks - 1])
-		return
+		return {track = tracks[#tracks], from = tracks[#tracks - 1]}
 	end
 	-- The track the train has been going to: the next one on from the track of its front.
 	local ahead = nil
@@ -1120,7 +1148,7 @@ function TrainTracker:reverseHead(timetableID)
 		local tile = follower:getTile()
 		ahead = tile.trackID ~= data.track and tile.trackID or nil
 	end
-	self:setHead(timetableID, _Obj:assertGetTrack(data.track), ahead)
+	return {track = data.track, from = ahead}
 end
 
 ---Returns whether the given train, whose direction is known, goes the other way now than when its consist has been read before, by the cab

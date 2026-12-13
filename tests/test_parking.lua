@@ -284,6 +284,29 @@ T.test("a train whose timetable has the run-around at the platform gets it once 
 	assert(_Obj:getParking("TME2") == nil and table.concat(runArounds, ",") == "T1", table.concat(runArounds, ","))
 end)
 
+T.test("a train with the run-around at the platform, given its next timetable there, has the platform station left out of it", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	local givenOn = {}
+	timetableTakers.T1 = function(self, number, data, start, driver, shunting, withReversals, runAroundHere)
+		table.insert(givenOn, string.format("%s:%s:%s", self.id, number, tostring(runAroundHere)))
+		loco.timetable = number
+		return true
+	end
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 10), nextTimetable(nil, true))
+	local runArounds = {}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.startRunAround = function(_, platform, givenStanding) table.insert(runArounds, platform.id .. (givenStanding and " standing" or "")) end
+	enter("TW2", {name = "intruder"})
+	wait(60)
+	_CurrentTime = Time.hm(10, 10)
+	wait(1)
+	assert(table.concat(givenOn, ",") == "T1:TME2:true" and table.concat(runArounds, ",") == "T1 standing", table.concat(givenOn, ",") .. " / " .. table.concat(runArounds, ","))
+	_Obj.startRunAround = nil
+	timetableTakers.T1 = nil
+	_CurrentTime = Time.hm(10, 0)
+end)
+
 T.test("the way back taken by another train is tried again, and the client is told once", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")

@@ -43,6 +43,10 @@ function ServerTimetable:new(id, data, startTime, technical)
 	---TODO: This is a workaround. Once the simulator no longer needs the `@` mark (see `runAroundStations`), giving the timetable again
 	---with the marks is to be dropped.
 	self.reversalsGiven = false
+	---The index of the station where the dispatcher has decided at run time that the locomotive runs around the train standing there the wrong way
+	---(see `DispatcherTrain.runAroundOn`), so that it is left out of the timetable for the simulator until the train leaves (see `:markRunAroundHere()`).
+	---@type integer?
+	self.runAroundHere = nil
 	---The first station whose mark `@` the timetable for the simulator has: when given again with `reversalStations` right before the train
 	---leaves, the station it leaves has none, as a run-around there has been done (see `TrainCommands.giveReversals()`).
 	self.markedFrom = 1
@@ -358,11 +362,18 @@ function ServerTimetable:hasRunAroundAt(index)
 	return self.runAroundStations[index] == true or (self.reversalsGiven and self.reversalStations[index] == true)
 end
 
+---Marks the current station as the one where the locomotive runs around the train standing there the wrong way, as the dispatcher has decided
+---(see `runAroundHere`): the station is left out of the timetable for the simulator, which must be given to the driver again then
+---(see `TrainCommands.giveRunAroundHere()`).
+function ServerTimetable:markRunAroundHere()
+	self.runAroundHere = self.currentStation
+end
+
 ---Returns whether the stations where the train changes its direction are still to be given to its driver with their mark `@`,
----see `reversalsGiven`.
+---see `reversalsGiven`, or the station of the run-around decided at run time is to be given back (see `runAroundHere`).
 ---@return boolean
 function ServerTimetable:hasReversalsToGive()
-	return not self.reversalsGiven and next(self.reversalStations) ~= nil
+	return (not self.reversalsGiven and next(self.reversalStations) ~= nil) or self.runAroundHere ~= nil
 end
 
 ---Finds the stations where the way of the train through the map leads back (see `TrainWays.getReversalStops()`), to mark them with `@`
@@ -398,23 +409,27 @@ function ServerTimetable:generateSimText()
 	result = result .. "[________________________________________________|_________________]\n"
 	result = result .. "[ Seria i obciążenie lokomotywy                  | EN57 192        ]\n"
 	result = result .. "[________________________________________________|_________________]\n"
-	-- Stations
+	-- Stations. The station of the run-around decided at run time is left out, see `runAroundHere`.
 	local tracks = 2
+	local first = true
 	for i, station in ipairs(self.stations) do
 		tracks = station.tracks or tracks
-		if i > 1 then
-			result = result .. "[       |" .. (station.speed and "_____" or "     ") .. "|----------------------------------" .. tracks .. "-----------|-----]\n"
+		if i ~= self.runAroundHere then
+			if not first then
+				result = result .. "[       |" .. (station.speed and "_____" or "     ") .. "|----------------------------------" .. tracks .. "-----------|-----]\n"
+			end
+			local km = station.km or ""
+			local speed = station.speed or ""
+			local name = _SanitizeASCII(_Utils.strReplace(station.name, " ", "_"))
+			local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
+			result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
+			local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
+			-- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`,
+			-- or, in a multiple unit, change the cab.
+			local facilities = i >= self.markedFrom and self:hasRunAroundAt(i) and "po,@" or "po"
+			result = result .. "[       |     |                              " .. facilities .. "  " .. tracks .. " " .. strDeparture .. " |     ]\n"
+			first = false
 		end
-		local km = station.km or ""
-		local speed = station.speed or ""
-		local name = _SanitizeASCII(_Utils.strReplace(station.name, " ", "_"))
-		local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
-		result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
-		local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
-		-- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`,
-		-- or, in a multiple unit, change the cab.
-		local facilities = i >= self.markedFrom and self:hasRunAroundAt(i) and "po,@" or "po"
-		result = result .. "[       |     |                              " .. facilities .. "  " .. tracks .. " " .. strDeparture .. " |     ]\n"
 	end
 	result = result .. "[_______|_____|__________________________________" .. tracks .. "___________|_____]\n"
 	return result

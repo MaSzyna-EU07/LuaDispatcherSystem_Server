@@ -113,8 +113,11 @@ end
 ---@param shunting boolean? Whether the train first goes as a shunting move to the track of its first station, see `SHUNTING_START_SPEED`.
 ---@param withReversals boolean? Whether the stations where the train changes its direction get their mark `@` at once, for a train which
 ---is not told to change the cab before it leaves, e.g. one coming into the scenery.
+---@param runAroundHere boolean? Whether the locomotive is run around the train standing at the first station of the timetable, e.g. at the end
+---of the previous one of its circulation: the station is left out of the timetable for the simulator until the train leaves, as for a run-around
+---decided at run time (see `.giveRunAroundHere()`).
 ---@return boolean, (string|Message)?
-function TrainCommands.giveTimetable(track, number, data, startTime, driver, shunting, withReversals)
+function TrainCommands.giveTimetable(track, number, data, startTime, driver, shunting, withReversals, runAroundHere)
 	local problem = nil
 	if not driver then
 		driver, problem = TrainCommands.findDriver(track)
@@ -127,6 +130,9 @@ function TrainCommands.giveTimetable(track, number, data, startTime, driver, shu
 	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
 	timetable.reversalsGiven = withReversals == true
+	if runAroundHere then
+		timetable:markRunAroundHere()
+	end
 	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, shunting and TrainCommands.SHUNTING_START_SPEED or 0)
 	if given and shunting then
 		local wait = TrainCommands.SHUNTING_WAIT
@@ -149,12 +155,40 @@ function TrainCommands.giveReversals(track, timetable)
 		track:say(string.format("Timetable %s not given with its direction changes: %s", timetable.id, problem), Severity.ERROR)
 		return false, problem
 	end
+	local reversalsGiven, markedFrom, runAroundHere = timetable.reversalsGiven, timetable.markedFrom, timetable.runAroundHere
 	timetable.reversalsGiven = true
 	timetable.markedFrom = timetable.currentStation + 1
+	-- The run-around decided at run time has been done there: the station is given back.
+	timetable.runAroundHere = nil
 	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, 0)
 	if not given then
-		timetable.reversalsGiven = false
-		timetable.markedFrom = 1
+		timetable.reversalsGiven, timetable.markedFrom, timetable.runAroundHere = reversalsGiven, markedFrom, runAroundHere
+	end
+	return given, reason
+end
+
+---Gives the train standing the wrong way on the given track, at the current station of its timetable, its timetable again without that station,
+---as its locomotive is to be run around it (see `ServerTimetable:markRunAroundHere()`): the W4 of the station is then not one of the driver's
+---stations, as at a station which is not in the timetable, so it does not turn shunting back into driving as a train (see `RunAround`).
+---The mark `@` is of no use there: the driver who has stopped without it does not uncouple the locomotive on their own, so it is uncoupled
+---by a command, and the uncoupled locomotive, alone at that W4, would take the mark as one for a multiple unit: the driver would change the cab
+---towards the cars and drive as a train; after that, the W4 would turn shunting back into driving as a train again (MaSzyna `TController`,
+---the speed table at a W4). The station is given back when the train leaves (see `.giveReversals()`).
+---Returns whether it has been given, and the reason if not.
+---@param track Track The track.
+---@param timetable ServerTimetable The timetable of the train.
+---@return boolean, (string|Message)?
+function TrainCommands.giveRunAroundHere(track, timetable)
+	local driver, problem = TrainCommands.findDriver(track, timetable.id)
+	if not driver then
+		track:say(string.format("Timetable %s not given with the run-around: %s", timetable.id, problem), Severity.ERROR)
+		return false, problem
+	end
+	local runAroundHere = timetable.runAroundHere
+	timetable:markRunAroundHere()
+	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, 0)
+	if not given then
+		timetable.runAroundHere = runAroundHere
 	end
 	return given, reason
 end

@@ -9,7 +9,7 @@ DispatcherTrain.findWaitingRoomAhead = function() return nil end
 local TrainTracker = require("lua.TrainTracker")
 
 -- Station X with track 1 (st1), the way out (exitE) starting from S_back, behind the train, which faces S_ahead.
-local routes, commands, reversed, canReverse, withinVehicle, head
+local routes, commands, reversed, canReverse, canLead, withinVehicle, head
 local function tile(trackID)
 	return {trackID = trackID, getLocation = function() return trackID end, getTrack = function() return {getTimetable = function() return "R1" end} end, isSceneryEnd = function() return false end}
 end
@@ -49,6 +49,7 @@ _Obj = {
 		hasFrontEnteredSince = function() return false end,
 		isElectric = function() return nil end,
 		canReverse = function() return canReverse end,
+		canLead = function() return canLead end,
 		changesCabWithinVehicle = function() return withinVehicle end,
 		cabChanges = {},
 		startCabChange = TrainTracker.startCabChange,
@@ -73,7 +74,7 @@ DispatcherTrain.getExitTile = function() return exitE end
 
 ---Returns train R1 standing on track 1 of X, its stop there from 10:00 to 10:15, about to leave through exitE.
 local function newTrain()
-	routes, commands, reversed, canReverse, withinVehicle = {}, {}, 0, true, true
+	routes, commands, reversed, canReverse, canLead, withinVehicle = {}, {}, 0, true, nil, true
 	_Obj.trainTracker.cabChanges = {}
 	head = {track = "st1", from = "before", dir = 1, tile = st1}
 	_CurrentTime, _Ticks = Time.hm(10, 0), 0
@@ -131,6 +132,34 @@ T.test("a cab change started before, for a train standing the wrong way, is wait
 	_CurrentTime, _Ticks = Time.hms(10, 0, 30), 30
 	train:dispatch()
 	assert(#commands == 0 and #routes == 0, table.concat(commands, ","))
+end)
+
+T.test("a train pushed by its locomotive, whose way starts in front of it, has the locomotive run around it, without a cab change", function()
+	local train = newTrain()
+	-- The way out starts in front of the train, but its locomotive is at its rear end, with the cab towards the way.
+	head = {track = "st1", from = "before", dir = 2, tile = st1}
+	canLead = false
+	local started = {}
+	_MapIndex.getStationForTrack = function(_, id) return id == "st1" and "X" or nil end
+	_Obj.startRunAround = function(_, track, givenStanding, quiet)
+		table.insert(started, string.format("%s %s %s", track.id, tostring(givenStanding), tostring(quiet)))
+		return true
+	end
+	local timetable = train.timetable
+	timetable.currentStation = 2
+	timetable.hasStation = function(_, station) return station == "X" end
+	-- Its timetable has been given without its current station already (see `TrainCommands.giveRunAroundHere()`).
+	timetable.runAroundHere = 2
+	train:dispatch()
+	assert(train.runAroundOn == "st1" and #routes == 0, "not to be run around: " .. table.concat(routes, ","))
+	-- The driver changes the direction on their own when told to uncouple the locomotive with the cars in front (see `RunAround:plan()`).
+	assert(#started == 1 and started[1] == "st1 false false" and #commands == 0, table.concat(started, "; ") .. " / " .. table.concat(commands, ","))
+	assert(train.status.reason == require("lua.core.Enums.TrainWaitReason").RUN_AROUND, "status " .. tostring(train.status.reason))
+	_CurrentTime, _Ticks = Time.hm(10, 2), 120
+	train:dispatch()
+	assert(#started == 1 and #routes == 0, "started again")
+	_MapIndex.getStationForTrack = nil
+	_Obj.startRunAround = nil
 end)
 
 T.finish()

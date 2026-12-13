@@ -4,6 +4,9 @@ require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
+local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
+local TrainCommands = require("lua.TrainCommands")
 _CurrentTime = Time.hm(10, 0)
 
 local commands, notifications = {}, {}
@@ -58,6 +61,11 @@ local function enter(trackID, vehicle)
 	end
 end
 local function free(trackID) track(trackID):free() end
+---Returns who the given track is held for and why, e.g. `"0:TME1 6"`, or `"-"`.
+local function holdOf(trackID)
+	local hold = _Obj:getTrackHold(trackID)
+	return hold and string.format("%s:%s %s", hold.holder, hold.id, hold.reason) or "-"
+end
 
 ---Creates the station and the timetable of the train, which is at its second station, with or without a run-around there.
 ---@param runAround boolean Whether the timetable has a run-around at the station.
@@ -111,6 +119,8 @@ T.test("the locomotive goes around its train step by step, with time before each
 	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving
 	_Obj:startRunAround(track("T1"))
 	local runAround = assert(_Obj:getRunAround("TME1"))
+	-- The tracks X and Y are held for the train, so that no other move takes them meanwhile.
+	assert(holdOf("TX") == "0:TME1 6" and holdOf("TA") == "0:TME1 6" and holdOf("T1") == "-", holdOf("TX") .. ", " .. holdOf("TA"))
 	-- No route while the locomotive is being uncoupled.
 	wait(19)
 	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
@@ -148,6 +158,8 @@ T.test("the locomotive goes around its train step by step, with time before each
 	free("TW1")
 	_Obj:updateRunArounds()
 	assert(runAround.moves[2].done and #commands == 0)
+	-- The locomotive has left TX: it is not held any longer.
+	assert(holdOf("TX") == "-" and holdOf("TA") == "0:TME1 6", holdOf("TX") .. ", " .. holdOf("TA"))
 	wait(10)
 	assert(runAround.move == 3 and commands[1] == "loco:Change_direction 0 0", table.concat(commands, ","))
 	-- Move 3: back to the train, coupling to it.
@@ -164,6 +176,7 @@ T.test("the locomotive goes around its train step by step, with time before each
 	_Obj:updateRunArounds()
 	assert(_Obj:getRunAround("TME1") == nil and notifications[#notifications]:find("done", 1, true), notifications[#notifications])
 	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train must get a new plan, from the track it stands on")
+	assert(holdOf("TA") == "-", "still held: " .. holdOf("TA"))
 	for _, id in ipairs(_Obj:getTrackList()) do
 		for _, listener in ipairs(track(id).monitoring.actions.busy or {}) do
 			assert(listener.params[1] ~= runAround, "the run-around still watches " .. id)
@@ -363,6 +376,54 @@ T.test("no run-around without a free way around the train", function()
 	_Obj:startRunAround(track("T1"))
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no free way around the train", 1, true), notifications[1])
 	assert(#commands == 0, "nothing must be uncoupled")
+end)
+
+T.test("no run-around through a track held for another move, nor one which is stopped holding its tracks", function()
+	setUp()
+	_Obj.trackHolds:hold("TX", TrackHoldHolder.DISPATCHER, "dyspozytor", TrackHoldReason.DISPATCHER)
+	_Obj:startRunAround(track("T1"))
+	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no free way around the train", 1, true), notifications[1])
+	assert(holdOf("TA") == "-", "held without a run-around: " .. holdOf("TA"))
+	_Obj.trackHolds:release("TX", TrackHoldHolder.DISPATCHER, "dyspozytor")
+	assert(_Obj:startRunAround(track("T1"), nil, true) and holdOf("TX") == "0:TME1 6")
+	_Obj:stopRunAround(track("T1"))
+	assert(holdOf("TX") == "-" and holdOf("TA") == "-", holdOf("TX") .. ", " .. holdOf("TA"))
+end)
+
+T.test("a run-around decided at run time leaves the current station out of the timetable for the simulator until the train leaves", function()
+	createStation(false)
+	enter("TW1", loco)
+	enter("T1", loco)
+	free("TW1")
+	enter("T1", car1)
+	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
+	assert(not timetable:hasRunAroundAt(2) and not timetable:hasReversalsToGive())
+	local _, before = timetable:generateSimText():gsub("Station", "")
+	assert(TrainCommands.giveRunAroundHere(track("T1"), timetable))
+	-- Its W4 is then not one of the driver's stations: it does not turn shunting into driving as a train, and no `@` is needed.
+	local text = timetable:generateSimText()
+	local _, stations = text:gsub("Station", "")
+	assert(stations == before - 1 and not text:find("@", 1, true) and text:find("Start", 1, true) and timetable:hasReversalsToGive(), text)
+	assert(_Obj:startRunAround(track("T1"), true) and _Obj:getRunAround("TME1").uncouple, notifications[1])
+	_Obj:stopRunAround(track("T1"))
+	-- Given again before it leaves: with the station.
+	assert(TrainCommands.giveReversals(track("T1"), timetable))
+	local _, after = timetable:generateSimText():gsub("Station", "")
+	assert(after == before and not timetable:generateSimText():find("@", 1, true) and not timetable:hasReversalsToGive())
+end)
+
+T.test("a locomotive pushing its train, at its rear end, is run around it from that end", function()
+	setUp()
+	-- The train has arrived from the west, but its locomotive is at its rear end, at the west end: it leaves from there.
+	local tracker = _Obj.trainTracker
+	---@diagnostic disable-next-line: duplicate-set-field
+	tracker.canLead = function() return false end
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(runAround.moves[1].start == "S_1W" and runAround.moves[1].target == "TA" and runAround.moves[2].target == "TX", runAround.moves[1].start)
+	assert(runAround.moves[3].start == "S_X" and runAround.moves[3].target == "T1" and runAround.farEnd == "TW1", runAround.moves[3].start)
+	-- The front of the train is not turned around for it.
+	assert(tracker:getHead("TME1").from == "TW1")
 end)
 
 T.test("no run-around on a track without a shunting target", function()

@@ -344,7 +344,10 @@ function Parking:giveTimetable(onPlatform)
 	local driver = self:findDriver(track.id)
 	local given, reason = false, nil
 	if driver then
-		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform)
+		-- Still at the platform, the run-around is done there at once: the station is left out of the timetable for the driver
+		-- (see `TrainCommands.giveRunAroundHere()`). From the parking track, the driver stops at the W4 of the platform with the mark `@`.
+		local runAroundHere = onPlatform and next.data.stations[1].runAround == true
+		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform, nil, runAroundHere)
 	else
 		reason = Message("track.noDriverOf", {train = next.previousID, track = track.id})
 	end
@@ -367,7 +370,7 @@ function Parking:giveTimetable(onPlatform)
 	if onPlatform then
 		self.state = "done"
 		if next.data.stations[1].runAround then
-			-- The driver has stopped there before, without the mark of the run-around: the locomotive is uncoupled by a command.
+			-- The station is left out of the timetable for the driver, who has stopped there before: the locomotive is uncoupled by a command.
 			_Obj:startRunAround(track, true)
 		end
 	else

@@ -197,8 +197,9 @@ local function turningTrain(canReverse)
 	---@diagnostic disable-next-line: duplicate-set-field
 	tracker.getHead = function() return {track = "st1"} end
 	_Obj.trainTracker = tracker
-	_Obj.startRunAround = function(_, track) table.insert(runArounds, track) _Obj.getRunAround = function() return {} end end
+	_Obj.startRunAround = function(_, track) table.insert(runArounds, track) _Obj.getRunAround = function() return {} end return true end
 	occupants.st1 = "R12"
+	_Ticks = 0
 	at(10, 12)
 	return t, runArounds, cabChanges
 end
@@ -214,6 +215,27 @@ T.test("a train with a locomotive going back from a station marked with @ gets t
 	t:dispatch()
 	t:dispatch()
 	assert(#runArounds == 1 and #cabChanges == 0 and routes() == "", "the run-around is started once, and no route is set: " .. routes())
+	restoreObjects()
+end)
+
+T.test("a run-around at a station marked with @ which has not started, e.g. with no free way around the train, is tried again after a while, quietly", function()
+	local t, runArounds = turningTrain(false)
+	local quiet = {}
+	_Obj.startRunAround = function(_, track, _, q) table.insert(runArounds, track) table.insert(quiet, tostring(q)) return false end
+	t:dispatch()
+	_Ticks = 29
+	t:dispatch()
+	assert(#runArounds == 1 and quiet[1] == "false", "tried again too early")
+	_Ticks = 30
+	t:dispatch()
+	assert(#runArounds == 2 and quiet[2] == "true" and routes() == "", "not tried again quietly: " .. table.concat(quiet, ","))
+	-- It starts: not tried again.
+	_Obj.startRunAround = function(_, track) table.insert(runArounds, track) _Obj.getRunAround = function() return {} end return true end
+	_Ticks = 60
+	t:dispatch()
+	_Ticks = 90
+	t:dispatch()
+	assert(#runArounds == 3 and t.steps[2].turnStarted, "started more than once")
 	restoreObjects()
 end)
 

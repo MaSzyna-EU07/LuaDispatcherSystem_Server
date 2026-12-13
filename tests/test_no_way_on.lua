@@ -23,6 +23,7 @@ local Objects = require("lua.Objects")
 local PathMode = require("lua.core.Enums.PathMode")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
+local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
 local MapIndex = require("lua.core.MapIndex")
 
 -- The train goes east: line LW, station ST, line LE, and the final station FIN.
@@ -183,6 +184,72 @@ T.test("a train which could go on only the other way is told it can run around i
 	assert(#train.steps == 1, stepNames(train))
 	local text = notifications[#notifications]
 	assert(text and text:find("has to change direction here", 1, true) and text:find("`ob T4`", 1, true), tostring(text))
+end)
+
+T.test("a train with a locomotive which could go on only the other way gets it run around itself, tried again until it starts", function()
+	setup("TX")
+	-- As above, but the train cannot be driven from its rear end.
+	local t4 = _Obj:assertGetTrack("T4")
+	t4.vehicles[{timetable = "R1"}] = 1
+	t4.occupied = true
+	_Obj.trainTracker.heads.R1 = {track = "T4", from = "TW2"}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.canReverse = function() return false end
+	local calls, started = {}, false
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.startRunAround = function(_, track, givenStanding, quiet)
+		table.insert(calls, string.format("%s %s %s", track.id, tostring(givenStanding), tostring(quiet)))
+		return started
+	end
+	_Ticks = 0
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:tick()
+	local train = assert(st.dispatcher.trains.R1, "the train standing on track 4 is not registered")
+	assert(train.runAroundOn == "T4" and not train.cannotGoOn, "not to be run around")
+	for _, text in ipairs(notifications) do
+		assert(not text:find("has to change direction here", 1, true), text)
+	end
+	train:dispatch()
+	-- The station is not in its timetable: the locomotive is uncoupled by a command, and the client is told why it has not started.
+	assert(#calls == 1 and calls[1] == "T4 true false", table.concat(calls, "; "))
+	assert(train.status.reason == TrainWaitReason.RUN_AROUND and not _Obj:assertGetTrack("TW1").reserved and not _Obj:assertGetTrack("TW2").reserved, "the train must wait for the run-around")
+	_Ticks = 29
+	train:dispatch()
+	assert(#calls == 1, "tried again too early")
+	_Ticks = 30
+	started = true
+	train:dispatch()
+	assert(#calls == 2 and calls[2] == "T4 true true", table.concat(calls, "; "))
+	_Ticks = 60
+	train:dispatch()
+	assert(#calls == 2, "started again")
+end)
+
+T.test("a train whose front sticks out of its track past the semaphore, with none in front of it, is told so", function()
+	setup(nil)
+	-- The train stands on track 1 heading east, with its front past S_E1, on the switch W2.
+	for _, trackID in ipairs({"T1", "TW2"}) do
+		local track = _Obj:assertGetTrack(trackID)
+		track.vehicles[{timetable = "R1"}] = 1
+		track.occupied = true
+	end
+	_Obj.trainTracker.heads.R1 = {track = "TW2", from = "T1"}
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:tick()
+	local train = assert(st.dispatcher.trains.R1, "the train is not registered")
+	local text = notifications[#notifications]
+	assert(text and text:find("its front stands on TW2, past a semaphore", 1, true), tostring(text))
+	-- With its front in front of S_E1, it is not: its way out is not found for another reason.
+	setup(nil)
+	local t1 = _Obj:assertGetTrack("T1")
+	t1.vehicles[{timetable = "R1"}] = 1
+	t1.occupied = true
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:tick()
+	assert(st.dispatcher.trains.R1, "the train is not registered")
+	text = notifications[#notifications]
+	assert(text and not text:find("past a semaphore", 1, true) and text:find("cannot go on", 1, true), tostring(text))
 end)
 
 T.test("a train standing on a side track goes on once the schematic is fixed and loaded again", function()

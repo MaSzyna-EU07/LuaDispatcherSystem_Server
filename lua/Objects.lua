@@ -367,26 +367,34 @@ function Objects:getRunAround(timetableID)
 	return self.runArounds[timetableID]
 end
 
----Starts running the locomotive of the train standing on the given track around its train. Problems are reported to the client.
+---Starts running the locomotive of the train standing on the given track around its train. Problems are reported to the client, unless `quiet`.
+---Returns whether it has started.
 ---@param track Track The track the train is standing on.
 ---@param givenStanding boolean? Whether the train has been given the timetable with the run-around while it has been standing there, e.g. the next
 ---one of its circulation: its driver has stopped before the station had the mark of the run-around, so the locomotive is uncoupled by a command,
 ---as at a station which is not in the timetable (see `RunAround`).
-function Objects:startRunAround(track, givenStanding)
+---@param quiet boolean? Whether the client is not told why it has not started, e.g. when it is tried again, see `DispatcherTrain:startRunAround()`.
+---@return boolean
+function Objects:startRunAround(track, givenStanding, quiet)
 	local start, problem = RunAround.check(track, self.runArounds)
 	if not start then
-		_Com:notify(Message("runAround.notStartedOn", {track = track.id, problem = problem}), NotificationColor.RED)
-		return
+		if not quiet then
+			_Com:notify(Message("runAround.notStartedOn", {track = track.id, problem = problem}), NotificationColor.RED)
+		end
+		return false
 	end
 	local timetableID = start.timetableID
 	local runAround = RunAround(start.schematic, track.id, timetableID, start.offTimetable or givenStanding == true)
 	local planned, reason = runAround:plan()
 	if not planned then
-		_Com:notify(Message("runAround.notStarted", {train = timetableID, track = track.id, problem = reason}), NotificationColor.RED)
-		return
+		if not quiet then
+			_Com:notify(Message("runAround.notStarted", {train = timetableID, track = track.id, problem = reason}), NotificationColor.RED)
+		end
+		return false
 	end
 	self.runArounds[timetableID] = runAround
 	runAround:start()
+	return true
 end
 
 ---Stops the run-around of the train which has been standing on the given track, if any. The routes set for it stay.

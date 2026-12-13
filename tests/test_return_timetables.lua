@@ -162,6 +162,9 @@ T.test("a locomotive which cannot go the other way runs around its train, which 
 	wait(ReturnTimetables.ISSUE_DELAY)
 	local back = assert(_Obj:getTimetable("R0"))
 	assert(back:hasRunAroundAt(1) and #runArounds == 1 and runArounds[1] == "T1 standing", "the run-around is started, uncoupling by a command: " .. tostring(runArounds[1]))
+	-- The station it stands at is left out of the timetable for the driver until it leaves, so that its W4 does not turn shunting
+	-- into driving as a train (see `TrainCommands.giveRunAroundHere()`).
+	assert(back.runAroundHere == 1 and #given == 1 and not given[1]:find("| D %d") and given[1]:find("| C %d") and not given[1]:find("@", 1, true), given[1])
 	assert(back.stations[1].departure:str() == "10:40", "20 minutes: " .. back.stations[1].departure:str())
 end)
 

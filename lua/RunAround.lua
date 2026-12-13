@@ -4,6 +4,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local Severity = require("lua.core.Utils.LogSeverity")
+local TrackHold = require("lua.core.TrackHold")
+local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 
 ---Runs the locomotive of a train around its train, so that it can leave the other way ("oblot").
 ---
@@ -11,7 +13,8 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---forward to a track X behind the switches, back through another track to a track Y behind the switches on the other end,
 ---and back to the train, where it couples to the other end of the train. The routes are planned before starting,
 ---so that the locomotive does not get stuck halfway, but each one is set only right before its move, the first one once the locomotive
----has been uncoupled (see `RunAround:isUncoupled()`).
+---has been uncoupled (see `RunAround:isUncoupled()`). The tracks X and Y are held for the train from the start (see `TrackHolds`), so that no other
+---move takes them meanwhile, each one until the locomotive has left it; tracks held for others are not chosen.
 ---The run-around is done once the locomotive has coupled to the other end of the train and its driver has changed the cab
 ---(see `RunAround:updateCoupling()`).
 ---Moving the locomotive needs only a shunting signal (Ms2), as the driver is shunting by then.
@@ -25,7 +28,8 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---At a station which is not in the timetable of the train, the driver has no W4 of its own station, so no mark is needed there,
 ---and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`), as it is for a train given the timetable with the mark while it has been
 ---standing at the station, e.g. the next one of its circulation (see `ReturnTimetables:issue()`): its driver has stopped without the mark,
----and does not uncouple on their own. Either way, once it has coupled to the other end of the train, the driver changes the cab
+---and does not uncouple on their own. A train standing the wrong way at a station of its timetable is given it without that station instead
+---(see `TrainCommands.giveRunAroundHere()`). Either way, once it has coupled to the other end of the train, the driver changes the cab
 ---and drives as a train again (`Shunt -3 -<couplers>`, see `RunAround:getCouplers()`).
 ---@class RunAround : ShuntingJob
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string, uncouple: boolean?): RunAround
@@ -55,7 +59,8 @@ local UNCOUPLE_COMMAND_DELAY = 180
 local CAB_CHANGE_DELAY = 15
 
 ---Where the run-around of a train starts: the timetable ID of the train, the schematic the run-around is planned on, and whether the station
----is not in the timetable of the train, so that the locomotive is uncoupled by a command (see `RunAround:new()`).
+---is not in the timetable of the driver (also when left out of it, see `TrainCommands.giveRunAroundHere()`), so that the locomotive is uncoupled
+---by a command (see `RunAround:new()`).
 ---@alias RunAroundStart {timetableID: string, schematic: Schematic, offTimetable: boolean}
 
 ---Returns where the run-around of the train standing on the given track starts, or `nil` and why it cannot be started: no train or more than
@@ -85,13 +90,15 @@ function RunAround.check(track, inProgress)
 	local timetable = _Obj:getTimetable(timetableID)
 	local station = _MapIndex:getStationForTrack(track.id)
 	local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
-	if not offTimetable and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
+	-- The current station left out of the timetable for the simulator, see `TrainCommands.giveRunAroundHere()`: it is off the timetable for the driver.
+	local leftOut = timetable ~= nil and (timetable --[[@as ServerTimetable]]).runAroundHere == timetable.currentStation
+	if not offTimetable and not leftOut and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
 		return nil, Message("runAround.notInTimetable")
 	elseif not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
 		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
 		return nil, Message("runAround.noStop")
 	end
-	return {timetableID = timetableID, schematic = schematic, offTimetable = offTimetable}
+	return {timetableID = timetableID, schematic = schematic, offTimetable = offTimetable or leftOut}
 end
 
 ---Creates a run-around for the train standing on the given track. Call `:plan()` and then `:start()`.
@@ -146,8 +153,9 @@ end
 ---@param trackID string The track the train is standing on.
 ---@param head TrainHead Where the front of the train is: on that track, with `tile` and `from` known.
 ---@param ignoreOccupied boolean Whether the track occupancy is ignored, to tell whether a run-around is possible there at all.
+---@param holder string? The key of the holder the moves are for (see `TrackHold.getKey()`): the tracks held for others are not chosen as X and Y.
 ---@return RunAroundMoves?, Message?
-function RunAround.findMoves(schematic, trackID, head, ignoreOccupied)
+function RunAround.findMoves(schematic, trackID, head, ignoreOccupied, holder)
 	if head.track ~= trackID or not head.tile or not head.from then
 		return nil, Message("runAround.directionUnknown")
 	end
@@ -159,16 +167,24 @@ function RunAround.findMoves(schematic, trackID, head, ignoreOccupied)
 	if not start1 then
 		return nil, Message("runAround.noSemaphore")
 	end
+	local function isHeld(id)
+		return holder ~= nil and TrackHold.isOthers(_Obj:getTrackHold(id), holder)
+	end
 	for i, x in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true})) do
-		local path1, arrivalX = ShuntingJob.findMove(schematic, start1, x, ignoreOccupied)
+		local path1, arrivalX = nil, nil
+		if not isHeld(x) then
+			path1, arrivalX = ShuntingJob.findMove(schematic, start1, x, ignoreOccupied)
+		end
 		if path1 and arrivalX then
 			-- Back from X to a track Y, and from Y to the train, coming from the side it has arrived from.
 			for j, y in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true, [x] = true})) do
-				for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, x, arrivalX)) do
-					local _, arrivalY = ShuntingJob.findMove(schematic, start2, y, ignoreOccupied)
-					local start3 = arrivalY and ShuntingJob.findReturn(schematic, y, arrivalY, trackID, head.from, ignoreOccupied)
-					if start3 then
-						return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = ShuntingJob.getFirstTrackOff(path1, trackID)}
+				if not isHeld(y) then
+					for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, x, arrivalX)) do
+						local _, arrivalY = ShuntingJob.findMove(schematic, start2, y, ignoreOccupied)
+						local start3 = arrivalY and ShuntingJob.findReturn(schematic, y, arrivalY, trackID, head.from, ignoreOccupied)
+						if start3 then
+							return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = ShuntingJob.getFirstTrackOff(path1, trackID)}
+						end
 					end
 				end
 			end
@@ -243,14 +259,22 @@ function RunAround:getMessage(text)
 end
 
 ---Plans the three moves of the locomotive. Returns `false` and the reason if the run-around is not possible right now.
+---A locomotive which pushes the train, at its rear end (see `TrainTracker:canLead()`), leaves from that end: the moves are planned as if the train
+---went the other way (see `TrainTracker:getReversedHead()`). Its driver, told to uncouple it (`Shunt 0 0`) with the cars in front of the cab,
+---changes the direction first on their own, so that the locomotive pulls away from them.
 ---All three moves must be possible on the tracks free right now, and the last one must come to the train from the side it has arrived from.
+---The tracks X and Y must not be held for others (see `TrackHolds`).
 ---@return boolean, Message?
 function RunAround:plan()
-	local head = _Obj.trainTracker:getHead(self.timetableID)
+	local tracker = _Obj.trainTracker
+	local head = tracker:getHead(self.timetableID)
+	if head and tracker:canLead(self.timetableID) == false then
+		head = tracker:getReversedHead(self.timetableID)
+	end
 	if not head then
 		return false, Message("runAround.directionUnknown")
 	end
-	local moves, problem = RunAround.findMoves(self.schematic, self.trackID, head, false)
+	local moves, problem = RunAround.findMoves(self.schematic, self.trackID, head, false, self:getHolderKey())
 	if not moves then
 		return false, problem
 	end
@@ -261,9 +285,13 @@ function RunAround:plan()
 	return true
 end
 
----Starts the run-around. The driver uncouples the locomotive on their own, or is told to, see the class description.
+---Starts the run-around: the tracks X and Y are held for the train (see `TrackHolds`). The driver uncouples the locomotive on their own,
+---or is told to, see the class description.
 function RunAround:start()
 	assert(#self.moves == 3, "Plan the run-around first")
+	local holder, id = self:getHolder()
+	_Obj.trackHolds:hold(self.moves[1].target, holder, id, TrackHoldReason.RUN_AROUND)
+	_Obj.trackHolds:hold(self.moves[2].target, holder, id, TrackHoldReason.RUN_AROUND)
 	self.state = "moving"
 	self.move = 1
 	self.current = self.moves[1]
@@ -312,6 +340,12 @@ function RunAround:update()
 		end
 		self:stopWatching(move)
 		self:releaseTarget(move)
+		-- The locomotive has left the track of the previous move: it is not held any longer.
+		local left = self.moves[self.move - 1]
+		if left then
+			local holder, id = self:getHolder()
+			_Obj.trackHolds:release(left.target, holder, id)
+		end
 		if self.move == #self.moves then
 			self.state = "coupling"
 			self:updateCoupling()
