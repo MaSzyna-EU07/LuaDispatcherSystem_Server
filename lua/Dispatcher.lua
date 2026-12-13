@@ -205,6 +205,24 @@ function Dispatcher:forgetTrains()
 	_Obj.setRoutes:forgetTrain(self.schematic)
 end
 
+---Returns the train of this dispatcher whose front stands in front of the semaphore of the given tile, on the track before it
+---(see `TrainTracker:getHead()`), or `nil` if there is none. The trains are tried in the order of their timetable IDs.
+---@param tile Tile The tile of the semaphore.
+---@return DispatcherTrain?
+function Dispatcher:getTrainInFrontOf(tile)
+	local trackID = tile:getSemaphorePrevTrackID()
+	if not trackID then
+		return nil
+	end
+	for i, id in ipairs(_Utils.tableGetSortedKeys(self.trains)) do
+		local head = _Obj.trainTracker:getHead(id)
+		if head and head.track == trackID then
+			return self.trains[id]
+		end
+	end
+	return nil
+end
+
 ---Registers the given train and makes its plan, unless it is registered already or its timetable is finished.
 ---@param tile Tile The tile the train is coming from (an exit) or standing on.
 ---@param timetable ServerTimetable The timetable of the train.

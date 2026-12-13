@@ -112,7 +112,7 @@ end
 ---Takes the route from the given semaphore, which has just come to show Sz, as a way past it: its reserved tracks are unreserved,
 ---and held for the one the route has been set for (see `Itinerary.holder`), or for the dispatcher if it has been set by hand.
 ---A track held for someone else already stays held for them, and one held for the same one for another reason keeps that reason,
----as it is held for longer. The semaphore is told to show Sz from now on, until it shows a stop signal.
+---as it is held for longer. The semaphore is told to show Sz from now on, until it shows a stop signal, without the W26 sign.
 ---@param semaphore Semaphore The semaphore.
 ---@param itinerary Itinerary? The route set from it, see `:onRouteSet()`.
 function SubstituteWays:take(semaphore, itinerary)
@@ -161,6 +161,8 @@ function SubstituteWays:take(semaphore, itinerary)
 	end
 	_Log.write(string.format("Way past the substitute signal of %s held for %s: %s", semaphore.id, TrackHold.getKey(holder, id), table.concat(way.tracks, ", ")), Severity.INFO)
 	table.insert(self.ways, way)
+	-- Sz shows no W26 sign: the tracks it leads to are not told, as no route is set.
+	semaphore:setW26(nil)
 	semaphore:setSpeed(Speed.SZ, semaphore.next)
 end
 
@@ -192,6 +194,7 @@ function SubstituteWays:restore(semaphore)
 		prev = track
 	end
 	_Log.write(string.format("Way past the substitute signal of %s set as a route again", semaphore.id), Severity.INFO)
+	semaphore:setW26(way.signal.w26)
 	semaphore:setSpeed(way.signal.speed, way.signal.next)
 	return true
 end
@@ -412,8 +415,8 @@ function SubstituteWays:onSignalGone(semaphoreID)
 	return false
 end
 
----Lights again the substitute signals which have gone out before their ways have been entered, once their time has come (see `:onSignalGone()`), with the signs
----of the route. A semaphore which still takes itself for showing Sz, as its stop signal has not been told yet, is stopped first,
+---Lights again the substitute signals which have gone out before their ways have been entered, once their time has come (see `:onSignalGone()`), with the W24 sign
+---of the route, but no W26 sign (see `:take()`). A semaphore which still takes itself for showing Sz, as its stop signal has not been told yet, is stopped first,
 ---so that Sz is sent to the simulator again. A semaphore which shows another signal meanwhile, e.g. set by hand, is left as it is.
 function SubstituteWays:update()
 	for i, way in ipairs(self.ways) do
@@ -424,7 +427,7 @@ function SubstituteWays:update()
 				_Log.write(string.format("Lighting the substitute signal of %s again", way.semaphore), Severity.INFO)
 				semaphore:stop()
 				semaphore:setW24(way.signal.w24)
-				semaphore:setW26(way.signal.w26)
+				semaphore:setW26(nil)
 				semaphore:setSpeed(Speed.SZ, way.signal.next)
 			end
 		end

@@ -8,6 +8,9 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
+local TrackHold = require("lua.core.TrackHold")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
+local TrackHolds = require("lua.TrackHolds")
 
 ---Represents a station schematic, comprised of tiles (see `TileGrid`).
 ---@class Schematic : TileGrid
@@ -109,6 +112,36 @@ function Schematic:generateBlockades()
 		end
 		_Obj:addBlockade(id, data)
 		_Obj:assertGetBlockade(id):init()
+	end
+end
+
+---Lights the substitute signal (Sz) by hand on the semaphore of the first given tile, for the way to the second given tile, as the dispatcher
+---has asked: the way is found and set as for Sz (see `TileGrid:pathfindSubstitute()`), over occupied tracks and forced switches, and held
+---instead of reserved (see `SubstituteWays`). The way is held for the train of this dispatcher whose front stands in front of the semaphore,
+---if it fits the plan of that train, which takes it as its route (see `DispatcherTrain:fitSubstituteRoute()`); for the dispatcher otherwise.
+---The client is told what keeps the way from being set, like for a route by hand (see `:setRoute()`).
+---@param tile Tile The tile of the semaphore.
+---@param target Tile The tile the way leads to.
+function Schematic:lightSubstituteByHand(tile, target)
+	local from, to = tile.semaphoreID or tile:getLocation(), target.trackID or target:getLocation()
+	local semaphore = tile:getSemaphore()
+	if not semaphore or semaphore:findDisplayedSpeed(Speed.SZ) ~= Speed.SZ then
+		_Com:notify(Message("route.substituteCannotShow", {semaphore = from}), NotificationColor.RED)
+		return
+	end
+	local train = self.dispatcher:getTrainInFrontOf(tile)
+	local route = train and self:pathfindSubstitute(tile, target, train:getHolderKey())
+	local fit = route and assert(train):fitSubstituteRoute(route, target.trackID)
+	if not fit then
+		train, route = nil, self:pathfindSubstitute(tile, target, TrackHold.getKey(TrackHoldHolder.DISPATCHER, TrackHolds.DISPATCHER_ID))
+	end
+	if not route then
+		_Com:notify(Message("route.noTrainRoute", {from = from, to = to}), NotificationColor.RED)
+		return
+	end
+	local _, dispatched = self:setRoute(route, to)
+	if train and fit and dispatched > 0 then
+		train:takeSubstituteRoute(route, dispatched, fit)
 	end
 end
 

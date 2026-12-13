@@ -368,6 +368,24 @@ local COM_COMMANDS = {
 			end)
 		end
 	},
+	sz = {
+		description = "Lights the substitute signal on a semaphore by hand, for the way to a tile, both given by their coordinates.",
+		parameters = {
+			{name = "schematic", type = "schematic"},
+			{name = "x1", type = "integer"},
+			{name = "y1", type = "integer"},
+			{name = "x2", type = "integer"},
+			{name = "y2", type = "integer"}
+		},
+		---@param schematic Schematic The schematic of the semaphore.
+		---@param x1 integer The X coordinate of the tile of the semaphore.
+		---@param y1 integer The Y coordinate of the tile of the semaphore.
+		---@param x2 integer The X coordinate of the tile the way leads to.
+		---@param y2 integer The Y coordinate of the tile the way leads to.
+		execute = function(com, schematic, x1, y1, x2, y2)
+			schematic:lightSubstituteByHand(schematic:assertGetTile(x1, y1), schematic:assertGetTile(x2, y2))
+		end
+	},
 	r = {
 		description = "Reloads all schematics, or only the specified one.",
 		parameters = {

@@ -5,7 +5,7 @@ local Message = require("lua.core.Message")
 
 ---The methods of `DispatcherTrain` executed when something happens to a route set for a train (see `SetRoutes`): the route is cut,
 ---or taken by another train, and the train goes back in its plan. A substitute signal which goes out before the train has passed it
----is lit again without that, see `SubstituteWays`.
+---is lit again without that, see `SubstituteWays`. A substitute signal lit by hand for the train is taken as its route.
 ---Kept in a file of their own, and added to `DispatcherTrain` when it is loaded.
 ---@class DispatcherTrain
 local DispatcherTrain = {}
@@ -152,6 +152,62 @@ function DispatcherTrain:setPendingRoutes()
 			end
 		end
 	end
+end
+
+---Returns how the given route for the substitute signal (Sz) lit by hand on the semaphore in front of this train (see
+---`Schematic:lightSubstituteByHand()`) to the given track fits the plan of this train: `true` if that is the track of the next step,
+---the semaphore from which the route goes on if it is the track in front of a semaphore of the best route from that semaphore to the next step
+---(see `:findRoute()`), or `nil` if it does not fit, e.g. as it leads elsewhere. The route itself may go on past that track, as any route
+---goes up to the next semaphore or exit (see `Pathfinder:extendPath()`).
+---@param route Route The route.
+---@param trackID string? The track asked for.
+---@return true|string?
+function DispatcherTrain:fitSubstituteRoute(route, trackID)
+	local nextStep = self.steps[self.step + 1]
+	local start = route:getStartSemaphore()
+	if not nextStep or not start or not trackID then
+		return nil
+	end
+	if trackID == nextStep.tile.trackID then
+		return true
+	end
+	local tile = self.schematic.index:getSemaphore(start)
+	local best = tile and self:findRoute(tile, nextStep.tile, true)
+	if not best then
+		return nil
+	end
+	for i = 2, best:count() do
+		if best:getLastTrackOf(i - 1) == trackID then
+			return best.itineraries[i].semaphore
+		end
+	end
+	return nil
+end
+
+---Takes the given route for the substitute signal lit by hand, which fits the plan of this train as told (see `:fitSubstituteRoute()`),
+---as its own once the given number of its itineraries have been set: as if this train had set it (see `:dispatchRoute()`), it goes on
+---to the next step, or from the semaphore where the part set ends. The client is told.
+---@param route Route The route.
+---@param dispatched integer How many of its itineraries have been set.
+---@param fit true|string How it fits the plan.
+function DispatcherTrain:takeSubstituteRoute(route, dispatched, fit)
+	local id = self.timetable.id
+	local step = self.steps[self.step]
+	for i = 1, dispatched do
+		self.routesSet = true
+		_Obj.setRoutes:note(route.itineraries[i].semaphore, id, self.schematic, self.step)
+	end
+	local start = assert(route:getStartSemaphore())
+	_Com:notify(Message("route.substituteForTrain", {semaphore = start, train = id}), NotificationColor.GREEN)
+	if dispatched == route:count() and fit == true then
+		step.resumeSemaphore, step.resumeFrom = nil, nil
+		self.step = self.step + 1
+		_Log.write(string.format("Train %s takes the substitute signal of %s lit by hand as its route to its next step", id, start), Severity.INFO)
+		return
+	end
+	step.resumeSemaphore = dispatched == route:count() and fit --[[@as string]] or route.itineraries[dispatched + 1].semaphore
+	step.resumeFrom = route:getLastTrackOf(dispatched)
+	_Log.write(string.format("Train %s takes the substitute signal of %s lit by hand as its route up to %s", id, start, step.resumeSemaphore), Severity.INFO)
 end
 
 return DispatcherTrain

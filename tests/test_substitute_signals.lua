@@ -130,10 +130,12 @@ T.test("a way past Sz becomes a route again once another signal can be shown, un
 	_Obj.substituteWays:onRouteSet({semaphore = "N", holder = "0:R1", trackList = {"U1", "U2"}, switches = {}, switchesToTracks = {}})
 	tracks.U1:reserve(n)
 	tracks.U2:reserve(n, tracks.U1)
+	-- The route leads out of the schematic to long-distance tracks: Sz shows no W26 sign, the route again does.
+	n:setW26(false)
 	n:setSpeed(math.huge, o)
-	assert(n.image == "sz1" and not tracks.U1.reserved and _Obj:getTrackHold("U2").id == "R1", n.image)
+	assert(n.image == "sz1" and not tracks.U1.reserved and _Obj:getTrackHold("U2").id == "R1" and n.w26 == nil, n.image)
 	o:setSpeed(math.huge, math.huge)
-	assert(n.image == "s2" and n.speed == math.huge and tracks.U1.reserved and tracks.U2.routePrev == tracks.U1 and not _Obj:getTrackHold("U1"), n.image)
+	assert(n.image == "s2" and n.speed == math.huge and n.w26 == false and tracks.U1.reserved and tracks.U2.routePrev == tracks.U1 and not _Obj:getTrackHold("U1"), n.image)
 	assert(not _Obj.substituteWays:get("N"), "the way is kept")
 	-- Entered: it stays a way past Sz.
 	o:setSpeed(40, 40)

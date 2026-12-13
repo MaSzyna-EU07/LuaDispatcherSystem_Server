@@ -54,7 +54,7 @@ local function stationData(exitTrackID)
 		["6,1"] = {id = "track-", trackID = "T1", trainTarget = true, stationName = "Station", stationTrack = "1"},
 		["7,1"] = {id = "track-", trackID = "T1"},
 		["8,1"] = {id = "track-", trackID = "T1"},
-		["9,1"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_E1", semaphoreAllowTrain = true},
+		["9,1"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_E1", semaphoreAllowTrain = true, semaphoreAllowSz = true},
 		["10,1"] = {id = "switchL3", trackID = "TW2", switchID = "W2", maxSpeedMinus = 40},
 		["11,1"] = {id = "track-", trackID = "TX", trainTarget = true},
 		["12,1"] = {id = "arrow3", trackID = exitTrackID, warpID = "E", warp = "LE", warpTargetID = "W"},
@@ -290,7 +290,7 @@ T.test("a route over a semaphore which can show only the substitute signal is se
 	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
 	train:dispatch()
 	local semaphore = _Obj:assertGetSemaphore("S_E1")
-	assert(train.step == 2 and semaphore.image == "sz1" and semaphore.speed == Speed.SZ, tostring(semaphore.image))
+	assert(train.step == 2 and semaphore.image == "sz1" and semaphore.speed == Speed.SZ and semaphore.w26 == nil, tostring(semaphore.image))
 	-- No route is set past the substitute signal: its tracks are held for the train instead.
 	for _, trackID in ipairs({"TW2", "TX"}) do
 		local key, substitute = holdOf(trackID)
@@ -404,6 +404,69 @@ T.test("another move running onto the way past a substitute signal does not ente
 	tx:free()
 	assert(holdOf("TX") == "-", "still held behind the train")
 	rawset(_API, "eventDispatch", nil)
+	allEvents()
+end)
+
+T.test("the substitute signal lit by hand for the train in front of the semaphore goes over an occupied track, and the train takes it as its route", function()
+	setup("TX")
+	allEvents()
+	local train = register()
+	enter("TX", "X")
+	train:dispatch()
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	train:dispatch()
+	assert(train.step == 1 and train.steps[1].resumeSemaphore == "S_E1", "the route has been set over the occupied track")
+	runCommand("sz ST 9 1 11 1")
+	local semaphore = _Obj:assertGetSemaphore("S_E1")
+	assert(semaphore.image == "sz1" and semaphore.speed == Speed.SZ and semaphore.w26 == nil, tostring(semaphore.image))
+	assert(holdOf("TW2") == "0:R1" and holdOf("TX") == "0:R1" and not _Obj:assertGetTrack("TW2").reserved, holdOf("TX"))
+	assert(train.step == 2 and _Obj.setRoutes:getTrain("S_E1") == train, "the train does not take it as its route")
+	assert(notifications[#notifications]:find("R1", 1, true), notifications[#notifications])
+	-- It goes out before the train has passed it: it is lit again for the train.
+	_Obj:onSubstituteSignalGone("S_E1")
+	assert(_Obj.substituteWays:get("S_E1").relightAt, "not to be lit again")
+end)
+
+T.test("the substitute signal lit by hand to where the train in front of the semaphore does not go, or with no train, is held for the dispatcher", function()
+	setup("TX")
+	allEvents()
+	local train = register()
+	_Obj.trainTracker.heads.R1 = {track = "T1", from = "TW1"}
+	-- Only up to the switch, not to the exit of the train.
+	runCommand("sz ST 9 1 10 1")
+	assert(holdOf("TW2") == "3:dyspozytor" and train.step == 1, holdOf("TW2"))
+	setup("TX")
+	allEvents()
+	runCommand("sz ST 9 1 11 1")
+	assert(holdOf("TW2") == "3:dyspozytor" and holdOf("TX") == "3:dyspozytor" and _Obj:assertGetSemaphore("S_E1").image == "sz1", holdOf("TX"))
+end)
+
+T.test("the substitute signal lit by hand keeps off a reserved track, a switch which cannot be thrown, and a semaphore which cannot show it", function()
+	setup("TX")
+	allEvents()
+	local semaphore = _Obj:assertGetSemaphore("S_E1")
+	-- A reserved track.
+	_Obj:assertGetTrack("TX"):reserve(_Obj:assertGetSemaphore("S_E4"))
+	runCommand("sz ST 9 1 11 1")
+	assert(semaphore:isStop() and holdOf("TW2") == "-" and notifications[#notifications]:find("TX", 1, true), notifications[#notifications])
+	_Obj:assertGetTrack("TX"):unreserve()
+	-- The switch W2 under an occupied track, lying the other way: it cannot be thrown, so there is no way.
+	local st = _Obj:assertGetSchematic("ST")
+	local needed = assert(st:pathfindSubstitute(st:assertGetTile(9, 1), st:assertGetTile(11, 1), "3:dyspozytor")).itineraries[1].switches.W2
+	local switch = _Obj:assertGetSwitch("W2")
+	switch.state = not needed
+	enter("TW2", "X")
+	runCommand("sz ST 9 1 11 1")
+	assert(semaphore:isStop() and holdOf("TX") == "-" and switch.state ~= needed, notifications[#notifications])
+	-- Lying the right way, it is gone over.
+	switch.state = needed
+	runCommand("sz ST 9 1 11 1")
+	assert(semaphore.image == "sz1" and holdOf("TW2") == "3:dyspozytor", tostring(semaphore.image))
+	-- A semaphore which cannot show Sz.
+	setup("TX")
+	rawset(_API, "eventExists", function(_, name) return not name:find("^s_e1_sz") end)
+	runCommand("sz ST 9 1 11 1")
+	assert(_Obj:assertGetSemaphore("S_E1"):isStop() and notifications[#notifications]:find("S_E1", 1, true), notifications[#notifications])
 	allEvents()
 end)
 
