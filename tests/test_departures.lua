@@ -319,7 +319,7 @@ T.test("a train standing on the picked station track departs from there", functi
 	schematic.index.stations = {X = {tracks = {["1"] = stTile}, platforms = {}}}
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
 	local stop = entry("X", Time.hm(10, 0), Time.hm(10, 5))
-	local timetable = {id = "R6", currentStation = 1, stations = {stop, entry("B", Time.hm(10, 30))}, isFinished = function() return false end}
+	local timetable = {id = "R6", currentStation = 1, stations = {stop, entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile("st1", "X"), timetable)
 	local steps = d.trains.R6.steps
 	assert(#steps == 2 and steps[1].entry == stop and steps[2].entry == nil, "steps: " .. #steps)
@@ -332,7 +332,7 @@ T.test("no step to the exit if it cannot be reached through the picked station t
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
 	local reachable = schematic.doesPathExist
 	schematic.doesPathExist = function(_, tiles) return tiles[2].trackID ~= "exitE" end
-	local timetable = {id = "R7", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end}
+	local timetable = {id = "R7", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile("exitW"), timetable)
 	schematic.doesPathExist = reachable
 	local steps = d.trains.R7.steps
@@ -343,7 +343,7 @@ T.test("a train is dispatched only up to the step before a tile without a track"
 	local d = newDispatcher()
 	schematic.index.stations = {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}}
 	DispatcherTrain.getExitTile = function() return tile(nil) end
-	local timetable = {id = "R8", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end}
+	local timetable = {id = "R8", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile("exitW"), timetable)
 	local steps = d.trains.R8.steps
 	assert(#steps == 2 and steps[2].tile.trackID == "st1", "steps: " .. #steps)
@@ -353,7 +353,7 @@ T.test("a train coming from a tile without a track keeps only that step and is n
 	local d = newDispatcher()
 	schematic.index.stations = {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}}
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
-	local timetable = {id = "R9", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end}
+	local timetable = {id = "R9", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile(nil), timetable)
 	local train = d.trains.R9
 	assert(#train.steps == 1, "steps: " .. #train.steps)

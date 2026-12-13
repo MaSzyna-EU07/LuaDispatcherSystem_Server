@@ -15,7 +15,7 @@ end
 
 ---Builds a picker over a fake schematic. `stations`: name -> {trackName -> tile}, `edges`: reachable {from, to} pairs.
 ---`runAround`, if given, is `{index, possible}` for `StationTrackPicker:setRunAround()`.
-local function picker(stations, edges, startTile, entries, exitTile, seed, runAround)
+local function picker(stations, edges, startTile, entries, exitTile, seed, runAround, platforms)
 	local reachable = {}
 	for _, e in ipairs(edges) do
 		reachable[e[1]] = reachable[e[1]] or {}
@@ -23,7 +23,7 @@ local function picker(stations, edges, startTile, entries, exitTile, seed, runAr
 	end
 	local index = {stations = {}}
 	for name, tracks in pairs(stations) do
-		index.stations[name] = {tracks = tracks, platforms = {}}
+		index.stations[name] = {tracks = tracks, platforms = platforms and platforms[name] or {}}
 	end
 	local schematic = {
 		shortcut = "TEST", index = index,
@@ -32,6 +32,9 @@ local function picker(stations, edges, startTile, entries, exitTile, seed, runAr
 	local p = StationTrackPicker(schematic, startTile, entries, exitTile, require("lua.core.Random")(seed or 1))
 	if runAround then
 		p:setRunAround(runAround[1], runAround[2])
+	end
+	if platforms then
+		p:setPlatformsFirst(true)
 	end
 	return p:pick()
 end
@@ -50,6 +53,22 @@ T.test("random pick never lands on a track without a way out", function()
 	for _ = 1, 50 do
 		assert(picker({X = {["1"] = A, ["2"] = B, ["3"] = C}}, {{start, A}, {start, B}, {B, exit}, {C, exit}}, start, {{name = "X"}}, exit)[1] == B)
 	end
+end)
+
+T.test("a passenger train with no track given takes a track with a platform, if one can be reached, whatever the random order", function()
+	local A, B, C = tile("A", "1"), tile("B", "2"), tile("C", "10")
+	local stations = {X = {["1"] = A, ["2"] = B, ["10"] = C}}
+	local edges = {{start, A}, {A, exit}, {start, B}, {B, exit}, {start, C}, {C, exit}}
+	local seen = {}
+	for seed = 1, 50 do
+		local picked = picker(stations, edges, start, {{name = "X"}}, exit, seed, nil, {X = {["1"] = "1", ["2"] = "1"}})[1]
+		assert(picked == A or picked == B, picked:getLocation())
+		seen[picked] = true
+	end
+	assert(seen[A] and seen[B], "still at random among them")
+	-- No track with a platform reached: another one.
+	local noWay = {{start, C}, {C, exit}}
+	assert(picker(stations, noWay, start, {{name = "X"}}, exit, 1, nil, {X = {["1"] = "1", ["2"] = "1"}})[1] == C)
 end)
 
 T.test("random pick still varies among good tracks", function()

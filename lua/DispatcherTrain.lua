@@ -175,6 +175,7 @@ function DispatcherTrain:plan(tile)
 	picker:setStartDirection(self:getHeadOnTile(tile), self:canReverseOn(tile.trackID))
 	picker:setFits(function(stationTile) return self:fitsOn(stationTile) end)
 	picker:setElectrified(self:isElectric())
+	picker:setPlatformsFirst(self.timetable:getPriority() >= PASSENGER_PRIORITY)
 	local runAroundIndex = self:getRunAroundIndex(entries, reverses and tile.warpID ~= nil, tile)
 	if runAroundIndex then
 		picker:setRunAround(runAroundIndex, function(prevTile, stationTile)

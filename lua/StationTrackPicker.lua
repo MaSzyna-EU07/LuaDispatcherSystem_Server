@@ -6,7 +6,9 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---starting from the given tile and ending on the exit tile.
 ---Track occupancy is ignored, as this is a plan and not dispatching.
 ---
----The track specified in the timetable is preferred. If it is missing or cannot be reached, another track of that station is picked instead.
+---The track specified in the timetable is preferred. If it is missing or cannot be reached, another track of that station is picked instead:
+---for a passenger train, one with a platform first (see `:setPlatformsFirst()`), e.g. on a mirrored timetable, which has no tracks
+---of the stations between (see `TimetableFile.mirror()`).
 ---The tracks the train fits on (see `:setFits()`) come before the ones it does not, which are taken only if no other one can be.
 ---Of the tracks the train fits on, the ones where its locomotive cannot be run around it come last at the station where it is to be
 ---(see `:setRunAround()`), even the track specified in the timetable.
@@ -50,6 +52,8 @@ function StationTrackPicker:new(schematic, startTile, entries, exitTile, random)
 	self.fits = function() return true end
 	---Whether the train goes only over electrified tracks, see `:setElectrified()`.
 	self.electrified = false
+	---Whether the tracks with a platform are tried before the other ones, see `:setPlatformsFirst()`.
+	self.platformsFirst = false
 	---The index of the entry at whose station the locomotive of the train is to be run around it, and whether it can be run around
 	---on the track of a tile, coming from another tile, see `:setRunAround()`.
 	---@type integer?
@@ -72,6 +76,13 @@ end
 ---@param electrified boolean Whether the train goes only over electrified tracks.
 function StationTrackPicker:setElectrified(electrified)
 	self.electrified = electrified
+end
+
+---Sets whether the tracks with a platform are tried before the other ones not specified in the timetable, as the train carries passengers
+---and stops at the stations to serve them. Must be called before `:pick()`.
+---@param platformsFirst boolean Whether the tracks with a platform come first.
+function StationTrackPicker:setPlatformsFirst(platformsFirst)
+	self.platformsFirst = platformsFirst
 end
 
 ---Sets the entry at whose station the locomotive of the train is to be run around it, e.g. as the train goes back from there
@@ -160,7 +171,8 @@ end
 
 ---Returns the track tiles of the given timetable entry's station that the train can stop on, in the order they should be tried.
 ---The track specified in the timetable comes first, then the track the train is already standing on (if it belongs to this station),
----and then all other tracks of that station in random order, the same for this station each time.
+---and then all other tracks of that station in random order, the same for this station each time: for a passenger train, the ones with
+---a platform first (see `:setPlatformsFirst()`).
 ---The train is standing on a station track if the previous tile is on that track, not necessarily the same tile.
 ---The tracks the train does not fit on go last, and before them the ones where its locomotive cannot be run around it, if it is to be there.
 ---@private
@@ -186,6 +198,16 @@ function StationTrackPicker:getCandidates(i, prevTile)
 		end
 	end
 	self.random:derive(entry.name):shuffle(others)
+	if self.platformsFirst then
+		local withPlatform, without = {}, {}
+		for j, stationTile in ipairs(others) do
+			table.insert(station.platforms[stationTile.stationTrack] and withPlatform or without, stationTile)
+		end
+		for j, stationTile in ipairs(without) do
+			table.insert(withPlatform, stationTile)
+		end
+		others = withPlatform
+	end
 	-- Aggregate the results.
 	local candidates = {}
 	if preferred then
