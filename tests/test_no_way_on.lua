@@ -322,10 +322,14 @@ T.test("a substitute signal which goes out before the way past it is entered is 
 	local semaphore = _Obj:assertGetSemaphore("S_E1")
 	local events = {}
 	rawset(_API, "eventDispatch", function(_, name) table.insert(events, name) end)
-	-- The signal goes out: a light semaphore keeps its image, as the simulator shows stop by itself.
+	-- The signal goes out: a light semaphore keeps its image, as the simulator shows stop by itself. It is lit again after a while.
 	_Obj:onSubstituteSignalGone("S_E1")
 	assert(notifications[#notifications]:find("lit again", 1, true), notifications[#notifications])
 	assert(train.step == 2 and holdOf("TW2") == "0:R1", "the way is not held")
+	_CurrentTime = Time.hms(10, 0, 9)
+	_Obj.substituteWays:update()
+	assert(not table.concat(events, ","):find("s_e1_sz1", 1, true), "lit again at once")
+	_CurrentTime = Time.hms(10, 0, 40)
 	_Obj.substituteWays:update()
 	assert(table.concat(events, ","):find("s_e1_sz1", 1, true), table.concat(events, ","))
 	-- A shape semaphore shows its stop signal: it is lit again with the same signal.
@@ -333,6 +337,7 @@ T.test("a substitute signal which goes out before the way past it is entered is 
 	semaphore:stop()
 	assert(semaphore:isStop())
 	_Obj:onSubstituteSignalGone("S_E1")
+	_CurrentTime = Time.hms(10, 1, 20)
 	_Obj.substituteWays:update()
 	assert(semaphore.image == "sz1" and semaphore.speed == Speed.SZ and not semaphore:isStop(), tostring(semaphore.image))
 	assert(train.step == 2, "the plan has changed")
@@ -340,7 +345,7 @@ T.test("a substitute signal which goes out before the way past it is entered is 
 	enter("TW2")
 	local count = #notifications
 	_Obj:onSubstituteSignalGone("S_E1")
-	assert(#notifications == count and not _Obj.substituteWays:get("S_E1").relight, "lit again after the train has passed it")
+	assert(#notifications == count and not _Obj.substituteWays:get("S_E1").relightAt, "lit again after the train has passed it")
 	assert(_Obj.setRoutes:getTrain("S_E1") == nil, "the route is not forgotten")
 	rawset(_API, "eventDispatch", nil)
 	allEvents()
@@ -388,6 +393,7 @@ T.test("another move running onto the way past a substitute signal does not ente
 	tx:free()
 	assert(holdOf("TX") == "0:R1", "released behind another move")
 	_Obj:onSubstituteSignalGone("S_E1")
+	_CurrentTime = Time.hms(10, 1, 0)
 	_Obj.substituteWays:update()
 	assert(table.concat(events, ","):find("s_e1_sz1", 1, true), "not lit again: " .. table.concat(events, ","))
 	-- A track another move stands on while the train goes over it is released once it is left.

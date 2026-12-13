@@ -17,15 +17,19 @@ local TrackHolds = require("lua.TrackHolds")
 ---The semaphore itself knows nothing of the way, as no route is set in its interlocking. Each track is released once the move has left it, and the last one, where the move may stop,
 ---once it has entered it, as it is then occupied anyway. The switches of the way cannot be thrown meanwhile, neither by a route
 ---(see `Itinerary:getProblems()`) nor by hand (see `:getSwitchLock()`).
----If Sz goes out before anything has entered the way, it is lit again (see `:onSignalGone()`), unless the way has been set by hand:
----then it is released, and the dispatcher lights Sz again if needed.
+---If Sz goes out before anything has entered the way, it is lit again after a while (see `:onSignalGone()`, `RELIGHT_DELAY`), unless the way
+---has been set by hand: then it is released, and the dispatcher lights Sz again if needed.
 ---@class SubstituteWays : Class
 ---@overload fun(): SubstituteWays
 local SubstituteWays = Class:derive("SubstituteWays")
 
+---The least and the most seconds after which Sz which has gone out before the way past it has been entered is lit again, drawn for each time:
+---in reality the dispatcher and the driver talk over the radio first.
+SubstituteWays.RELIGHT_DELAY = {10, 40}
+
 ---A way past a semaphore showing Sz: the semaphore, who it is held for, its tracks in the order of the path which are still held,
 ---the tracks entered, the last track, the switches of the way with their tracks, the signal the route has been set with (see `:restore()`,
----`:update()`), and whether Sz is to be lit again on the next update.
+---`:update()`), and when Sz is to be lit again, as the seconds of `_CurrentTime`, if it has gone out.
 ---@class SubstituteWay
 ---@field semaphore string
 ---@field holder TrackHoldHolder
@@ -36,7 +40,7 @@ local SubstituteWays = Class:derive("SubstituteWays")
 ---@field last string?
 ---@field switchTracks table<string, string|false>
 ---@field signal {speed: integer, next: Semaphore|integer, w24: boolean, w26: boolean?}
----@field relight boolean
+---@field relightAt integer?
 
 function SubstituteWays:new()
 	---The ways, in the order they have been set.
@@ -135,7 +139,7 @@ function SubstituteWays:take(semaphore, itinerary)
 	---@type SubstituteWay
 	local way = {
 		semaphore = semaphore.id, holder = holder, id = id, tracks = {}, order = order, entered = {}, last = order[#order], switchTracks = {},
-		signal = {speed = semaphore.speed, next = semaphore.next, w24 = semaphore.w24, w26 = semaphore.w26}, relight = false
+		signal = {speed = semaphore.speed, next = semaphore.next, w24 = semaphore.w24, w26 = semaphore.w26}, relightAt = nil
 	}
 	for switchID, _ in pairs(itinerary and itinerary.switches or {}) do
 		way.switchTracks[switchID] = itinerary and itinerary.switchesToTracks[switchID] or false
@@ -380,8 +384,8 @@ end
 
 ---Executed when the substitute signal of the given semaphore has gone out. If anything has entered the last way past it, the move has passed it,
 ---and `true` is returned: for a move which is not a train, which is not followed (see `:hasLeft()`), the last track is released then
----if it has not been entered while all the others have been, as the simulator may not see it (see `:releaseLastPassed()`). Otherwise, a way set by hand is released, and any other one is lit again on the next update (see `:update()`),
----as the simulator may still turn the semaphore to its stop signal meanwhile: the client is told.
+---if it has not been entered while all the others have been, as the simulator may not see it (see `:releaseLastPassed()`). Otherwise, a way set by hand is released, and any other one is lit again after a while drawn from `RELIGHT_DELAY` (see `:update()`):
+---the client is told.
 ---@param semaphoreID string The semaphore.
 ---@return boolean
 function SubstituteWays:onSignalGone(semaphoreID)
@@ -400,19 +404,21 @@ function SubstituteWays:onSignalGone(semaphoreID)
 		self:cancel(semaphoreID)
 		return false
 	end
-	way.relight = true
+	local now = _CurrentTime:getInt()
+	local delay = _Random:derive("substitute_relight", semaphoreID, now):int(SubstituteWays.RELIGHT_DELAY[1], SubstituteWays.RELIGHT_DELAY[2])
+	way.relightAt = now + delay
 	local holder = TrackHold.describe({holder = way.holder, id = way.id, reason = TrackHoldReason.SUBSTITUTE})
-	_Com:notify(Message("route.substituteRelit", {semaphore = semaphoreID, holder = holder}), NotificationColor.ORANGE)
+	_Com:notify(Message("route.substituteRelit", {semaphore = semaphoreID, holder = holder, seconds = delay}), NotificationColor.ORANGE)
 	return false
 end
 
----Lights again the substitute signals which have gone out before their ways have been entered, see `:onSignalGone()`, with the signs
+---Lights again the substitute signals which have gone out before their ways have been entered, once their time has come (see `:onSignalGone()`), with the signs
 ---of the route. A semaphore which still takes itself for showing Sz, as its stop signal has not been told yet, is stopped first,
 ---so that Sz is sent to the simulator again. A semaphore which shows another signal meanwhile, e.g. set by hand, is left as it is.
 function SubstituteWays:update()
 	for i, way in ipairs(self.ways) do
-		if way.relight then
-			way.relight = false
+		if way.relightAt and _CurrentTime:getInt() >= way.relightAt then
+			way.relightAt = nil
 			local semaphore = _Obj:getSemaphore(way.semaphore)
 			if semaphore and not SubstituteWays.isEntered(way) and (semaphore:isStop() or semaphore.speed == Speed.SZ) then
 				_Log.write(string.format("Lighting the substitute signal of %s again", way.semaphore), Severity.INFO)
@@ -432,7 +438,7 @@ function SubstituteWays:cancel(semaphoreID)
 	self.routes[semaphoreID] = nil
 	for i, way in ipairs(self.ways) do
 		if way.semaphore == semaphoreID then
-			way.relight = false
+			way.relightAt = nil
 			for j, trackID in ipairs(_Utils.copyTable(way.tracks)) do
 				if not way.entered[trackID] then
 					self:release(way, trackID)
