@@ -137,11 +137,11 @@ end
 ---the front leaves the schematic of the station and the station track has been freed since (the cars have left too),
 ---or when the train arrives at a later station. If the front comes back to a track of the station, the candidate is dropped.
 ---
----While the locomotive is running around the train, nothing is marked: it only moves around the station,
----also through its other tracks, and it comes back to the track its cars keep occupied, so that track does not become busy again.
+---While the locomotive is running around the train, or shunting with it (see `TrainShunting`), nothing is marked: it only moves around
+---the station, also through its other tracks, and it comes back to the track its cars keep occupied, so that track does not become busy again.
 ---@param trackID string The track ID.
 function ServerTimetable:onFrontEntered(trackID)
-	if _Obj:getRunAround(self.id) then
+	if _Obj:getRunAround(self.id) or _Obj:getTrainShunting(self.id) then
 		return
 	end
 	local snapshot = self:getProgressSnapshot()

@@ -1085,6 +1085,12 @@ function DispatcherTrain:dispatch()
 		self:setStatus(TrainWaitReason.PARKED, parking:getParkingTrack(), parking.backAt)
 		return
 	end
+	if _Obj:holdsForTrainShunting(self.timetable) then
+		-- It shunts with its own locomotive at its stop, which sets its own routes, see `TrainShunting`.
+		_Log.write(string.format("Train %s not dispatched: it shunts with its own locomotive", self.timetable.id), Severity.INFO)
+		self:setStatus(TrainWaitReason.TRAIN_SHUNTING)
+		return
+	end
 	local shunting = _Obj:getShuntingHold(self.timetable.id)
 	if shunting then
 		-- A shunting locomotive brings the cars to the train, see `ShuntingProgram`.

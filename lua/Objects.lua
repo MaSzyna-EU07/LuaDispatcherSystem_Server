@@ -11,6 +11,7 @@ local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.RunAround")
 local Parking = require("lua.Parking")
 local ShuntingTask = require("lua.ShuntingTask")
+local TrainShunting = require("lua.TrainShunting")
 local LineTraffic = require("lua.LineTraffic")
 local Circulations = require("lua.Circulations")
 local Message = require("lua.core.Message")
@@ -50,6 +51,12 @@ function Objects:new()
 	---The shunting in progress, keyed by the names of the locomotives in the scenery, see `ShuntingTask`.
 	---@type table<string, ShuntingTask>
 	self.shuntingTasks = {}
+	---The shunting of the trains with their own locomotives at their stops, keyed by their timetable IDs, see `TrainShunting`, and the station
+	---of each train whose shunting has been done or skipped last.
+	---@type table<string, TrainShunting>
+	self.trainShuntings = {}
+	---@type table<string, {timetable: Timetable, index: integer}>
+	self.trainShuntingsDone = {}
 	---The trains which stand the wrong way, turned around, see `WrongWayTrains`.
 	self.wrongWayTrains = WrongWayTrains()
 	---The routes the dispatchers have set for their trains, see `SetRoutes`.
@@ -648,7 +655,8 @@ function Objects:releaseTrackByHand(track)
 	end
 	_Com:notify(Message("trackHold.released", {track = track.id, holder = TrackHold.describe(hold)}), NotificationColor.ORANGE)
 	if hold.holder == TrackHoldHolder.SHUNTING then
-		local task = self.shuntingTasks[hold.id]
+		local trainShunting = self.trainShuntings[hold.id]
+		local task = self.shuntingTasks[hold.id] or (trainShunting and trainShunting.task)
 		if task then
 			task:onHoldReleased(track.id)
 		end
@@ -679,6 +687,76 @@ function Objects:updateShuntingTasks()
 	end
 end
 
+---Returns the shunting of the given train with its own locomotive, once it has started (see `TrainShunting:hasStarted()`), or `nil`.
+---@param timetableID string The timetable ID of the train.
+---@return TrainShunting?
+function Objects:getTrainShunting(timetableID)
+	local shunting = self.trainShuntings[timetableID]
+	return (shunting and shunting:hasStarted()) and shunting or nil
+end
+
+---Returns whether the train with the given timetable does not leave its station for its shunting with its own locomotive there, which has
+---not been done yet: it is going on, or it is to start, as the train stands there (see `TrainShunting.findTrack()`).
+---@param timetable Timetable The timetable of the train.
+---@return boolean
+function Objects:holdsForTrainShunting(timetable)
+	local shunting = self.trainShuntings[timetable.id]
+	if shunting and shunting.timetable == timetable then
+		return true
+	end
+	return TrainShunting.findTrack(timetable, self.trainShuntingsDone[timetable.id]) ~= nil
+end
+
+---Skips the shunting with its own locomotive of the train standing on the given track (see `TrainShunting:skip()`): the train may leave.
+---Problems are reported to the client.
+---@param track Track The track.
+function Objects:skipTrainShunting(track)
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trainShuntings)) do
+		local shunting = self.trainShuntings[timetableID]
+		if shunting.trackID == track.id or self.trainTracker:isOnTrack(timetableID, track) then
+			shunting:skip()
+			return
+		end
+	end
+	_Com:notify(Message("trainShunting.notSkipped", {track = track.id}), NotificationColor.ORANGE)
+end
+
+---Starts the shunting with their own locomotives of the trains standing at their stations where their timetables have it (see `TrainShunting`),
+---advances it, and forgets it once it has finished: the train gets a new plan, as for a run-around (see `:updateRunArounds()`), if it has been
+---given its timetable without the station, which is given back when it leaves. Called every second.
+function Objects:updateTrainShuntings()
+	for i, timetableID in ipairs(self:getTimetableList()) do
+		local timetable = self:assertGetTimetable(timetableID)
+		local shunting = self.trainShuntings[timetableID]
+		if shunting and shunting.timetable ~= timetable then
+			-- A timetable issued again replaces the one of the shunting.
+			shunting:skip()
+			self.trainShuntings[timetableID] = nil
+		end
+		if not self.trainShuntings[timetableID] and not self.runArounds[timetableID] and not self.parkings[timetableID] then
+			local trackID = TrainShunting.findTrack(timetable, self.trainShuntingsDone[timetableID])
+			if trackID then
+				self.trainShuntings[timetableID] = TrainShunting(timetable --[[@as ServerTimetable]], timetable.currentStation, trackID)
+			end
+		end
+	end
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.trainShuntings)) do
+		local shunting = self.trainShuntings[timetableID]
+		shunting:update()
+		if shunting:isDone() then
+			self.trainShuntings[timetableID] = nil
+			self.trainShuntingsDone[timetableID] = {timetable = shunting.timetable, index = shunting.stationIndex}
+			if shunting.given then
+				for j, schematic in ipairs(self:getSchematics()) do
+					if schematic.index and schematic.index:getTrack(shunting.trackID) then
+						schematic.dispatcher:removeTrain(timetableID)
+					end
+				end
+			end
+		end
+	end
+end
+
 ---Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the trains standing the wrong way (see `WrongWayTrains`),
 ---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
@@ -687,6 +765,7 @@ function Objects:update()
 	self:updateRunArounds()
 	self:updateParkings()
 	self:updateShuntingTasks()
+	self:updateTrainShuntings()
 	self.wrongWayTrains:update()
 	self.lineTraffic:update()
 	self.entrySchedule:update()

@@ -30,7 +30,7 @@ _Obj = {
 	assertGetSchematic = function(_, id) return schematics[id] end,
 	getTrack = function(_, id) return tracks[id] end,
 	getTimetable = function(_, id) return timetables[id] end,
-	getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end,
+	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end,
 	trainTracker = T.noop(),
 	onTrackBusy = function() end, onTrackFree = function() end,
 }

@@ -123,4 +123,33 @@ T.test("the stations where the train changes its direction get their mark only w
 	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
 end)
 
+T.test("a train given its timetable again stays in the cab its driver sits in, though the simulator puts the driver in the other one", function()
+	-- As MaSzyna does (`TController::takeTimetableOrders()`): the direction is the sign of the speed times the direction to the origin
+	-- of the scenery, here behind the front end of the vehicle; with the speed 0 always to the rear end.
+	local speeds = {}
+	local driver = vehicle({name = "loco", timetable = "TME6", cab = 0})
+	_API.canSetTimetableText = function() return true end
+	_API.canReadCabs = function() return true end
+	_API.vehicleGetCabs = function(_, v) return true, true, v.cab end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_API.vehicleSetTimetable = function(_, v, text, speed)
+		table.insert(speeds, speed)
+		v.cab = -speed > 0 and 0 or 1
+		return true
+	end
+	local data = {stations = {{name = "A", speed = 100, stopTime = 5}, {name = "B", travelTime = 10}}}
+	local track = setup(driver, car)
+	-- A new timetable: the direction is found by the cab afterwards.
+	assert(TrainCommands.giveTimetable(track, "TME6", data, "10:00") == true and driver.cab == 1 and #speeds == 1)
+	-- Given again, standing: back to the front cab it sat in, with the speed the other way.
+	local timetable = _Obj:assertGetTimetable("TME6")
+	driver.cab, speeds = 0, {}
+	assert(TrainCommands.giveRunAroundHere(track, timetable) == true)
+	assert(driver.cab == 0 and table.concat(speeds, ",") == "0,0.1,-0.1", table.concat(speeds, ",") .. " cab " .. driver.cab)
+	-- In the rear cab, the speed 0 keeps it.
+	driver.cab, speeds = 1, {}
+	assert(TrainCommands.giveReversals(track, timetable) == true and driver.cab == 1 and #speeds == 1)
+	_API.canSetTimetableText, _API.vehicleSetTimetable, _API.canReadCabs, _API.vehicleGetCabs = nil, nil, nil, nil
+end)
+
 T.finish()

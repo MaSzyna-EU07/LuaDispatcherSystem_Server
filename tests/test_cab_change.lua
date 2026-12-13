@@ -60,7 +60,7 @@ _Obj = {
 			head = {track = head.track, from = "after", dir = 2, tile = st1}
 		end,
 	},
-	getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
 	getSemaphore = function() return nil end,
 	assertGetTrack = function(_, id) return {id = id} end,
 }

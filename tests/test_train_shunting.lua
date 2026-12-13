@@ -1,0 +1,338 @@
+-- A train shunts with its own locomotive at its stop, as its timetable tells (`TrainShunting`, `OwnShuntingTask`): dropping cars on another track,
+-- or picking them up, with the locomotive at the front of the train again at the end.
+local T = dofile("tests/helper.lua")
+require("lua.main_utils")
+_TileDB = require("lua.core.TileDatabase")()
+local Speed = require("lua.core.Enums.Speed")
+local Time = require("lua.core.Time")
+local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
+_CurrentTime = Time.hm(10, 11)
+
+local commands, notifications = {}, {}
+_API = setmetatable({
+	eventExists = function() return true end,
+	trainGetName = function(_, vehicle) return vehicle.timetable end,
+	dynobjCommand = function(_, vehicle, values) table.insert(commands, string.format("%s %s %s", values.str, values.num1, values.num2)) end,
+	-- The locomotive has a drive, the cars have none.
+	vehicleGetData = function(_, vehicle) return vehicle.length, vehicle.engine end,
+}, {__index = function() return function() end end})
+_Com = setmetatable({notify = function(_, text, color) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
+function _CreateLoopEvent() end
+function _CreateCallback() end
+local Objects = require("lua.Objects")
+_MapIndex = require("lua.core.MapIndex")()
+
+-- The station of `test_run_around.lua`: the platform track T1 between the switches W1 and W2, the track T2 next to it, and the stubs TA
+-- and TX behind the switches. TA is reached from T1 and T2 only through W1, TX only through W2.
+--   y=1:                 /T2 ═ T2 ═ T2 ═ T2 ═ T2\
+--   y=2:  TA  TA*  >    W1    <   T1  T1*  T1  T1   >    W2    <   TX  TX*  TX
+--        (x=1..2)  x3   x4   x5  (x=6..9)         x10   x11  x12  (x=13..15)      * = shunting target
+local tiles = {
+	["1,2"] = {id = "track-", trackID = "TA"},
+	["2,2"] = {id = "track-", trackID = "TA", shuntTarget = true},
+	["3,2"] = {id = "semaphore3", trackID = "TW1", semaphoreID = "S_A", semaphoreAllowShunt = true},
+	["4,2"] = {id = "switchL7", trackID = "TW1", switchID = "W1"},
+	["5,2"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_1W", semaphoreAllowShunt = true},
+	["6,2"] = {id = "track-", trackID = "T1"},
+	["7,2"] = {id = "track-", trackID = "T1", shuntTarget = true, stationName = "Station", stationTrack = "1"},
+	["8,2"] = {id = "track-", trackID = "T1"},
+	["9,2"] = {id = "track-", trackID = "T1"},
+	["10,2"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_1E", semaphoreAllowShunt = true},
+	["11,2"] = {id = "switchR3", trackID = "TW2", switchID = "W2"},
+	["12,2"] = {id = "semaphore7", trackID = "TW2", semaphoreID = "S_X", semaphoreAllowShunt = true},
+	["13,2"] = {id = "track-", trackID = "TX"},
+	["14,2"] = {id = "track-", trackID = "TX", shuntTarget = true},
+	["15,2"] = {id = "track-", trackID = "TX"},
+	["5,1"] = {id = "curve6", trackID = "T2"},
+	["6,1"] = {id = "track-", trackID = "T2"},
+	["7,1"] = {id = "track-", trackID = "T2", stationName = "Station", stationTrack = "2"},
+	["8,1"] = {id = "track-", trackID = "T2"},
+	["9,1"] = {id = "track-", trackID = "T2"},
+	["10,1"] = {id = "curve7", trackID = "T2"},
+}
+
+-- Only the locomotive has a driver, and so the name of the train.
+local loco, car1, car2, car3
+local function track(id) return _Obj:assertGetTrack(id) end
+---A vehicle enters a track, as the simulator reports it.
+local function enter(trackID, vehicle)
+	_Ticks = _Ticks + 1
+	track(trackID):addVehicle(vehicle)
+	if not track(trackID).occupied then
+		track(trackID):busy()
+	end
+end
+local function free(trackID) track(trackID):free() end
+-- The vehicles coupled to the locomotive, as the simulator tells them by the couplers, the locomotive first.
+local consist = {}
+local timetable
+
+---Creates the station with the train TME1 standing on T1, having arrived from the west at 10:11: the locomotive is at its east end,
+---with two cars behind it. Its timetable has the given shunting at the station, where it stops for 20 minutes.
+---@param shunting table? The actions, if any.
+local function setUp(shunting)
+	_Obj = Objects()
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
+	_MapIndex:generate(_Obj:getSchematics())
+	timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
+		{name = "Start", stopTime = 1},
+		{name = "Station", travelTime = 10, stopTime = 20, shunting = shunting},
+		{name = "Start", travelTime = 10},
+	}}, "10:00") --[[@as ServerTimetable]]
+	commands, notifications = {}, {}
+	_Ticks = 0
+	_CurrentTime = Time.hm(10, 11)
+	loco = {name = "loco", timetable = "TME1", length = 20, engine = "ElectricSeriesMotor"}
+	car1, car2, car3 = {name = "car1", length = 25, engine = "None"}, {name = "car2", length = 25, engine = "None"}, {name = "car3", length = 25, engine = "None"}
+	enter("TW1", loco)
+	enter("T1", loco)
+	free("TW1")
+	enter("T1", car1)
+	enter("T1", car2)
+	timetable.currentStation = 2
+	timetable.stations[2].arrivalAct = _CurrentTime
+	consist = {loco, car1, car2}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getConsist = function(self, id)
+		local list, set = {}, {}
+		for i, vehicle in ipairs(consist) do
+			list[i] = {vehicle = vehicle, reversed = false}
+			set[vehicle] = true
+		end
+		self.consistCache[id] = {consist = list, set = set, tick = _Ticks}
+		return list
+	end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.startCabChange = function() return 15 end
+	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving
+end
+
+---Waits the given number of seconds, updating the shunting of the trains every second.
+local function wait(seconds)
+	for _ = 1, seconds do
+		_Ticks = _Ticks + 1
+		_Obj:updateTrainShuntings()
+	end
+end
+
+---Waits until the route from the given semaphore is set, at most 120 seconds.
+local function untilRoute(semaphoreID)
+	for _ = 1, 120 do
+		if _Obj:assertGetSemaphore(semaphoreID).speed == Speed.MS2 then
+			return true
+		end
+		wait(1)
+	end
+	return false
+end
+
+---Waits until the given command has been sent, at most 120 seconds.
+local function untilCommand(command)
+	for _ = 1, 120 do
+		for i, sent in ipairs(commands) do
+			if sent == command then
+				return true
+			end
+		end
+		wait(1)
+	end
+	return false
+end
+
+---Makes the locomotive go over the tracks of the route of the given move and stop on its target track, its front coming from the given track.
+local function go(move, from)
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(move.tracks)) do
+		if trackID ~= move.target then
+			enter(trackID, loco)
+		end
+	end
+	enter(move.target, loco)
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(move.tracks)) do
+		if trackID ~= move.target then
+			free(trackID)
+		end
+	end
+	_Obj.trainTracker:setHead("TME1", track(move.target), from)
+end
+
+---Describes the steps of the given task, e.g. `S_X>TA< S_A>T1<`: the semaphore, the target and `<` for a direction change before.
+local function describeSteps(task)
+	local texts = {}
+	for i, step in ipairs(task.steps) do
+		texts[i] = string.format("%s>%s%s", step.move.start, step.move.target, step.changeDirection and "<" or "")
+	end
+	return table.concat(texts, " ")
+end
+
+---Returns who the given track is held for and why, e.g. `"1:TME1 0"`, or `"-"`.
+local function holdOf(trackID)
+	local hold = _Obj:getTrackHold(trackID)
+	return hold and string.format("%s:%s %s", hold.holder, hold.id, hold.reason) or "-"
+end
+
+T.test("the shunting starts once the train has stood at its stop for a while, and the train does not leave until it has been done", function()
+	setUp({{drop = 1, to = "TA"}})
+	assert(_Obj:holdsForTrainShunting(timetable), "held from the arrival")
+	wait(30)
+	assert(#commands == 0 and _Obj:getTrainShunting("TME1") == nil, "not yet: " .. table.concat(commands, ","))
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(1)
+	local shunting = assert(_Obj:getTrainShunting("TME1"), "started 90 s after the arrival")
+	-- The driver has the timetable without the station, as for a run-around: its W4 would turn shunting back into driving as a train.
+	assert(timetable.runAroundHere == 2 and timetable:hasReversalsToGive())
+	wait(1)
+	local task = assert(shunting.task)
+	-- The cars are pulled out to TX, pushed to TA, and the locomotive goes back to the front of the train through TX: straight from TA,
+	-- it would come to the rear end.
+	assert(describeSteps(task) == "S_1E>TX< S_X>TA< S_A>TX< S_X>T1<", describeSteps(task))
+	wait(1)
+	assert(commands[1] == "Timetable:luascript/rj_tmp 0 0" and commands[2] == "Shunt 1 0", "the locomotive is uncoupled with the car nearest to it: " .. table.concat(commands, ","))
+	assert(holdOf("TA"):find("TME1", 1, true) and holdOf("T1"):find("TME1", 1, true), holdOf("TA") .. ", " .. holdOf("T1"))
+	local status = nil
+	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = nil
+	local DispatcherTrain = require("lua.DispatcherTrain")
+	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), timetable)
+	train:dispatch()
+	status = train.status and train.status.reason
+	assert(status == TrainWaitReason.TRAIN_SHUNTING, tostring(status))
+end)
+
+T.test("the locomotive drops the cars nearest to it, goes back to the front of the train and couples to it as a train", function()
+	setUp({{drop = 1, to = "TA"}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	local task = assert(_Obj:getTrainShunting("TME1")).task
+	assert(task and untilCommand("Shunt 1 0"))
+	-- Cut off with one car.
+	consist = {loco, car1}
+	assert(untilCommand("ShuntVelocity 0 0"))
+	wait(11)
+	-- It faces the way out: no direction change before pulling the car out.
+	assert(task.step == 1 and not task.steps[1].changeDirection, describeSteps(task))
+	assert(untilRoute("S_1E"), "move 1")
+	go(task.steps[1].move, "TW2")
+	assert(untilRoute("S_X"), "move 2: pushing the car to TA")
+	free("TX")
+	go(task.steps[2].move, "TW1")
+	enter("TA", car1)
+	assert(untilCommand("Shunt 0 0"), "uncoupled from the car on TA")
+	consist = {loco}
+	assert(untilRoute("S_A"), "move 3: to TX, to change the direction there")
+	go(task.steps[3].move, "TW1")
+	commands = {}
+	assert(untilRoute("S_X"), "move 4: to the front of the train")
+	assert(commands[#commands] == "Shunt -3 -3", "coupling to the train, then driving as a train: " .. table.concat(commands, ","))
+	free("TX")
+	go(task.steps[4].move, "TW2")
+	consist = {loco, car2}
+	wait(20)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+	assert(notifications[#notifications]:find("odjechać", 1, true) or notifications[#notifications]:find("may leave", 1, true), notifications[#notifications])
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train gets a new plan, and its station back before it leaves")
+	assert(holdOf("TA") == "-" and holdOf("T1") == "-" and holdOf("TX") == "-", holdOf("TA") .. ", " .. holdOf("T1") .. ", " .. holdOf("TX"))
+end)
+
+T.test("the locomotive picks the cars up and brings them to the front of the train, between it and the rest", function()
+	setUp({{pickup = "TA"}})
+	enter("TA", car3)
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	local task = assert(_Obj:getTrainShunting("TME1")).task
+	assert(task, notifications[#notifications])
+	-- Only the way it faces, as its cars stand behind it: to TX, changing the direction there to the cars on TA, with them back to TX,
+	-- and pushing them to the front of the train.
+	assert(describeSteps(task) == "S_1E>TX S_X>TA< S_A>TX< S_X>T1<", describeSteps(task))
+	wait(1)
+	assert(commands[2] == "Shunt 0 0", "the locomotive is uncoupled from its train: " .. table.concat(commands, ","))
+	consist = {loco}
+	assert(untilRoute("S_1E"), "move 1: to TX")
+	go(task.steps[1].move, "TW2")
+	assert(untilRoute("S_X"), "move 2: to the cars")
+	assert(commands[#commands] == "Shunt -2 3", table.concat(commands, ","))
+	go(task.steps[2].move, "TW1")
+	consist = {loco, car3}
+	assert(untilRoute("S_A"), "move 3: with the cars to TX")
+	free("TA")
+	go(task.steps[3].move, "TW2")
+	commands = {}
+	assert(untilRoute("S_X"), "move 4: pushing the cars to the train")
+	assert(commands[#commands] == "Shunt -3 -3", table.concat(commands, ","))
+	free("TX")
+	go(task.steps[4].move, "TW2")
+	consist = {loco, car3, car1, car2}
+	wait(20)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+end)
+
+T.test("an action which cannot be planned is tried again every 30 s, the dispatcher told once, and the dispatcher can skip the shunting", function()
+	-- TX is reached only through W2: pulling the car out there, there is no head track to push it back from to TX.
+	setUp({{drop = 1, to = "TX"}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	local shunting = assert(_Obj.trainShuntings.TME1)
+	assert(shunting.state == "retry" and #commands == 1, "only the timetable: " .. shunting.state .. ": " .. table.concat(commands, ","))
+	local told = #notifications
+	assert(notifications[told]:find("mpx", 1, true), notifications[told])
+	wait(70)
+	assert(#notifications == told, "told only once: " .. notifications[#notifications])
+	assert(_Obj:holdsForTrainShunting(timetable))
+	_Obj:skipTrainShunting(track("T1"))
+	wait(1)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "skipped")
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "a new plan: its timetable has been given without the station")
+end)
+
+T.test("an action whose tracks are wrong is tried again without the driver getting the timetable, so that the train is left as it is", function()
+	-- The track the train stands on, as in session 2026-12-14 00-14 (TME119503 at Rembertów): the driver given the timetable has changed the cab.
+	setUp({{drop = 50, to = "T1"}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	local shunting = assert(_Obj.trainShuntings.TME1)
+	assert(shunting.state == "retry" and #commands == 0, "nothing given: " .. shunting.state .. ": " .. table.concat(commands, ","))
+	assert(notifications[#notifications]:find("mpx", 1, true), notifications[#notifications])
+	assert(notifications[#notifications]:find("leave", 1, true), "the action leaving them is told: " .. notifications[#notifications])
+	assert(not shunting.given and timetable.runAroundHere == nil)
+end)
+
+T.test("the locomotive leaves the last cars of the train on its track, keeping the ones nearest to it, and the train goes on without them", function()
+	setUp({{leave = 1}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(timetable.runAroundHere == 2, "the timetable without the station, as for the other actions")
+	assert(commands[1] == "Timetable:luascript/rj_tmp 0 0" and commands[2] == "Shunt 1 0", "the car nearest to the locomotive kept: " .. table.concat(commands, ","))
+	assert(holdOf("T1") == "-", "no track held")
+	wait(5)
+	assert(_Obj:holdsForTrainShunting(timetable), "not uncoupled yet")
+	consist = {loco, car1}
+	wait(1)
+	assert(commands[#commands] == "ShuntVelocity 0 0", table.concat(commands, ","))
+	wait(10)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train gets a new plan, and its station back before it leaves")
+	-- All of them, the locomotive going on alone.
+	setUp({{leave = true}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(commands[2] == "Shunt 0 0", table.concat(commands, ","))
+	-- More than the train has: all of them too.
+	setUp({{leave = 5}})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(commands[2] == "Shunt 0 0", table.concat(commands, ","))
+	-- Not uncoupled in time: stopped halfway, the dispatcher finishes it.
+	wait(300)
+	assert(_Obj.trainShuntings.TME1.state == "stuck", _Obj.trainShuntings.TME1.state)
+	assert(notifications[#notifications]:find("(mpx)", 1, true), notifications[#notifications])
+end)
+
+T.test("a train without shunting at its stop, or not standing there, does not wait for it", function()
+	setUp(nil)
+	assert(not _Obj:holdsForTrainShunting(timetable))
+	setUp({{pickup = "TA"}})
+	timetable.stations[2].arrivalAct = nil
+	assert(not _Obj:holdsForTrainShunting(timetable), "not arrived yet")
+	wait(200)
+	assert(_Obj.trainShuntings.TME1 == nil)
+end)
+
+T.finish()

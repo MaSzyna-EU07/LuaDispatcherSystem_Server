@@ -44,6 +44,7 @@ function WrongWayTrains:update()
 		local head = _Obj.trainTracker:getHead(id)
 		local key = head and head.tile and head.dir and string.format("%s|%s", head.track, tostring(head.from))
 		if key and not changing and self.checked[id] ~= key and not timetable:isFinished() and not _Obj:getRunAround(id)
+			and not _Obj:holdsForTrainShunting(timetable)
 			and not _Obj.trainTracker:hasMoved(id) and not _Obj:isDispatched(id) then
 			self.checked[id] = key
 			self:turnIfStandingTheWrongWay(timetable, assert(head))

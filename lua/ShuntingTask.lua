@@ -358,7 +358,7 @@ end
 
 ---Returns whether a move arriving as given comes to the track of the train of the shunting from the end away from its front (see `trainEnd`),
 ---or does not go to that track, or the shunting has no train.
----@private
+---@protected
 ---@param arrival TrainHead Where the front of the locomotive arrives.
 ---@return boolean
 function ShuntingTask:arrivesAtTrainEnd(arrival)
@@ -368,7 +368,7 @@ end
 
 ---Finds where the train of the shunting is entered from the end away from its front, on the schematic of the shunting (see `trainEnd`).
 ---Returns whether it is known, or whether the shunting has no train; `nil` if the direction of the train is not known yet.
----@private
+---@protected
 ---@return boolean?
 function ShuntingTask:findTrainEnd()
 	if not self.train then
@@ -417,8 +417,9 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 	local pullsTo = (target and target.occupied) and {} or self:findPulls(arrival, self.to, allowWay)
 	for i, pull in ipairs(pullsTo) do
 		for j, onward in ipairs(ShuntingJob.getSemaphoresAhead(schematic, self.to, pull.arrival)) do
-			if ShuntingJob.findMove(schematic, onward.tile, self.trackID, true) then
-				return {pull.step, newStep(onward.tile, self.trackID, false, "back")}
+			local back = ShuntingJob.findMove(schematic, onward.tile, self.trackID, true) and newStep(onward.tile, self.trackID, false, "back")
+			if back and self:acceptsBack(back) then
+				return {pull.step, back}
 			end
 		end
 	end
@@ -493,7 +494,7 @@ end
 
 ---Returns the cars standing on their track which may be taken: all the vehicles there, but the ones with a drive of the train of the shunting
 ---standing there, e.g. its locomotive.
----@private
+---@protected
 ---@return TDynamicObject*[]
 function ShuntingTask:getCarsOnTrack()
 	local track = _Obj:getTrack(self.from)
@@ -510,7 +511,7 @@ end
 
 ---Checks whether the cars with the locomotive fit on the free part of the target track, see `ShuntingTask`: the longest ones of the given
 ---number, or all of them, or, taking as many as fit (see `fill`), at least one. Returns why not, if they do not.
----@private
+---@protected
 ---@return Message?
 function ShuntingTask:checkLengths()
 	self.locomotiveLength = _Obj.trainTracker:getLength(self.timetableID)
@@ -563,20 +564,23 @@ end
 
 ---Returns the steps of the locomotive back home from the target track, where it arrives as given: by a route from a semaphore behind it, or,
 ---if allowed, by a way without a semaphore (see `ShuntingWay`), or else, if allowed, through a track it changes its direction on
----(see `:findReversals()`), or `nil` if there are none. Also the track changed the direction on, if any.
----@private
+---(see `:findReversals()`), or `nil` if there are none. Also the track changed the direction on, if any. Only the ways whose last step
+---the shunting accepts (see `:acceptsBack()`).
+---@protected
 ---@param arrival TrainHead Where the front of the locomotive arrives on the target track.
 ---@param allowWay boolean Whether a way without a semaphore may be gone.
 ---@param allowReversal boolean Whether the way may go through a track the locomotive changes its direction on.
 ---@return ShuntingStep[]?, string?
 function ShuntingTask:findBack(arrival, allowWay, allowReversal)
 	local back = ShuntingJob.findReturn(self.schematic, self.to, arrival, self.trackID, nil, true)
-	if back then
-		return {newStep(back, self.trackID, true, "back")}
+	local backStep = back and newStep(back, self.trackID, true, "back")
+	if backStep and self:acceptsBack(backStep) then
+		return {backStep}
 	end
 	local way = allowWay and ShuntingJob.findSignallessWay(self.schematic, self.to, arrival, self.trackID) or nil
-	if way then
-		return {newWayStep(way, self.trackID, "back")}
+	local wayStep = way and newWayStep(way, self.trackID, "back")
+	if wayStep and self:acceptsBack(wayStep) then
+		return {wayStep}
 	end
 	if not allowReversal then
 		return nil
@@ -594,7 +598,7 @@ function ShuntingTask:findBack(arrival, allowWay, allowReversal)
 		end
 	end
 	local reversal = self.backReversals[key]
-	if not reversal then
+	if not reversal or not self:acceptsBack(reversal.steps[#reversal.steps]) then
 		return nil
 	end
 	-- New steps each time, as the steps are changed as they are done.
@@ -603,6 +607,14 @@ function ShuntingTask:findBack(arrival, allowWay, allowReversal)
 		table.insert(steps, {move = ShuntingJob.newMove(step.move.start, step.move.target), changeDirection = step.changeDirection, role = step.role})
 	end
 	return steps, reversal.via
+end
+
+---Returns whether the locomotive may go back home with the given step, the last one of the way back: any way, by default.
+---@protected
+---@param step ShuntingStep The step.
+---@return boolean
+function ShuntingTask:acceptsBack(step)
+	return true
 end
 
 ---Returns the ways of the locomotive alone from the given semaphore to the given track through a track it changes its direction on, as it
@@ -647,7 +659,7 @@ end
 
 ---Returns the ways of the locomotive alone from the given semaphore to the cars: straight, and, if allowed, through a track it changes its
 ---direction on (see `:findReversals()`).
----@private
+---@protected
 ---@param start ShuntingStart The semaphore.
 ---@param allowReversal boolean Whether the ways through a track the locomotive changes its direction on are returned too.
 ---@param onTrack string The track the locomotive stands on.
@@ -694,7 +706,7 @@ function ShuntingTask:getStartsOn(trackID, target)
 end
 
 ---Returns the semaphores the locomotive can start its first move from, see `:getStartsOn()`.
----@private
+---@protected
 ---@return ShuntingStart[]?
 function ShuntingTask:getStarts()
 	return self:getStartsOn(self.trackID, self.from)
@@ -830,7 +842,7 @@ end
 ---If they cannot be planned without a head track, or a track to change the direction on, held for another move, they wait for it
 ---(see `trackWait`); the client is told once after `TrackHolds.WAIT_LIMIT`. The head track and the tracks to change the direction on planned
 ---through are held for the shunting.
----@private
+---@protected
 function ShuntingTask:updatePlanning()
 	local planned, problem
 	if self.piece > 1 then
@@ -973,7 +985,7 @@ end
 ---has more vehicles than before (see `consistLength`, `joinLength`), and then `COUPLING_DELAY`. Without the consists known,
 ---waits `BLIND_COUPLING_TIME`. The client is told once if it takes `COUPLING_LIMIT`. Then the locomotive is uncoupled from the cars which stay
 ---on their track, if only some are taken (see `:updateCutting()`), or from all the cars on the target track (see `:updateUncoupling()`).
----@private
+---@protected
 function ShuntingTask:updateCoupling()
 	if not self.coupledAt then
 		local consist = _Obj.trainTracker:getConsist(self.timetableID)

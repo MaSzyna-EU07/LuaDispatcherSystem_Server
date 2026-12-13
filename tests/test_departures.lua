@@ -33,7 +33,7 @@ local schematic = {
 T.routeSchematic(schematic)
 -- The shunting locomotives the trains wait for, see `Objects:getShuntingHold()`.
 local shuntingHolds = {}
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function(_, id) return shuntingHolds[id] end, getTrackHold = function() return nil end, getSemaphore = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function(_, id) return shuntingHolds[id] end, getTrackHold = function() return nil end, getSemaphore = function() return nil end}
 _Com = T.noop()
 
 local function entry(name, arrival, departure)

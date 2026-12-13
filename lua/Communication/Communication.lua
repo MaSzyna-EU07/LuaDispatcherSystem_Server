@@ -236,6 +236,16 @@ local COM_COMMANDS = {
 			_Obj:releaseTrackByHand(track)
 		end
 	},
+	mpx = {
+		description = "Skips the shunting of the train standing on a track with its own locomotive at its stop (see `TrainShunting`), or what is left of it: the train may leave. The routes set for it stay.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track the train stands on.
+		execute = function(com, track)
+			_Obj:skipTrainShunting(track)
+		end
+	},
 	mnx = {
 		description = "Stops the shunting of the locomotive on a track, or which takes cars from or to it. The routes set for it stay.",
 		parameters = {

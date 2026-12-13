@@ -51,7 +51,7 @@ T.routeSchematic(schematic)
 ---The tracks held by the dispatcher, see `Objects:getTrackHold()`.
 ---@type table<string, TrackHold>
 local holds = {}
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end, getTrackHold = function(_, trackID) return holds[trackID] end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, getTrackHold = function(_, trackID) return holds[trackID] end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 
