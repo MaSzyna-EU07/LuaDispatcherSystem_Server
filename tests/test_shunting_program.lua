@@ -52,9 +52,9 @@ end
 
 ---Sets up the program of the given tasks, with the locomotive on its home track H, at the given time. Each task started is kept in `started`,
 ---unless `refuse` says why it is not.
-local refuse
+local refuse, held
 local function setUp(tasks, now)
-	notifications, started, refuse = {}, {}, nil
+	notifications, started, refuse, held = {}, {}, nil, nil
 	statuses, sentTasks = {}, {}
 	train = {id = "R1", currentStation = 1, stations = {
 		{name = "A", departure = Time.hm(8, 0)},
@@ -71,7 +71,9 @@ local function setUp(tasks, now)
 		getTrack = function(_, id) return {id = id, occupied = #(vehicles[id] or {}) > 0, getVehicles = function() return vehicles[id] or {} end} end,
 		getTimetable = function(_, id) return id == "R1" and train or nil end,
 		createShuntingTask = function(self, track, from, to, passenger, count, couple, trainID, options)
-			if refuse then
+			if held then
+				return nil, Message("shunting.trackHeld", {track = held.track, holder = "?"}), held
+			elseif refuse then
 				return nil, refuse
 			end
 			assert(track.id == "H", "from the home track: " .. track.id)
@@ -463,6 +465,23 @@ T.test("a program removed from the file is stopped at once, or once its task goi
 	program = setUp({{start = "10:00", from = "A", to = "B"}})
 	wait(program, 1)
 	assert(not program:remove() and program.removed and sentTasks[#sentTasks] == false)
+end)
+
+T.test("a task whose track is held for another move waits for it, telling the client once, and starts once it is free", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}})
+	held = {track = "B", hold = {holder = require("lua.core.Enums.TrackHoldHolder").SHUNTING, id = "ST44-1201", reason = 0}}
+	wait(program, 1)
+	assert(program.state == "ready" and #started == 0, program.state)
+	local status = assert(statuses[#statuses])
+	assert(status.reason == ShuntingWaitReason.TRACK_HELD and status.by == "B (manewry ST44-1201)", tostring(status.by))
+	local told = #notifications
+	wait(program, 10 * 60 - 1)
+	assert(#notifications == told, "the task told once, nothing more yet: " .. last())
+	wait(program, 1)
+	assert(#notifications == told + 1 and last():find("B", 1, true) and last():find("ST44-1201", 1, true), last())
+	held = nil
+	wait(program, 1)
+	assert(#started == 1 and program.state == "running" and #notifications == told + 1, "started without telling the task again: " .. last())
 end)
 
 T.finish()

@@ -455,17 +455,20 @@ end
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones on the target track, if there are any; `true` by default.
 ---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
+---If the track of the cars or the target track is held for another move (see `TrackHolds`), it does not start, and that is returned too,
+---so that a program waits for it. Both tracks are held for the shunting once it has started: the target track until it has finished,
+---the track of the cars until it is not needed any more (see `ShuntingTask:releaseUnneeded()`).
 ---@param options ShuntingTaskOptions? Whether it takes as many cars as fit, and whether it may take them in pieces.
----@return ShuntingTask?, Message?
+---@return ShuntingTask?, Message?, TrackHoldWait?
 function Objects:createShuntingTask(track, from, to, passenger, count, couple, train, options)
 	local start, problem = ShuntingTask.check(track, from, to, self.shuntingTasks)
 	if not start then
 		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
-	local held = self.trackHolds:getOthers(to, TrackHoldHolder.SHUNTING, start.locomotive)
+	local held = self.trackHolds:findOthers({from, to}, TrackHoldHolder.SHUNTING, start.locomotive)
 	if held then
-		return nil, Message("shunting.trackHeld", {track = to, holder = TrackHolds.describe(held)})
+		return nil, Message("shunting.trackHeld", {track = held.track, holder = TrackHolds.describe(held.hold)}), held
 	end
 	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple, train, options)
 	local started, reason = task:start(start.driver)
@@ -473,7 +476,8 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 		return nil, reason
 	end
 	self.shuntingTasks[start.locomotive] = task
-	-- The target track, until the task has finished: no other move goes there meanwhile.
+	-- The tracks of the cars and the target: no other move goes there meanwhile.
+	self.trackHolds:hold(from, TrackHoldHolder.SHUNTING, start.locomotive, TrackHoldReason.SHUNTING_CARS)
 	self.trackHolds:hold(to, TrackHoldHolder.SHUNTING, start.locomotive, TrackHoldReason.SHUNTING_TARGET)
 	return task
 end

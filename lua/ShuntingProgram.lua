@@ -9,6 +9,7 @@ local TimetableFile = require("lua.core.TimetableFile")
 local Utils = require("lua.core.utils")
 local TrainCommands = require("lua.TrainCommands")
 local ServerTimetable = require("lua.ServerTimetable")
+local TrackHolds = require("lua.TrackHolds")
 
 ---A shunting program of the file of the timetables (see `TimetableFile`): one shunting locomotive, found by its vehicle name in the scenery,
 ---which stands on its home track and does the tasks one after another, from the first one, each taking the cars from a track to another and
@@ -474,20 +475,27 @@ function ShuntingProgram:updateReady()
 		self.locomotiveFound = true
 		self:say(Message("shunting.program.started", {locomotive = self.locomotive, track = self.home}), NotificationColor.GREEN)
 	end
-	if TimetableFile.isTrainTask(task) then
-		self:say(Message("shunting.program.trainTask", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to, train = tostring(task.train)}))
-	else
-		self:say(Message("shunting.program.task", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to}))
+	-- Told once, not each time it is tried again while it waits for a track (see `:waitForTrack()`).
+	if not self.trackWaitSince then
+		if TimetableFile.isTrainTask(task) then
+			self:say(Message("shunting.program.trainTask", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to, train = tostring(task.train)}))
+		else
+			self:say(Message("shunting.program.task", {task = self.index, tasks = #self.tasks, from = tracks.from, to = tracks.to}))
+		end
 	end
 	local passenger = TimetableFile.SHUNTING_CARS[task.cars] == true
 	-- The cars brought to a train are coupled to it.
 	local couple = task.couple ~= false or task.at == "departure"
 	local options = {fill = task.count == TimetableFile.SHUNTING_FILL, pieces = task.pieces == true}
-	local started, problem = _Obj:createShuntingTask(track, tracks.from, tracks.to, passenger, tracks.count, couple, tracks.train, options)
-	if not started then
+	local started, problem, held = _Obj:createShuntingTask(track, tracks.from, tracks.to, passenger, tracks.count, couple, tracks.train, options)
+	if not started and held then
+		self:waitForTrack(held)
+		return
+	elseif not started then
 		self:pause(assert(problem))
 		return
 	end
+	self.trackWaitSince, self.trackWaitTold = nil, false
 	self.task, self.state = started, "running"
 	self.taskTracks, self.taskTrain = {from = tracks.from, to = tracks.to}, tracks.train
 end
@@ -497,6 +505,21 @@ end
 function ShuntingProgram:resetTask()
 	self.taskTracks, self.taskTrain = nil, nil
 	self.trainTrack, self.trainWaitSince, self.trainWaitTold = nil, nil, false
+	self.trackWaitSince, self.trackWaitTold = nil, false
+end
+
+---Waits for the given track of the current task, held for another move, e.g. of another shunting locomotive (see `TrackHolds`), before
+---the task starts: tries again each second. The client is told once after `TrackHolds.WAIT_LIMIT`.
+---@private
+---@param wait TrackHoldWait The track and its hold.
+function ShuntingProgram:waitForTrack(wait)
+	self.wait = {reason = ShuntingWaitReason.TRACK_HELD, by = TrackHolds.getWaitText(wait)}
+	self.trackWaitSince = self.trackWaitSince or _Ticks
+	if not self.trackWaitTold and _Ticks - self.trackWaitSince >= TrackHolds.WAIT_LIMIT then
+		self.trackWaitTold = true
+		local minutes = math.floor((_Ticks - self.trackWaitSince) / 60)
+		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHolds.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
+	end
 end
 
 ---Goes on to the next task once the current one has finished, or pauses the program if it has failed or been stopped, see `:update()`.
@@ -694,7 +717,9 @@ function ShuntingProgram:getStatus()
 	if self.state == "ready" then
 		wait = self.wait
 	elseif self.state == "running" and task then
-		if task.state == "moving" and task.waitingFor then
+		if task.state == "planning" and task.trackWait then
+			wait = {reason = ShuntingWaitReason.TRACK_HELD, by = TrackHolds.getWaitText(task.trackWait)}
+		elseif task.state == "moving" and task.waitingFor then
 			wait = {reason = ShuntingWaitReason.ROUTE, by = task.waitingFor}
 		elseif task.state == "moving" then
 			wait = {reason = ShuntingWaitReason.MOVE, by = task.current and task.current.target}

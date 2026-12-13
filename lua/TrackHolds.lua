@@ -21,6 +21,12 @@ local HOLDER_TEXTS = {
 	[TrackHoldHolder.DISPATCHER] = "trackHold.holder.dispatcher",
 }
 
+---A track held for someone else, which a move waits for (see `ShuntingWaitReason.TRACK_HELD`), and its hold.
+---@alias TrackHoldWait {track: string, hold: TrackHold}
+
+---How many seconds a move waits for a track held for another one before the client is told, e.g. a shunting (see `ShuntingProgram`).
+TrackHolds.WAIT_LIMIT = 10 * 60
+
 ---The ID of the holder of the holds made by hand.
 TrackHolds.DISPATCHER_ID = "dyspozytor"
 
@@ -35,6 +41,28 @@ end
 ---@return Message
 function TrackHolds.describe(hold)
 	return Message(HOLDER_TEXTS[hold.holder], {id = hold.id})
+end
+
+---Returns the text of what the given wait waits for, as the client is told it (`ShuntingWaitReason.TRACK_HELD`), e.g. `"T1 (manewry SM42-550)"`.
+---@param wait TrackHoldWait The wait.
+---@return string
+function TrackHolds.getWaitText(wait)
+	return string.format("%s (%s)", wait.track, Message.toText(TrackHolds.describe(wait.hold), "pl"))
+end
+
+---Returns the first of the given tracks held for someone else than the given holder, and its hold, or `nil` if none is.
+---@param trackIDs string[] The tracks.
+---@param holder TrackHoldHolder Who asks.
+---@param id string The ID of the one who asks.
+---@return TrackHoldWait?
+function TrackHolds:findOthers(trackIDs, holder, id)
+	for i, trackID in ipairs(trackIDs) do
+		local hold = self:getOthers(trackID, holder, id)
+		if hold then
+			return {track = trackID, hold = hold}
+		end
+	end
+	return nil
 end
 
 ---Returns the hold of the given track, if it is held.

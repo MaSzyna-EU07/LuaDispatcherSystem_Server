@@ -166,7 +166,8 @@ T.test("the moves are planned to the cars, with them pulled to the target track,
 	local function describe(step) return string.format("%s>%s%s", step.move.start, step.move.target, step.changeDirection and "<" or "") end
 	local plan = describe(task.steps[1]) .. " " .. describe(task.steps[2]) .. " " .. describe(task.steps[3])
 	assert(plan == "S_X>TA< S_A>T1< S_1E>TX", plan)
-	assert(_Obj:getTrackHold("T1") and _Obj:getTrackHold("T1").id == "SM42-550" and not _Obj:getTrackHold("TA"), "the target track is held for the shunting")
+	assert(_Obj:getTrackHold("T1") and _Obj:getTrackHold("T1").id == "SM42-550" and _Obj:getTrackHold("TA").id == "SM42-550", "the target track and the track of the cars are held for the shunting")
+	assert(not _Obj:getTrackHold("TX"), "not the track of the locomotive")
 	assert(#timetables == 0, "the driver has the technical timetable already")
 end)
 
@@ -207,11 +208,13 @@ T.test("the locomotive takes the cars step by step: coupling, the move with them
 	assert(task.step == 2 and commands[3] == "Change_direction 0 0", table.concat(commands, ","))
 	wait(40)
 	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.MS2, "move 2: shunting signal from TA to T1")
+	assert(_Obj:getTrackHold("TA"), "the track of the cars, until they have left it")
 	-- With the cars to T1, which they keep occupied.
 	free("TA")
 	go(task.steps[2].move, "TW1")
 	wait(1)
 	assert(task.state == "uncoupling", task.state)
+	assert(not _Obj:getTrackHold("TA") and _Obj:getTrackHold("T1"), "the cars have left their track, the target is held until the end")
 	wait(10)
 	assert(commands[4] == "Shunt 0 0", table.concat(commands, ","))
 	consistLength = 1
@@ -607,6 +610,7 @@ T.test("the cars on a track left only through the switch zone are pulled out of 
 	end
 	assert(table.concat(plan, " ") == "S_H>TD< [TZ]>TH< S_H>TC< S_C>TH<", table.concat(plan, " "))
 	assert(task.steps[2].move.way.arrival.track == "TH" and task.steps[2].move.way.arrival.dir == 7)
+	assert(_Obj:getTrackHold("TH").reason == require("lua.core.Enums.TrackHoldReason").SHUNTING_HEAD, "the head track held for the shunting")
 end)
 
 T.test("a move without a semaphore sets the switches of the zone, reserves it and tells the driver to go, and to stop once done", function()
@@ -777,7 +781,9 @@ T.test("cars which fit on no head track are taken in pieces, if the task allows:
 		wait(1)
 		consistLength = 1
 		wait(12)
-		-- The next piece, from T1 back to the cars.
+		-- The next piece, from T1 back to the cars: the track of the cars and the head track are still held.
+		local Reason = require("lua.core.Enums.TrackHoldReason")
+		assert(_Obj:getTrackHold("TA").reason == Reason.SHUNTING_CARS and _Obj:getTrackHold("TX").reason == Reason.SHUNTING_HEAD)
 		assert(task.piece == 2 and task.moved == 3 and task.count == assert(task.pieceCounts)[2], task.state)
 		wait(1)
 		assert(task.state == "moving" and task.steps[1].move.target == "TA" and #task.steps == #task.template + 1, describeSteps(task))
@@ -824,8 +830,193 @@ T.test("a track held by the dispatcher by hand is not the target of a shunting, 
 	_Obj:holdTrackByHand(track("T1"))
 	assert(notifications[1]:find("już", 1, true) or notifications[1]:find("already", 1, true), notifications[1])
 	notifications = {}
-	_Obj:releaseTrackByHand(track("TA"))
+	_Obj:releaseTrackByHand(track("T2"))
 	assert(notifications[1]:find("nie jest", 1, true) or notifications[1]:find("not held", 1, true), notifications[1])
+end)
+
+T.test("a second locomotive does not take the cars from, or bring them to, a track held for the shunting of the first one", function()
+	setUp()
+	assert(start())
+	-- The second locomotive on T1, the target of the first one.
+	enter("T1", {scenery = "ST44-1201", timetable = "ST44-1201"})
+	-- The cars on TA, held for SM42-550: the second locomotive does not take them, and is told who holds them.
+	local task, problem, held = _Obj:createShuntingTask(track("T1"), "TA", "TX", false)
+	assert(not task and held and held.track == "TA" and held.hold.id == "SM42-550", tostring(problem))
+	assert(tostring(problem):find("SM42-550", 1, true), tostring(problem))
+	-- Nor brings cars there.
+	task, problem, held = _Obj:createShuntingTask(track("T1"), "TX", "TA", false)
+	assert(not task and held and held.track == "TA", tostring(problem))
+	assert(_Obj.shuntingTasks["ST44-1201"] == nil)
+end)
+
+T.test("the moves wait for a head track held for another move if no other one will do, and hold it once planned through it", function()
+	setUp()
+	enter("T1", {scenery = "car3", length = 14})
+	withLengths(7, {T1 = 300, TX = 74}, function()
+		_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, nil, {pieces = true})
+		local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+		_Obj:holdTrackByHand(track("TX"))
+		notifications = {}
+		wait(1)
+		assert(task.state == "planning" and task.trackWait and task.trackWait.track == "TX", task.state)
+		wait(10 * 60)
+		assert(task.state == "planning" and #notifications == 1 and notifications[1]:find("TX", 1, true), table.concat(notifications, "|"))
+		_Obj:releaseTrackByHand(track("TX"))
+		wait(1)
+		local Reason = require("lua.core.Enums.TrackHoldReason")
+		assert(task.state == "moving" and not task.trackWait and _Obj:getTrackHold("TX").reason == Reason.SHUNTING_HEAD, task.state)
+		assert(_Obj:getTrackHold("TX").id == "SM42-550")
+	end)
+end)
+
+-- The station with the siding TG, reached from TA only, through the switch W0: from T1 the cars are taken there only from its west end.
+--   y=1:                       /T2 ═ T2 ═ T2 ═ T2 ═ T2\
+--   y=2:  TA  TA*  >    W0    W1    <   T1  T1*  T1  T1   >    W2    <   TX  TX*  TX
+--   y=3:                  \TW1   <   TG  TG*
+--        (x=1..2)  x3   x4    x5    x6  (x=7..10)         x11   x12  x13  (x=14..16)      * = shunting target
+local reversalTiles = {
+	["1,2"] = {id = "track-", trackID = "TA"},
+	["2,2"] = {id = "track-", trackID = "TA", shuntTarget = true},
+	["3,2"] = {id = "semaphore3", trackID = "TW1", semaphoreID = "S_A", semaphoreAllowShunt = true},
+	["4,2"] = {id = "switchR7", trackID = "TW1", switchID = "W0"},
+	["5,2"] = {id = "switchL7", trackID = "TW1", switchID = "W1"},
+	["6,2"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_1W", semaphoreAllowShunt = true},
+	["7,2"] = {id = "track-", trackID = "T1"},
+	["8,2"] = {id = "track-", trackID = "T1", shuntTarget = true},
+	["9,2"] = {id = "track-", trackID = "T1"},
+	["10,2"] = {id = "track-", trackID = "T1"},
+	["11,2"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_1E", semaphoreAllowShunt = true},
+	["12,2"] = {id = "switchR3", trackID = "TW2", switchID = "W2"},
+	["13,2"] = {id = "semaphore7", trackID = "TW2", semaphoreID = "S_X", semaphoreAllowShunt = true},
+	["14,2"] = {id = "track-", trackID = "TX"},
+	["15,2"] = {id = "track-", trackID = "TX", shuntTarget = true},
+	["16,2"] = {id = "track-", trackID = "TX"},
+	["6,1"] = {id = "curve6", trackID = "T2"},
+	["7,1"] = {id = "track-", trackID = "T2"},
+	["8,1"] = {id = "track-", trackID = "T2"},
+	["9,1"] = {id = "track-", trackID = "T2"},
+	["10,1"] = {id = "track-", trackID = "T2"},
+	["11,1"] = {id = "curve7", trackID = "T2"},
+	["5,3"] = {id = "curve3", trackID = "TW1"},
+	["6,3"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_G", semaphoreAllowShunt = true},
+	["7,3"] = {id = "track-", trackID = "TG", shuntTarget = true},
+	["8,3"] = {id = "track-", trackID = "TG"},
+}
+
+---Sets up the station of `reversalTiles` with the locomotive on TX, having come there from the west, and the car on T1, and starts the shunting
+---of it to TG. Returns the task, once it has planned its moves.
+---@return ShuntingTask
+local function setUpReversal()
+	_Obj = Objects()
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 16, h = 3, tiles = reversalTiles})
+	_MapIndex:generate(_Obj:getSchematics())
+	commands, notifications, timetables = {}, {}, {}
+	_Ticks = 0
+	loco, car1 = {scenery = "SM42-550", timetable = "SM42-550"}, {scenery = "car1"}
+	enter("TW2", loco)
+	enter("TX", loco)
+	free("TW2")
+	enter("T1", car1)
+	consistLength = 1
+	_Obj.trainTracker.getConsist = function(self, id)
+		local consist, set = {}, {}
+		for i = 1, consistLength do
+			local vehicle = i == 1 and loco or car1
+			table.insert(consist, {vehicle = vehicle, reversed = false})
+			set[vehicle] = true
+		end
+		self.consistCache[id] = {consist = consist, set = set, tick = _Ticks}
+		return consist
+	end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.startCabChange = function() return 15 end
+	_Obj:startShunting(track("TX"), track("T1"), track("TG"), false)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	return task
+end
+
+T.test("the locomotive alone goes through a track it changes its direction on, to the cars and back home, if the moves need it", function()
+	local task = setUpReversal()
+	wait(1)
+	-- To the west end of the cars through TA, as TG is reached only from there, and back through TA, as TG is left only towards it.
+	assert(describeSteps(task) == "S_X>TA< S_A>T1< S_1W>TA< S_A>TG< S_G>TA< S_A>TX<", describeSteps(task) .. " " .. table.concat(notifications, "|"))
+	local Reason = require("lua.core.Enums.TrackHoldReason")
+	assert(_Obj:getTrackHold("TA") and _Obj:getTrackHold("TA").reason == Reason.SHUNTING_HEAD and _Obj:getTrackHold("TA").id == "SM42-550", "the track changed the direction on is held")
+	assert(_Obj:getTrackHold("T1").reason == Reason.SHUNTING_CARS and _Obj:getTrackHold("TG").reason == Reason.SHUNTING_TARGET)
+	-- Alone to TA: no coupling there.
+	assert(untilRoute("S_X"), "move 1")
+	assert(commands[1] == "Change_direction 0 0" and #commands == 1, table.concat(commands, ","))
+	go(task.steps[1].move, "TW1")
+	wait(1)
+	assert(task.state == "moving" and task.step == 2, task.state)
+	assert(untilRoute("S_A"), "move 2: to the cars")
+	assert(commands[#commands] == "Shunt -2 3", table.concat(commands, ","))
+	free("TA")
+	wait(1)
+	assert(_Obj:getTrackHold("TA"), "left, but the car is pulled there next")
+	go(task.steps[2].move, "TW1")
+	wait(1)
+	assert(task.state == "coupling", task.state)
+	consistLength = 2
+	wait(12)
+	assert(untilRoute("S_1W"), "move 3: pulling the car to TA")
+	free("T1")
+	go(task.steps[3].move, "TW1")
+	wait(1)
+	assert(not _Obj:getTrackHold("T1") and _Obj:getTrackHold("TA"), "the car has left its track; TA is needed to go back")
+	assert(untilRoute("S_A"), "move 4: pushing the car to TG")
+	free("TA")
+	go(task.steps[4].move, "TW1")
+	wait(1)
+	assert(task.state == "uncoupling", task.state)
+	wait(10)
+	assert(commands[#commands] == "Shunt 0 0", table.concat(commands, ","))
+	consistLength = 1
+	wait(12)
+	assert(untilRoute("S_G"), "move 5: alone to TA")
+	go(task.steps[5].move, "TW1")
+	wait(1)
+	assert(task.state == "moving" and task.step == 6 and _Obj:getTrackHold("TA"), task.state)
+	assert(untilRoute("S_A"), "move 6: home")
+	assert(_Obj:getTrackHold("TA"), "TA is left only now")
+	-- Released once left, not only at the end.
+	free("TA")
+	wait(1)
+	assert(not _Obj:getTrackHold("TA") and _Obj:getTrackHold("TG") and not task:isDone(), "left")
+	go(task.steps[6].move, "TW2")
+	wait(1)
+	assert(_Obj.shuntingTasks["SM42-550"] == nil and task.succeeded, "done")
+	assert(not _Obj:getTrackHold("TA") and not _Obj:getTrackHold("TG"), "all released")
+end)
+
+T.test("no track to change the direction on is gone through if the moves can be done without it, and one held for another move is waited for", function()
+	setUp()
+	local task = assert(start())
+	wait(1)
+	assert(describeSteps(task) == "S_X>TA< S_A>T1< S_1E>TX" and task.fetchVia == nil and task.backVia == nil, describeSteps(task))
+	task = setUpReversal()
+	_Obj:holdTrackByHand(track("TA"))
+	wait(1)
+	assert(task.state == "planning" and task.trackWait and task.trackWait.track == "TA", task.state)
+	_Obj:releaseTrackByHand(track("TA"))
+	wait(1)
+	assert(task.state == "moving" and task.fetchVia == "TA" and task.backVia == "TA", task.state)
+end)
+
+T.test("the next piece of the cars is fetched through a track the locomotive changes its direction on, if it cannot go back to them straight", function()
+	local task = setUpReversal()
+	wait(1)
+	-- As if the first piece had been brought to TG: from there, the west end of the cars is reached only through TA.
+	free("TX")
+	enter("TW1", loco)
+	enter("TG", loco)
+	free("TW1")
+	_Obj.trainTracker:setHead("SM42-550", track("TG"), "TW1")
+	task.piece, task.state, task.planningSince = 2, "planning", _Ticks
+	wait(1)
+	assert(task.state == "moving", task.state .. " " .. table.concat(notifications, "|"))
+	assert(describeSteps(task) == "S_G>TA< S_A>T1< S_1W>TA< S_A>TG< S_G>TA< S_A>TX<", describeSteps(task))
+	assert(task.fetchVia == "TA" and _Obj:getTrackHold("TA").id == "SM42-550")
 end)
 
 T.finish()
