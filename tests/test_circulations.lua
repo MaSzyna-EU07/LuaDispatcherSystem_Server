@@ -273,4 +273,47 @@ T.test("the train of a finished timetable is given the next one of its circulati
 	assert(notifications[#notifications] == "Train R1 goes on as R2 at 10:10", tostring(notifications[#notifications]))
 end)
 
+T.test("the shunting programs are loaded again: an unchanged one goes on, a changed one takes its tasks, a removed one stops, a new one starts", function()
+	local data = file()
+	data.shunting = {
+		{id = "P1", locomotive = "SM42-1", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}},
+		{id = "P2", locomotive = "SM42-2", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}},
+		{id = "P3", locomotive = "SM42-3", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}},
+	}
+	local circulations = load(data)
+	local p1, p2 = circulations.shuntingPrograms[1], circulations.shuntingPrograms[2]
+	circulations.projectPath = "projects/x.json"
+	local text = nil
+	local loadFile = _Utils.loadFile
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Utils.loadFile = function(path) assert(path == "projects/x_timetables.json", path) return text end
+	circulations:reloadShunting()
+	assert(#circulations.shuntingPrograms == 3 and notifications[#notifications]:find("no file", 1, true), "no file: nothing changes")
+	text = "{bad"
+	circulations:reloadShunting()
+	assert(#circulations.shuntingPrograms == 3)
+	data.shunting[2] = {id = "P2", locomotive = "SM42-2", home = "H", tasks = {{start = "09:00", from = "A", to = "C"}}}
+	data.shunting[3] = {id = "P4", locomotive = "SM42-4", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}}
+	text = require("lua.core.json").encode(data)
+	circulations:reloadShunting()
+	_Utils.loadFile = loadFile
+	local ids = {}
+	for i, program in ipairs(circulations.shuntingPrograms) do
+		table.insert(ids, program.id)
+	end
+	assert(table.concat(ids, ",") == "P1,P2,P4", table.concat(ids, ","))
+	assert(circulations.shuntingPrograms[1] == p1 and circulations.shuntingPrograms[2] == p2 and p2.tasks[1].to == "C")
+	assert(circulations:getShuntingProgram("P4") and not circulations:getShuntingProgram("P3"))
+	assert(#circulations.shunting == 3 and notifications[#notifications]:find("3", 1, true), notifications[#notifications])
+	-- The commands by the ID of a program.
+	_Obj:controlShuntingProgramByID("P3", "stop")
+	assert(notifications[#notifications]:find("P3", 1, true) and p1.state == "ready")
+	_Obj:startShuntingProgram("P1", 2)
+	assert(notifications[#notifications]:find("2", 1, true) and p1.index == 1)
+	_Obj:controlShuntingProgramByID("P1", "stop")
+	assert(p1.state == "stopped")
+	_Obj:startShuntingProgram("P1", 1)
+	assert(p1.state == "ready" and p1.index == 1)
+end)
+
 T.finish()

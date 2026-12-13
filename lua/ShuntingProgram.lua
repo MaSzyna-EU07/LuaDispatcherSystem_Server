@@ -2,6 +2,9 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
+local Time = require("lua.core.Time")
+local ShuntingProgramState = require("lua.core.Enums.ShuntingProgramState")
+local ShuntingWaitReason = require("lua.core.Enums.ShuntingWaitReason")
 local TimetableFile = require("lua.core.TimetableFile")
 local Utils = require("lua.core.utils")
 local TrainCommands = require("lua.TrainCommands")
@@ -21,12 +24,41 @@ local ServerTimetable = require("lua.ServerTimetable")
 ---- before its departure, from the given minutes before its planned departure, the cars are brought to its track and coupled to it, from the end
 ---  away from its locomotive; the train waits for it (see `:holdsTrain()`), unless the program is paused.
 ---The client is told once if the train has not come `TRAIN_WAIT_LIMIT` after its time, and the program is paused if it has left without the task.
+---
+---The client is told the tasks of the program (see `:sendTasks()`), and its state and what it waits for whenever they change (see `:sendStatus()`).
+---It can be started from any task (see `:startFrom()`), and its data loaded again from the file during the session (see `:reload()`).
 ---@class ShuntingProgram : Class
 ---@overload fun(data: table): ShuntingProgram
 local ShuntingProgram = Class:derive("ShuntingProgram")
 
 ---After how many seconds without the locomotive on its home track, when a task could start, the client is told, once.
 local LOCOMOTIVE_WAIT_LIMIT = 2 * 60
+---The byte of each state of a program, as the client is told it (see `ShuntingProgramState`).
+local STATES = {
+	ready = ShuntingProgramState.READY,
+	running = ShuntingProgramState.RUNNING,
+	paused = ShuntingProgramState.PAUSED,
+	stopped = ShuntingProgramState.STOPPED,
+	done = ShuntingProgramState.DONE,
+}
+
+---What the current task does, by the state of its shunting (see `ShuntingTask`), while it goes on and does not move.
+local TASK_REASONS = {
+	planning = ShuntingWaitReason.PLANNING,
+	coupling = ShuntingWaitReason.COUPLING,
+	cutting = ShuntingWaitReason.COUPLING,
+	uncoupling = ShuntingWaitReason.UNCOUPLING,
+}
+
+---What a program waits for, or does (see `ShuntingWaitReason`): the track, the train or the problem it names, and the time it gives, as the seconds
+---of `_CurrentTime`.
+---@alias ShuntingWait {reason: ShuntingWaitReason, by: string?, time: integer?}
+
+---The state of a program, as the client is told it (see `:getStatus()`): the number of the current task and of all of them, and since when
+---it has been so, as the seconds of `_CurrentTime`.
+---Whether a new version of it waits for its task going on to finish, and whether it has been removed and stops then (see `:reload()`, `:remove()`).
+---@alias ShuntingStatus {state: ShuntingProgramState, index: integer, count: integer, reason: ShuntingWaitReason?, by: string?, time: integer?, since: integer, pending: boolean, removing: boolean}
+
 ---After how many seconds of the simulation after the time of a task tied to a train, or after it could start if that is not known, without
 ---the train, the client is told, once.
 local TRAIN_WAIT_LIMIT = 30 * 60
@@ -35,6 +67,8 @@ local TRAIN_WAIT_LIMIT = 30 * 60
 ---@param data table The program, see `TimetableFile`.
 function ShuntingProgram:new(data)
 	self.id = tostring(data.id)
+	---The JSON of the data of the program, as the client is told it, to tell whether it has changed when the file is loaded again (see `:reload()`).
+	self.encoded = TimetableFile.encodeShuntingProgram(data)
 	self.locomotive = tostring(data.locomotive)
 	---The name of the locomotive as the simulator gives it, once it has been found (see `:findLocomotive()`): the simulator gives the names
 	---of the vehicles in lower case, e.g. `sm42-550` for `SM42-550` in the scenery, and so is the name of the technical timetable of its driver,
@@ -50,9 +84,32 @@ function ShuntingProgram:new(data)
 	---`stopped`: the program has been stopped; `done`: all the tasks have been done.
 	---@type "ready"|"running"|"paused"|"stopped"|"done"
 	self.state = "ready"
-	---The earliest starts of the tasks, found on the first update, see `TimetableFile.findShuntingTimes()`.
-	---@type Time[]?
+	---The earliest starts of the tasks, found on the first update, see `TimetableFile.findShuntingTimes()`, and the time of the session they
+	---have been found at, so that they are found the same way when the tasks change (see `:apply()`).
+	---@type (Time|false)[]?
 	self.times = nil
+	---@type Time?
+	self.timesFrom = nil
+	---Why the program has been paused, see `:pause()`.
+	---@type Message?
+	self.problem = nil
+	---What the current task waits for before it starts, see `:getStatus()`.
+	---@type ShuntingWait?
+	self.wait = nil
+	---The state the client has been told last (see `:sendStatus()`): its text without the time it gives, to tell whether it has changed,
+	---since when it has been so, and its text with that time.
+	---@type string?
+	self.statusKey = nil
+	self.statusSince = 0
+	---@type string?
+	self.sentText = nil
+	---The new data of the program, loaded again while a task went on, which it takes once that task has finished (see `:reload()`).
+	---@type table?
+	self.pending = nil
+	---Whether the program has been removed from the file while a task went on: it is stopped once that task has finished. Once it has been
+	---stopped, it is `removed`, and the program is no longer updated (see `Circulations:update()`).
+	self.removing = false
+	self.removed = false
 	---The current task, while it goes on.
 	---@type ShuntingTask?
 	self.task = nil
@@ -186,10 +243,12 @@ function ShuntingProgram:checkTrain(task)
 	end
 	if not trackID then
 		self:waitForTrain(trainID, time)
+		self.wait = {reason = ShuntingWaitReason.TRAIN, by = trainID, time = time}
 		return nil
 	end
 	self.trainTrack = trackID
 	if not time or _CurrentTime:getInt() < time then
+		self.wait = {reason = ShuntingWaitReason.TRAIN_TIME, by = trainID, time = time}
 		return nil
 	end
 	return {from = tostring(task.from), to = trackID, train = trainID}
@@ -256,6 +315,7 @@ end
 ---@return {from: string, to: string, count: integer?, train: string?}?, Message?
 function ShuntingProgram:checkArrived(task, trainID, arrived, standing, seconds)
 	if _CurrentTime:getInt() < arrived.time + seconds then
+		self.wait = {reason = ShuntingWaitReason.TRAIN_TIME, by = trainID, time = arrived.time + seconds}
 		return nil
 	end
 	local count = tonumber(task.count)
@@ -268,6 +328,7 @@ function ShuntingProgram:checkArrived(task, trainID, arrived, standing, seconds)
 	end
 	local track = _Obj:getTrack(arrived.track)
 	if not track or standing or ShuntingProgram.hasDriver(track) then
+		self.wait = {reason = ShuntingWaitReason.TRAIN_LOCOMOTIVE, by = trainID}
 		return nil
 	elseif not track.occupied then
 		return nil, Message("shunting.program.noTrainCars", {train = trainID, track = arrived.track})
@@ -320,7 +381,6 @@ function ShuntingProgram:holdsTrain(trainID)
 end
 
 ---Tells the client the given message about this program, in the given color, or only writes it to the log without one.
----@private
 ---@param text Message The message.
 ---@param color NotificationColor? The color.
 function ShuntingProgram:say(text, color)
@@ -366,12 +426,15 @@ function ShuntingProgram:update()
 	elseif self.state == "running" then
 		self:updateRunning()
 	end
+	self:sendStatus()
 end
 
 ---Starts the current task, once it is time and the locomotive stands on its home track, see `:update()`.
 ---@private
 function ShuntingProgram:updateReady()
-	self.times = self.times or TimetableFile.findShuntingTimes(self.tasks, _CurrentTime)
+	self.wait = nil
+	self.timesFrom = self.timesFrom or Time({s = _CurrentTime:getInt()})
+	self.times = self.times or TimetableFile.findShuntingTimes(self.tasks, self.timesFrom)
 	if not self.times then
 		-- A bad start, told when the file has been checked.
 		self.state = "stopped"
@@ -391,12 +454,14 @@ function ShuntingProgram:updateReady()
 	else
 		local time = self.times[self.index]
 		if not time or _CurrentTime:getInt() < time:getInt() then
+			self.wait = {reason = ShuntingWaitReason.TIME, time = time and time:getInt() or nil}
 			return
 		end
 		tracks = {from = tostring(task.from), to = tostring(task.to), count = tonumber(task.count)}
 	end
 	local track = self:findLocomotive()
 	if not track then
+		self.wait = {reason = ShuntingWaitReason.LOCOMOTIVE, by = self.home}
 		self.waitingSince = self.waitingSince or _Ticks
 		if not self.waitTold and _Ticks - self.waitingSince >= LOCOMOTIVE_WAIT_LIMIT then
 			self.waitTold = true
@@ -442,11 +507,24 @@ function ShuntingProgram:updateRunning()
 	end
 	self.task = nil
 	self.taskTrain = nil
-	if not task.succeeded then
-		self:pause(task.problem or Message("shunting.program.taskStopped"))
+	if self.removing then
+		self:finishRemoval()
 		return
 	end
-	self:next()
+	-- The data loaded again meanwhile: from the next task on, or from this one again once the program is resumed.
+	local pending = self.pending
+	if pending then
+		self.pending = nil
+		self:apply(pending)
+		self:say(Message("shunting.program.changed", {task = task.succeeded and self.index + 1 or self.index}), NotificationColor.ORANGE)
+	end
+	if task.succeeded then
+		self:next()
+	elseif self.index > #self.tasks then
+		self:finish()
+	else
+		self:pause(task.problem or Message("shunting.program.taskStopped"))
+	end
 end
 
 ---Goes on to the next task, or finishes the program after the last one.
@@ -455,18 +533,25 @@ function ShuntingProgram:next()
 	self:resetTask()
 	self.index = self.index + 1
 	if self.index > #self.tasks then
-		self.state = "done"
-		self:say(Message("shunting.program.done"), NotificationColor.GREEN)
+		self:finish()
 	else
 		self.state = "ready"
 	end
+end
+
+---Finishes the program, all its tasks done: its current task is the one after the last one, so that the first new one starts once it has got more
+---(see `:reload()`).
+---@private
+function ShuntingProgram:finish()
+	self.state, self.index = "done", #self.tasks + 1
+	self:say(Message("shunting.program.done"), NotificationColor.GREEN)
 end
 
 ---Pauses the program at the current task, for the given reason, which the client is told.
 ---@private
 ---@param problem Message Why.
 function ShuntingProgram:pause(problem)
-	self.state = "paused"
+	self.state, self.problem = "paused", problem
 	self:say(Message("shunting.program.paused", {task = self.index, problem = problem}), NotificationColor.RED)
 end
 
@@ -493,16 +578,160 @@ function ShuntingProgram:skip()
 	return true
 end
 
----Stops the program, and its task going on, whose routes set stay.
-function ShuntingProgram:stop()
+---Stops the task going on, if any, whose routes set stay.
+---@private
+function ShuntingProgram:stopTask()
 	if self.task then
 		self.task:stop()
 		_Obj.shuntingTasks[self.task.timetableID] = nil
 		self.task = nil
 	end
 	self.taskTrain = nil
+end
+
+---Stops the program, and its task going on, whose routes set stay.
+function ShuntingProgram:stop()
+	self:stopTask()
 	self.state = "stopped"
 	self:say(Message("shunting.program.stopped"), NotificationColor.ORANGE)
+end
+
+---Starts the program from the given task, in any state: the task going on is stopped, its routes set stay, and the given one starts at its time,
+---or at once if it has passed, or after the arrival or before the departure of its train. Returns whether the program has such a task.
+---@param index integer The number of the task.
+---@return boolean
+function ShuntingProgram:startFrom(index)
+	if index < 1 or index > #self.tasks then
+		return false
+	end
+	self:stopTask()
+	self:resetTask()
+	self.index, self.state, self.problem = index, "ready", nil
+	self.waitingSince, self.waitTold = nil, false
+	self:say(Message("shunting.program.startedFrom", {task = index}), NotificationColor.GREEN)
+	return true
+end
+
+---Takes the given data of the program, loaded again from the file (see `Circulations:reloadShunting()`), if it has changed: at once, from
+---the current task, or, while a task goes on, once it has finished, from the next one (see `:updateRunning()`). A finished program which has got
+---more tasks goes on with the first new one, and one which has got fewer tasks than the current one finishes. The trains seen after their
+---arrival are kept.
+---@param data table The program, see `TimetableFile`.
+function ShuntingProgram:reload(data)
+	self.removing = false
+	if TimetableFile.encodeShuntingProgram(data) == self.encoded then
+		self.pending = nil
+		return
+	end
+	if self.state == "running" then
+		self.pending = data
+		self:say(Message("shunting.program.changedAfterTask"), NotificationColor.ORANGE)
+		return
+	end
+	self:apply(data)
+	self:say(Message("shunting.program.changed", {task = self.index}), NotificationColor.ORANGE)
+	if self.state == "done" and self.index <= #self.tasks then
+		self.state = "ready"
+	elseif (self.state == "ready" or self.state == "paused") and self.index > #self.tasks then
+		self:finish()
+	end
+	if self.state == "ready" then
+		self:resetTask()
+	end
+end
+
+---Sets the given data of the program, keeping its current task number, and tells the client its tasks.
+---@private
+---@param data table The program, see `TimetableFile`.
+function ShuntingProgram:apply(data)
+	self.encoded = TimetableFile.encodeShuntingProgram(data)
+	local locomotive = tostring(data.locomotive)
+	if locomotive:lower() ~= self.locomotive:lower() then
+		self.foundName, self.locomotiveFound = nil, false
+	end
+	self.locomotive = locomotive
+	self.home = tostring(data.home)
+	self.tasks = Utils.asTable(data.tasks)
+	self.times = self.timesFrom and TimetableFile.findShuntingTimes(self.tasks, self.timesFrom) or nil
+	self:sendTasks()
+end
+
+---Stops the program, as it has been removed from the file (see `Circulations:reloadShunting()`): at once, or once its task going on has
+---finished. Returns whether it is kept until then.
+---@return boolean
+function ShuntingProgram:remove()
+	if self.state == "running" then
+		self.removing = true
+		self:say(Message("shunting.program.removedAfterTask"), NotificationColor.ORANGE)
+		return true
+	end
+	self:finishRemoval()
+	return false
+end
+
+---Stops the program removed from the file, see `:remove()`, and tells the client that it is gone.
+---@private
+function ShuntingProgram:finishRemoval()
+	self:stopTask()
+	self.state, self.removing, self.removed = "stopped", false, true
+	self:say(Message("shunting.program.removed"), NotificationColor.ORANGE)
+	_Com:setShuntingTasks(self.id, nil)
+end
+
+---Tells the client the tasks of this program, as the server does them (`SET_SHUNTING_TASKS`).
+function ShuntingProgram:sendTasks()
+	_Com:setShuntingTasks(self.id, self.encoded)
+end
+
+---Returns the state of this program, as the client is told it: what the current task waits for before it starts, or what it does while it goes on,
+---or why the program has been paused.
+---@return ShuntingStatus
+function ShuntingProgram:getStatus()
+	local status = {state = STATES[self.state], index = self.index, count = #self.tasks, since = self.statusSince, pending = self.pending ~= nil, removing = self.removing}
+	local wait = nil
+	local task = self.task
+	if self.state == "ready" then
+		wait = self.wait
+	elseif self.state == "running" and task then
+		if task.state == "moving" and task.waitingFor then
+			wait = {reason = ShuntingWaitReason.ROUTE, by = task.waitingFor}
+		elseif task.state == "moving" then
+			wait = {reason = ShuntingWaitReason.MOVE, by = task.current and task.current.target}
+		elseif TASK_REASONS[task.state] then
+			wait = {reason = TASK_REASONS[task.state]}
+		end
+	elseif self.state == "paused" and self.problem then
+		wait = {reason = ShuntingWaitReason.PROBLEM, by = Message.toText(self.problem, "pl")}
+	end
+	if wait then
+		status.reason, status.by, status.time = wait.reason, wait.by, wait.time
+	end
+	return status
+end
+
+---Tells the client the state of this program (`SET_SHUNTING_PROGRAM`, see `:getStatus()`), if it has changed since it has been told last.
+---Since when it has been so changes only with the state, the task, what it waits for and what that names, not with the time it gives.
+---Nothing is told once the program has been removed (see `:finishRemoval()`), nor for the second between a task and the next one, which has not
+---been checked yet, so it is not known what it waits for.
+function ShuntingProgram:sendStatus()
+	if self.removed then
+		return
+	end
+	local status = self:getStatus()
+	if status.state == ShuntingProgramState.READY and not status.reason then
+		return
+	end
+	local key = table.concat({status.state, status.index, status.count, tostring(status.reason), status.by or "", tostring(status.pending), tostring(status.removing)}, "\t")
+	if key ~= self.statusKey then
+		self.statusKey, self.statusSince = key, _CurrentTime:getInt()
+		status.since = self.statusSince
+	end
+	local text = key .. "\t" .. tostring(status.time) .. "\t" .. self.locomotive
+	if text == self.sentText then
+		return
+	end
+	self.sentText = text
+	_Com:setShuntingProgram(self.id, self.locomotive, status)
 end
 
 ---Returns whether the given track is one of this program: its home track, the tracks of its current task, also the track of its train

@@ -118,6 +118,17 @@ test("seed abc", E)
 test("tt T1", {{"getTrainsOnTrack", objects.track.T1}})
 test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"TrainCommands.giveTimetable", "T1", "ROJ1", "table", "10:30"}})
 test("ttd T1 ROJ1 10:30 {broken", E)
+-- mnpp, mnpg, mnr: the shunting programs by their IDs, which may have spaces
+_Obj.controlShuntingProgramByID = function(_, id, action) record("controlShuntingProgramByID", id, action) end
+_Obj.startShuntingProgram = function(_, id, task) record("startShuntingProgram", id, task) end
+_Obj.circulations = {reloadShunting = function() record("reloadShunting") end}
+test("mnpp w Rem 1", {{"controlShuntingProgramByID", "Rem 1", "resume"}})
+test("mnpp x P1", {{"controlShuntingProgramByID", "P1", "stop"}})
+test("mnpp q P1", E)
+test("mnpp p", E)
+test("mnpg 3 Rem 1", {{"startShuntingProgram", "Rem 1", 3}})
+test("mnpg x P1", E)
+test("mnr", {{"reloadShunting"}})
 -- general
 test("", {})
 test("j J1 +\r", {{"switch:setState", "J1", true}}) -- Windows line ending

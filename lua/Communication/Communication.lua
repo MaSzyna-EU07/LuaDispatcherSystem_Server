@@ -222,6 +222,37 @@ local COM_COMMANDS = {
 			_Obj:controlShuntingProgram(track, action)
 		end
 	},
+	mnpp = {
+		description = "Controls the shunting program of the given ID, as `mnp` does: `w` - resumes the paused program from its task, `p` - skips the task of the paused program, `x` - stops the program.",
+		parameters = {
+			{name = "w|p|x", type = "enum", values = {w = "resume", p = "skip", x = "stop"}},
+			{name = "program", type = "string", greedy = true}
+		},
+		---@param action "resume"|"skip"|"stop" What to do.
+		---@param id string The ID of the program.
+		execute = function(com, action, id)
+			_Obj:controlShuntingProgramByID(id, action)
+		end
+	},
+	mnpg = {
+		description = "Starts the shunting program of the given ID from the given task, in any state, stopping its task going on, whose routes set stay.",
+		parameters = {
+			{name = "task", type = "integer"},
+			{name = "program", type = "string", greedy = true}
+		},
+		---@param task integer The task to start from.
+		---@param id string The ID of the program.
+		execute = function(com, task, id)
+			_Obj:startShuntingProgram(id, task)
+		end
+	},
+	mnr = {
+		description = "Loads the shunting programs of the file of the timetables again: the changed ones take their new tasks, once their task going on has finished, the removed ones stop, and the new ones start. The timetables and the circulations stay.",
+		parameters = {},
+		execute = function(com)
+			_Obj.circulations:reloadShunting()
+		end
+	},
 	b = {
 		description = "Switches the blockade direction: `p` - forward, `n` - backward, `x` - off.",
 		parameters = {
@@ -1127,6 +1158,30 @@ function Communication:setTrainStatus(timetableID, schematic, entered, status)
 		status and status.by and Message.toText(status.by, "pl") or "",
 		self:timeToBytes(status and status.time), self:timeToBytes(status and Time({s = status.since})),
 	})
+end
+
+---Tells the client the state of a shunting program, and what it waits for, see `ShuntingProgram:getStatus()`.
+---@param id string The ID of the program.
+---@param locomotive string The name of its locomotive in the scenery.
+---@param status ShuntingStatus The state.
+function Communication:setShuntingProgram(id, locomotive, status)
+	self:sendMessage(Protocol.Op.SET_SHUNTING_PROGRAM, {
+		id, locomotive, {
+			status.state, math.min(status.index, 255), math.min(status.count, 255), Protocol.encodeOptionalEnum(status.reason),
+			Protocol.encodeShuntingFlags(status.pending, status.removing),
+		},
+		-- The track or the train named, or the problem, in Polish.
+		status.by or "",
+		self:timeToBytes(status.time and Time({s = status.time})), self:timeToBytes(Time({s = status.since})),
+	})
+end
+
+---Tells the client the tasks of a shunting program, as the server does them: the JSON of the program, see `TimetableFile.encodeShuntingProgram()`,
+---or nothing once it has been removed.
+---@param id string The ID of the program.
+---@param json string? Its JSON, or `nil` once it has been removed.
+function Communication:setShuntingTasks(id, json)
+	self:sendMessage(Protocol.Op.SET_SHUNTING_TASKS, {id, json or ""})
 end
 
 ---Writes the values the simulator has given for a memory cell, when they differ from the last ones written.

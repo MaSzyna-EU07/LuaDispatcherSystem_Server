@@ -62,6 +62,9 @@ function Circulations:new()
 	self.shunting = {}
 	---@type ShuntingProgram[]
 	self.shuntingPrograms = {}
+	---The path of the project file the file has been loaded for, so that its shunting programs can be loaded again (see `:reloadShunting()`).
+	---@type string?
+	self.projectPath = nil
 end
 
 ---Returns the path of the file of the timetables of the given project file, e.g. `scenery/luascript/lk2dev_timetables.json`.
@@ -85,6 +88,7 @@ function Circulations:load(projectPath)
 	local path = Circulations.getPath(projectPath)
 	local text = _Recorder:onProjectFile(path, _Utils.loadFile(path))
 	self:new()
+	self.projectPath = projectPath
 	if not text then
 		_Log.write("No timetables file: " .. path, Severity.INFO)
 		return
@@ -114,7 +118,9 @@ function Circulations:setData(data)
 	self.shunting = _Utils.asTable(data.shunting)
 	self.shuntingPrograms = {}
 	for i, program in ipairs(self.shunting) do
-		table.insert(self.shuntingPrograms, ShuntingProgram(_Utils.asTable(program)))
+		local created = ShuntingProgram(_Utils.asTable(program))
+		created:sendTasks()
+		table.insert(self.shuntingPrograms, created)
 	end
 	self.byTimetable = {}
 	for i, circulation in ipairs(self.circulations) do
@@ -283,9 +289,82 @@ function Circulations:update()
 			self:startCirculation(circulation, state, times)
 		end
 	end
-	for i, program in ipairs(self.shuntingPrograms) do
+	for i = #self.shuntingPrograms, 1, -1 do
+		local program = self.shuntingPrograms[i]
 		program:update()
+		if program.removed then
+			table.remove(self.shuntingPrograms, i)
+		end
 	end
+end
+
+---Loads the shunting programs of the file again, during the session, e.g. after they have been changed in the client: a program of the same ID
+---which has not changed goes on, a changed one takes its new data (see `ShuntingProgram:reload()`), a removed one is stopped
+---(see `ShuntingProgram:remove()`), and a new one starts. The timetables and the circulations stay as they have been loaded. The client is told
+---what is wrong with the programs, and nothing changes if the file cannot be read.
+function Circulations:reloadShunting()
+	if not self.projectPath then
+		_Com:notify(Message("shunting.program.notReloaded", {problem = "no project"}), NotificationColor.RED)
+		return
+	end
+	local path = Circulations.getPath(self.projectPath)
+	local text = _Recorder:onProjectFile(path, _Utils.loadFile(path))
+	if not text then
+		_Com:notify(Message("shunting.program.notReloaded", {problem = "no file " .. path}), NotificationColor.RED)
+		return
+	end
+	local success, data = pcall(_Utils.decodeJson, text, path)
+	if not success or type(data) ~= "table" then
+		_Com:notify(Message("shunting.program.notReloaded", {problem = tostring(data)}), NotificationColor.RED)
+		return
+	end
+	local shunting = _Utils.asTable(data.shunting)
+	local problems = {}
+	TimetableFile.checkShunting(shunting, function(trackID)
+		return _MapIndex:getShuntingSchematicForTrack(trackID)
+	end, problems, self.timetables, function(trackID)
+		return _MapIndex:getStationForTrack(trackID)
+	end)
+	for i, problem in ipairs(problems) do
+		_Com:notify(problem, NotificationColor.RED)
+	end
+	local old, seen, programs = {}, {}, {}
+	for i, program in ipairs(self.shuntingPrograms) do
+		old[program.id] = program
+	end
+	for i, entry in ipairs(shunting) do
+		entry = _Utils.asTable(entry)
+		local id = tostring(entry.id)
+		local program = not seen[id] and old[id] or nil
+		if program then
+			program:reload(entry)
+		else
+			program = ShuntingProgram(entry)
+			program:sendTasks()
+			program:say(Message("shunting.program.added"), NotificationColor.GREEN)
+		end
+		seen[id] = true
+		table.insert(programs, program)
+	end
+	for i, program in ipairs(self.shuntingPrograms) do
+		if not seen[program.id] and program:remove() then
+			table.insert(programs, program)
+		end
+	end
+	self.shunting, self.shuntingPrograms = shunting, programs
+	_Com:notify(Message("shunting.program.reloaded", {count = #shunting}), NotificationColor.GREEN, Severity.SUCCESS)
+end
+
+---Returns the shunting program of the given ID, or `nil` if there is none.
+---@param id string The ID of the program.
+---@return ShuntingProgram?
+function Circulations:getShuntingProgram(id)
+	for i, program in ipairs(self.shuntingPrograms) do
+		if program.id == id and not program.removing then
+			return program
+		end
+	end
+	return nil
 end
 
 ---Returns the shunting program which the given train waits for before its departure (see `ShuntingProgram:holdsTrain()`), or `nil`.

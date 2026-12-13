@@ -494,6 +494,46 @@ function Objects:controlShuntingProgram(track, action)
 		_Com:notify(Message("shunting.program.notFound", {track = track.id}), NotificationColor.ORANGE)
 		return
 	end
+	self:controlProgram(program, action)
+end
+
+---Returns the shunting program of the given ID, or `nil` if there is none, which the client is told.
+---@private
+---@param id string The ID of the program.
+---@return ShuntingProgram?
+function Objects:findShuntingProgramByID(id)
+	local program = self.circulations:getShuntingProgram(id)
+	if not program then
+		_Com:notify(Message("shunting.program.unknownID", {program = id}), NotificationColor.ORANGE)
+	end
+	return program
+end
+
+---Controls the shunting program of the given ID, as `:controlShuntingProgram()` does.
+---@param id string The ID of the program.
+---@param action "resume"|"skip"|"stop" What to do.
+function Objects:controlShuntingProgramByID(id, action)
+	local program = self:findShuntingProgramByID(id)
+	if program then
+		self:controlProgram(program, action)
+	end
+end
+
+---Starts the shunting program of the given ID from the given task, see `ShuntingProgram:startFrom()`. The client is told if it has no such task.
+---@param id string The ID of the program.
+---@param index integer The number of the task.
+function Objects:startShuntingProgram(id, index)
+	local program = self:findShuntingProgramByID(id)
+	if program and not program:startFrom(index) then
+		_Com:notify(Message("shunting.program.message", {program = program.id, text = Message("shunting.program.noTask", {task = index})}), NotificationColor.ORANGE)
+	end
+end
+
+---Resumes, skips the task of, or stops the given shunting program, see `:controlShuntingProgram()`.
+---@private
+---@param program ShuntingProgram The program.
+---@param action "resume"|"skip"|"stop" What to do.
+function Objects:controlProgram(program, action)
 	if action == "stop" then
 		program:stop()
 		return

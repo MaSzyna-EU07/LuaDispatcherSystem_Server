@@ -99,6 +99,10 @@ serverCom:setTrainStatus("ROJ1", "Rem", true, {reason = 8, by = "Warszawa Rember
 local Message = require("lua.core.Message")
 serverCom:notify(Message("return.goesBack", {train = "ROJ1", number = "ROJ0", time = "10:30"}))
 serverCom:setTrainStatus("ROJ0", "Rem", true, {reason = 16, by = Message("plan.noWayOut"), since = Time.hm(10, 50):getInt()})
+serverCom:setShuntingTasks("Rem 1", require("lua.core.TimetableFile").encodeShuntingProgram({id = "Rem 1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}}))
+serverCom:setShuntingProgram("Rem 1", "SM42-550", {state = 2, index = 1, count = 1, reason = 10, by = "pociąg R1 odjechał", since = Time.hm(9, 5):getInt(), pending = true, removing = false})
+serverCom:setShuntingTasks("P2", "{}")
+serverCom:setShuntingTasks("P2", nil)
 serverCom:nextTick()
 
 -------------------------------------------------- Client side
@@ -113,6 +117,9 @@ check("the trains waiting to go onto a blockade, with why they wait", clientObj:
 	and clientObj:getBlockade("BL").queue[1].timetableID == "ROJ1" and clientObj:getBlockade("BL").queue[1].by == "Warszawa Rembertów")
 check("a consist forgotten is gone, and nothing is told for a train never known", clientObj.trainConsists.SCN7 == nil and clientObj:getTimetable("NONE1") == nil)
 check("a message is told to the client in Polish", stream:find("Pociąg ROJ1 wraca jako ROJ0 o 10:30", 1, true) ~= nil and not stream:find("goes back as", 1, true))
+check("a shunting program with its tasks and its state, and one removed", clientObj.shuntingPrograms["Rem 1"] ~= nil and clientObj.shuntingPrograms["Rem 1"].data.tasks[1].to == "B"
+	and clientObj.shuntingPrograms["Rem 1"].status.state == 2 and clientObj.shuntingPrograms["Rem 1"].status.by == "pociąg R1 odjechał"
+	and clientObj.shuntingPrograms["Rem 1"].status.pending and not clientObj.shuntingPrograms["Rem 1"].status.removing and clientObj.shuntingPrograms["Rem 1"].status.time == nil and clientObj.shuntingPrograms["Rem 1"].status.since == Time.hm(9, 5) and clientObj.shuntingPrograms.P2 == nil)
 check("why a train cannot go on is told in Polish", clientObj.trainStatuses.ROJ0 ~= nil and clientObj.trainStatuses.ROJ0.Rem.by == "nie znaleziono drogi wyjazdu z tego schematu")
 check("the status of a train on a schematic", clientObj.trainStatuses.ROJ1 ~= nil and clientObj.trainStatuses.ROJ1.Rem ~= nil
 	and clientObj.trainStatuses.ROJ1.Rem.reason == 8 and clientObj.trainStatuses.ROJ1.Rem.entered and clientObj.trainStatuses.ROJ1.Rem.since == Time.hm(10, 49))

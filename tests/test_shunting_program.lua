@@ -5,8 +5,12 @@ require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
 local ShuntingProgram = require("lua.ShuntingProgram")
+local ShuntingProgramState = require("lua.core.Enums.ShuntingProgramState")
+local ShuntingWaitReason = require("lua.core.Enums.ShuntingWaitReason")
 
 local notifications, started
+-- What the client has been told: the states of the program, and its tasks, `false` once it has been removed.
+local statuses, sentTasks = {}, {}
 -- The locomotive, and the vehicles standing on each track.
 local loco = {scenery = "SM42-550", timetable = "SM42-550"}
 local vehicles = {}
@@ -21,7 +25,11 @@ _MapIndex = {
 	getShuntingSchematicForTrack = function(_, trackID) return trackID ~= offSchematic and "SCH" or nil end,
 	getStationForTrack = function(_, trackID) return trackID ~= "H" and "S" or nil end,
 } --[[@as MapIndex]]
-_Com = setmetatable({notify = function(_, text) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
+_Com = setmetatable({
+	notify = function(_, text) table.insert(notifications, tostring(text)) end,
+	setShuntingProgram = function(_, id, locomotive, status) table.insert(statuses, status) end,
+	setShuntingTasks = function(_, id, json) table.insert(sentTasks, json or false) end,
+}, {__index = function() return function() end end})
 
 ---A task started by the program, which finishes as the test says.
 local function newTask(from, to, passenger)
@@ -47,6 +55,7 @@ end
 local refuse
 local function setUp(tasks, now)
 	notifications, started, refuse = {}, {}, nil
+	statuses, sentTasks = {}, {}
 	train = {id = "R1", currentStation = 1, stations = {
 		{name = "A", departure = Time.hm(8, 0)},
 		{name = "S", arrival = Time.hm(9, 10), departure = Time.hm(10, 0)},
@@ -67,6 +76,7 @@ local function setUp(tasks, now)
 			end
 			assert(track.id == "H", "from the home track: " .. track.id)
 			local task = newTask(from, to, passenger)
+			task.state, task.current = "moving", {target = to}
 			task.count, task.couple, task.train = count, couple, trainID
 			table.insert(started, task)
 			self.shuntingTasks[loco.scenery] = task
@@ -332,6 +342,118 @@ T.test("the client is told once if the train does not come, and the program is p
 	wait(program, 1)
 	assert(program.state == "paused" and #started == 0, program.state)
 	assert(last():find("R1", 1, true), last())
+end)
+
+---Returns the state the client has been told last.
+local function status() return assert(statuses[#statuses]) end
+
+T.test("the client is told the state of the program when it changes: what the task waits for, what it does, and why it has been paused", function()
+	local program = setUp({{start = "09:30", from = "A", to = "B"}, {train = "R1", at = "arrival", minutes = 5, to = "C"}})
+	wait(program, 1)
+	assert(#statuses == 1 and status().state == ShuntingProgramState.READY and status().reason == ShuntingWaitReason.TIME)
+	assert(status().time == Time.hm(9, 30):getInt() and status().index == 1 and status().count == 2)
+	local since = status().since
+	wait(program, 60)
+	assert(#statuses == 1, "told only when it changes")
+	vehicles.H = {}
+	_CurrentTime = Time.hm(9, 30)
+	wait(program, 1)
+	assert(status().reason == ShuntingWaitReason.LOCOMOTIVE and status().by == "H" and status().since > since)
+	vehicles.H = {loco}
+	wait(program, 1)
+	assert(status().state == ShuntingProgramState.RUNNING and status().reason == ShuntingWaitReason.MOVE and status().by == "B")
+	started[1].waitingFor = "R7"
+	wait(program, 1)
+	assert(status().reason == ShuntingWaitReason.ROUTE and status().by == "R7")
+	started[1].waitingFor, started[1].state = nil, "coupling"
+	wait(program, 1)
+	assert(status().reason == ShuntingWaitReason.COUPLING and status().by == nil)
+	finish(true)
+	wait(program, 1)
+	assert(status().state == ShuntingProgramState.RUNNING, "not told before the next task has been checked")
+	wait(program, 1)
+	assert(status().index == 2 and status().reason == ShuntingWaitReason.TRAIN and status().by == "R1" and status().time == Time.hm(9, 15):getInt())
+	arrive()
+	wait(program, 1)
+	assert(status().reason == ShuntingWaitReason.TRAIN_TIME and status().by == "R1")
+	refuse = Message("shunting.program.taskStopped")
+	wait(program, 5 * 60)
+	assert(status().state == ShuntingProgramState.PAUSED and status().reason == ShuntingWaitReason.PROBLEM and status().by ~= "", status().by)
+	program:stop()
+	wait(program, 1)
+	assert(status().state == ShuntingProgramState.STOPPED and status().reason == nil)
+end)
+
+T.test("the program is started from any task: the task going on is stopped, and the given one waits for its time", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}, {start = "09:30", from = "B", to = "C"}, {start = "09:40", from = "C", to = "A"}})
+	wait(program, 1)
+	assert(#started == 1 and program.state == "running")
+	assert(not program:startFrom(4) and not program:startFrom(0))
+	assert(program:startFrom(3))
+	assert(started[1].done and program.state == "ready" and program.index == 3 and _Obj.shuntingTasks[loco.scenery] == nil)
+	wait(program, 60)
+	assert(#started == 1, "at 09:40")
+	_CurrentTime = Time.hm(9, 40)
+	wait(program, 1)
+	assert(#started == 2 and started[2].from == "C")
+	finish(true)
+	wait(program, 2)
+	assert(program.state == "done" and program:startFrom(1) and program.state == "ready")
+	wait(program, 1)
+	assert(#started == 3 and started[3].from == "A", "late, so at once")
+end)
+
+T.test("a changed program loaded again takes its new tasks at once, or after the task going on, from the next one; an unchanged one goes on", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "B", to = "C"}})
+	assert(#sentTasks == 0, "told by the register of the programs")
+	program:reload({id = "P1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "B", to = "C"}}})
+	assert(#sentTasks == 0 and #notifications == 0, "unchanged")
+	wait(program, 1)
+	assert(#started == 1)
+	program:reload({id = "P1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "B", to = "D"}, {start = "09:00", from = "D", to = "A"}}})
+	assert(program.tasks[2].to == "C" and #sentTasks == 0, "after the task going on")
+	wait(program, 1)
+	assert(status().pending and not status().removing and status().state == ShuntingProgramState.RUNNING, "the client is told the new version waits")
+	finish(true)
+	wait(program, 1)
+	assert(program.tasks[2].to == "D" and #program.tasks == 3 and #sentTasks == 1 and sentTasks[1]:find('"D"', 1, true), sentTasks[1])
+	wait(program, 1)
+	assert(#started == 2 and started[2].to == "D" and program.index == 2)
+	assert(not status().pending, "the new version taken")
+	finish(true)
+	wait(program, 2)
+	assert(#started == 3)
+	-- Fewer tasks than the current one: it finishes once that one has.
+	program:reload({id = "P1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}}})
+	finish(true)
+	wait(program, 1)
+	assert(program.state == "done" and #program.tasks == 1)
+	-- More tasks for a finished program: the first new one starts.
+	program:reload({id = "P1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "E", to = "F"}}})
+	assert(program.state == "ready" and program.index == 2)
+	wait(program, 1)
+	assert(#started == 4 and started[4].from == "E")
+	-- A ready one takes the changed task at once, at its time found from the same start of the session.
+	finish(true)
+	wait(program, 1)
+	program:reload({id = "P1", locomotive = "SM42-550", home = "H", tasks = {{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "E", to = "F"}, {start = "23:00", from = "F", to = "E"}}})
+	assert(program.state == "ready" and program.index == 3 and program.times[3]:getInt() == Time.hm(23, 0):getInt(), tostring(program.times[3]))
+end)
+
+T.test("a program removed from the file is stopped at once, or once its task going on has finished, and the client is told it is gone", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}, {start = "09:00", from = "B", to = "C"}})
+	wait(program, 1)
+	assert(program:remove() and program.removing and not program.removed)
+	assert(not started[1].done, "the task goes on")
+	wait(program, 1)
+	assert(status().removing and not status().pending, "the client is told it stops after the task")
+	finish(true)
+	wait(program, 1)
+	assert(program.removed and program.state == "stopped" and #started == 1 and sentTasks[#sentTasks] == false)
+	assert(statuses[#statuses].state == ShuntingProgramState.RUNNING, "no state after it is gone")
+	program = setUp({{start = "10:00", from = "A", to = "B"}})
+	wait(program, 1)
+	assert(not program:remove() and program.removed and sentTasks[#sentTasks] == false)
 end)
 
 T.finish()
