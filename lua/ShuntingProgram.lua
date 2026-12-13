@@ -126,7 +126,8 @@ function ShuntingProgram:updateReady()
 	end
 	local task = self.tasks[self.index]
 	self:say(Message("shunting.program.task", {task = self.index, tasks = #self.tasks, from = tostring(task.from), to = tostring(task.to)}))
-	local started, problem = _Obj:createShuntingTask(track, tostring(task.from), tostring(task.to), TimetableFile.SHUNTING_CARS[task.cars] == true)
+	local passenger = TimetableFile.SHUNTING_CARS[task.cars] == true
+	local started, problem = _Obj:createShuntingTask(track, tostring(task.from), tostring(task.to), passenger, tonumber(task.count), task.couple ~= false)
 	if not started then
 		self:pause(assert(problem))
 		return

@@ -270,6 +270,146 @@ T.test("no shunting with a train, on the same tracks, without the name of the lo
 	assert(notifications[1]:find("SM42-550", 1, true), notifications[1])
 end)
 
+---Waits until the route from the given semaphore is set, at most the given number of seconds (120 by default).
+local function untilRoute(semaphoreID, limit)
+	for _ = 1, limit or 120 do
+		if _Obj:assertGetSemaphore(semaphoreID).speed == Speed.MS2 then
+			return true
+		end
+		wait(1)
+	end
+	return false
+end
+
+---Describes the steps of the given task, e.g. `S_X>TA< S_A>T1<`: the semaphore, the target and `<` for a direction change before.
+local function describeSteps(task)
+	local texts = {}
+	for i, step in ipairs(task.steps) do
+		texts[i] = string.format("%s>%s%s", step.move.start, step.move.target, step.changeDirection and "<" or "")
+	end
+	return table.concat(texts, " ")
+end
+
+T.test("a number of the cars is taken: the locomotive is uncoupled from the rest, which stays on their track, and pulls the ones it has", function()
+	setUp()
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 1)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	assert(notifications[1]:find("1 wag.", 1, true) or notifications[1]:find("1 cars", 1, true), notifications[1])
+	wait(1)
+	assert(describeSteps(task) == "S_X>TA< S_A>T1< S_1E>TX", describeSteps(task))
+	assert(untilRoute("S_X"), "move 1")
+	go(task.steps[1].move, "TW1")
+	-- Coupled to both cars.
+	consistLength = 3
+	wait(13)
+	assert(task.state == "cutting" and commands[#commands] == "Shunt 1 0", task.state .. ": " .. table.concat(commands, ","))
+	wait(30)
+	assert(task.state == "cutting" and task.step == 1, "not before the consist has only the cars taken")
+	consistLength = 2
+	wait(1)
+	assert(commands[#commands] == "ShuntVelocity 0 0", "told to stand: " .. table.concat(commands, ","))
+	wait(11)
+	assert(task.state == "moving" and task.step == 2, task.state)
+	assert(untilRoute("S_A"), "move 2: with the car taken")
+end)
+
+T.test("the locomotive is not uncoupled from the cars when it has coupled to no more of them than taken", function()
+	setUp()
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 5)
+	local task = assert(_Obj.shuntingTasks["SM42-550"])
+	wait(1)
+	assert(untilRoute("S_X"))
+	go(task.steps[1].move, "TW1")
+	consistLength = 3
+	wait(12)
+	assert(task.state == "moving" and task.step == 2 and not table.concat(commands, ","):find("Shunt 5 0", 1, true), task.state)
+end)
+
+T.test("the shunting stops if the locomotive is not uncoupled from the cars which stay", function()
+	setUp()
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 1)
+	local task = assert(_Obj.shuntingTasks["SM42-550"])
+	wait(1)
+	assert(untilRoute("S_X"))
+	go(task.steps[1].move, "TW1")
+	consistLength = 3
+	wait(12)
+	assert(task.state == "cutting")
+	wait(121)
+	assert(task:isDone() and not task.succeeded and tostring(task.problem):find("120", 1, true), tostring(task.problem))
+end)
+
+T.test("with only some of the cars taken, they are not pushed on through the other end of their track, where the rest stays", function()
+	setUp()
+	free("TA")
+	enter("T1", car1)
+	_Obj:startShunting(track("TX"), track("T1"), track("TA"), false, 1)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	wait(1)
+	local plan = describeSteps(task)
+	assert(plan ~= "S_X>T1< S_1W>TA S_A>TX<" and plan:find("^S_X>T1< S_1E>"), plan)
+end)
+
+T.test("the cars brought are coupled to the ones on the target track, and the locomotive is uncoupled from all of them", function()
+	setUp()
+	-- The cars to take on T1, and another one on TA, where they are taken.
+	free("TA")
+	enter("T1", car1)
+	enter("TA", car2)
+	_Obj:startShunting(track("TX"), track("T1"), track("TA"), false)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	wait(1)
+	assert(describeSteps(task) == "S_X>T1< S_1W>TA S_A>TX<", describeSteps(task))
+	assert(untilRoute("S_X"))
+	go(task.steps[1].move, "TW2")
+	consistLength = 2
+	wait(12)
+	assert(untilRoute("S_1W"), "move 2")
+	assert(task.joining and commands[#commands] == "Shunt -2 3", "pushed to the car on TA to couple: " .. table.concat(commands, ","))
+	go(task.steps[2].move, "TW1")
+	wait(1)
+	assert(task.state == "coupling", task.state)
+	wait(20)
+	assert(task.state == "coupling", "not joined yet")
+	consistLength = 3
+	wait(11)
+	assert(task.state == "uncoupling" and not task.joining, task.state)
+	wait(1)
+	assert(commands[#commands] == "Shunt 0 0", table.concat(commands, ","))
+	consistLength = 1
+	wait(12)
+	assert(task.step == 3 and task.state == "moving", "back home: " .. task.state)
+end)
+
+T.test("the cars brought are left next to the ones on the target track without coupling, if the task says so", function()
+	setUp()
+	free("TA")
+	enter("T1", car1)
+	enter("TA", car2)
+	local task = assert(_Obj:createShuntingTask(track("TX"), "T1", "TA", false, nil, false))
+	wait(1)
+	assert(untilRoute("S_X"))
+	go(task.steps[1].move, "TW2")
+	consistLength = 2
+	wait(12)
+	assert(untilRoute("S_1W"))
+	local _, couplings = table.concat(commands, ","):gsub("Shunt %-2 3", "")
+	assert(not task.joining and couplings == 1, "only to the cars taken: " .. table.concat(commands, ","))
+	go(task.steps[2].move, "TW1")
+	wait(1)
+	assert(task.state == "uncoupling", task.state)
+end)
+
+T.test("cars on the target track keep the locomotive from pulling the cars straight there, as it would run into them", function()
+	setUp()
+	enter("T1", {scenery = "car3"})
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	wait(1)
+	local plan = describeSteps(task)
+	assert(not plan:find("S_A>T1< S_1E>TX", 1, true), plan)
+end)
+
 T.test("a shunting program of the file starts its task from the home track of the locomotive, and is paused once the task is stopped", function()
 	setUp()
 	_Obj.circulations:setData({shunting = {{id = "P1", locomotive = "SM42-550", home = "TX", tasks = {{start = "10:00", from = "TA", to = "T1"}}}}})

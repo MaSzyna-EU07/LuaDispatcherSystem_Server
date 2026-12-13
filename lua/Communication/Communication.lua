@@ -179,19 +179,25 @@ local COM_COMMANDS = {
 		end
 	},
 	mn = {
-		description = "Makes the shunting locomotive standing on the first track take the cars from the second track to the third one, and go back: `t` - freight cars, `o` - passenger cars.",
+		description = "Makes the shunting locomotive standing on the first track take the cars, all of them or the given number of the ones nearest to it, from the second track to the third one, coupling them to the cars there, and go back: `t` - freight cars, `o` - passenger cars.",
 		parameters = {
 			{name = "locomotive track", type = "track"},
 			{name = "cars track", type = "track"},
 			{name = "target track", type = "track"},
-			{name = "t|o", type = "enum", values = {t = false, o = true}, optional = true, default = false}
+			{name = "t|o", type = "enum", values = {t = false, o = true}, optional = true, default = false},
+			{name = "count", type = "integer", optional = true}
 		},
 		---@param track Track The track the locomotive stands on.
 		---@param from Track The track the cars stand on.
 		---@param to Track The track the cars are taken to.
 		---@param passenger boolean Whether the cars are passenger cars.
-		execute = function(com, track, from, to, passenger)
-			_Obj:startShunting(track, from, to, passenger)
+		---@param count integer? How many cars are taken, or `nil` for all of them.
+		execute = function(com, track, from, to, passenger, count)
+			if count and count < 1 then
+				com:notify(Message("shunting.notStarted", {track = track.id, problem = Message("shunting.program.badCount")}), NotificationColor.RED)
+				return
+			end
+			_Obj:startShunting(track, from, to, passenger, count)
 		end
 	},
 	mnx = {

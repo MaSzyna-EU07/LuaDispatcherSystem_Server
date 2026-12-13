@@ -432,8 +432,9 @@ end
 ---@param from Track The track the cars stand on.
 ---@param to Track The track the cars are taken to.
 ---@param passenger boolean Whether the cars are passenger cars, which the locomotive couples to with the air pipe and the heating too.
-function Objects:startShunting(track, from, to, passenger)
-	local task, problem = self:createShuntingTask(track, from.id, to.id, passenger)
+---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
+function Objects:startShunting(track, from, to, passenger, count)
+	local task, problem = self:createShuntingTask(track, from.id, to.id, passenger, count)
 	if not task then
 		_Com:notify(Message("shunting.notStarted", {track = track.id, problem = problem}), NotificationColor.RED)
 	end
@@ -445,14 +446,16 @@ end
 ---@param from string The track the cars stand on.
 ---@param to string The track the cars are taken to.
 ---@param passenger boolean Whether the cars are passenger cars.
+---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
+---@param couple boolean? Whether the cars are coupled to the ones on the target track, if there are any; `true` by default.
 ---@return ShuntingTask?, Message?
-function Objects:createShuntingTask(track, from, to, passenger)
+function Objects:createShuntingTask(track, from, to, passenger, count, couple)
 	local start, problem = ShuntingTask.check(track, from, to, self.shuntingTasks)
 	if not start then
 		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
-	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers)
+	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple)
 	local started, reason = task:start(start.driver)
 	if not started then
 		return nil, reason

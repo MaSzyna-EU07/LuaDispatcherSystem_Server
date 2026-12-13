@@ -34,12 +34,13 @@ local function setUp(tasks, now)
 	_Obj = {
 		shuntingTasks = {},
 		getTrack = function(_, id) return {id = id, getVehicles = function() return vehicles[id] or {} end} end,
-		createShuntingTask = function(self, track, from, to, passenger)
+		createShuntingTask = function(self, track, from, to, passenger, count, couple)
 			if refuse then
 				return nil, refuse
 			end
 			assert(track.id == "H", "from the home track: " .. track.id)
 			local task = newTask(from, to, passenger)
+			task.count, task.couple = count, couple
 			table.insert(started, task)
 			self.shuntingTasks[loco.scenery] = task
 			return task
@@ -91,6 +92,15 @@ T.test("the tasks start one after another, each at the earliest at its time, a l
 	assert(program.state == "done" and (last():find("all tasks done", 1, true) or last():find("wszystkie zadania", 1, true)), last())
 	wait(program, 60)
 	assert(#started == 3)
+end)
+
+T.test("a task takes the number of the cars given, and couples them on the target track unless it says not to", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B", count = 2, couple = false}, {start = "09:00", from = "B", to = "C"}})
+	wait(program, 1)
+	assert(started[1].count == 2 and started[1].couple == false)
+	finish(true)
+	wait(program, 2)
+	assert(started[2].count == nil and started[2].couple == true)
 end)
 
 T.test("a session starting after the time of the first task starts it at once", function()
