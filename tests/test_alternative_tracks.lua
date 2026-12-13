@@ -48,7 +48,10 @@ local schematic = {
 	doesPathExist = function(_, tiles) return not noWayOn[tiles[1].trackID] end,
 }
 T.routeSchematic(schematic)
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end, isShuntingTarget = function() return false end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
+---The tracks held by the dispatcher, see `Objects:getTrackHold()`.
+---@type table<string, TrackHold>
+local holds = {}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getParking = function() return nil end, getShuntingHold = function() return nil end, getTrackHold = function(_, trackID) return holds[trackID] end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 
@@ -70,6 +73,14 @@ T.test("a train goes to another free track if its track is occupied", function()
 	train:dispatch()
 	assert(train.steps[2].tile == st3 and routes[1] == "exitW->st3", tostring(routes[1]))
 	assert(#notifications == 1 and notifications[1]:find("track 3"), notifications[1])
+end)
+
+T.test("a track held by the dispatcher for another move is taken, but not one held for this train", function()
+	local train = newTrain()
+	holds.st1, holds.st2 = {holder = 1, id = "SM42-550", reason = 0}, {holder = 0, id = "R1", reason = 0}
+	train:dispatch()
+	holds.st1, holds.st2 = nil, nil
+	assert(train.steps[2].tile == st2 and routes[1] == "exitW->st2", tostring(routes[1]))
 end)
 
 T.test("a free track another train will go over soon is tried after the other ones", function()

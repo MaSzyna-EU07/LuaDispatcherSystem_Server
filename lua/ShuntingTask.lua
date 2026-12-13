@@ -6,6 +6,7 @@ local TrainCommands = require("lua.TrainCommands")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local Severity = require("lua.core.Utils.LogSeverity")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
 ---A shunting locomotive takes the cars standing on one track to another one ("manewry"), and goes back to the track it has come from.
 ---
@@ -34,7 +35,8 @@ local Severity = require("lua.core.Utils.LogSeverity")
 ---track, and the locomotive goes back for the next one from there. A length which is not known is taken to fit.
 ---
 ---The shunting gives way to the trains: the route of a move is set only if no train needs any of its tracks soon
----(see `DispatcherTrain.findTrainNeedingTrack()`), and the target track is taken for the trains meanwhile (see `Objects:isShuntingTarget()`).
+---(see `DispatcherTrain.findTrainNeedingTrack()`), and the target track is held for it meanwhile (see `TrackHolds`), so that no other move goes there.
+---If the dispatcher releases it, the shunting stops (see `:onHoldReleased()`).
 ---
 ---The shunting may be tied to a train standing on the track of the cars or on the target track (see `train`), e.g. by a shunting program
 ---(see `ShuntingProgram`): the locomotive comes to that track from the end away from the front of the train, where its locomotive is, to take
@@ -288,10 +290,18 @@ function ShuntingTask:start(driver)
 	return true
 end
 
----Returns the track the shunting keeps for itself, so that no train is sent there: the track the cars are taken to, as long as it goes on.
----@return string?
-function ShuntingTask:getTarget()
-	return not self:isDone() and self.to or nil
+---Returns who the tracks are held for by this shunting: its locomotive, see `ShuntingJob:getHolder()`.
+---@return TrackHoldHolder, string
+function ShuntingTask:getHolder()
+	return TrackHoldHolder.SHUNTING, self.timetableID
+end
+
+---Stops the shunting, as the dispatcher has released the given track held for it, see `Objects:releaseTrackByHand()`.
+---@param trackID string The track.
+function ShuntingTask:onHoldReleased(trackID)
+	if not self:isDone() then
+		self:fail(Message("trackHold.releasedByDispatcher", {track = trackID}))
+	end
 end
 
 ---Returns whether a move arriving as given comes to the track of the train of the shunting from the end away from its front (see `trainEnd`),

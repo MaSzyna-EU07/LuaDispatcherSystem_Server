@@ -167,7 +167,7 @@ T.test("the whole train goes to the parking track with its timetable finished, g
 	local parking = assert(_Obj:getParking("TME2"))
 	-- Shunting, waiting for the signal, and no uncoupling.
 	assert(table.concat(commands, ",") == "loco:Shunt -2 0", table.concat(commands, ","))
-	assert(_Obj:isParkingTaken("TX") and not Parking.canTake(schematic, "TX", nil, nil), "taken by the parking")
+	assert(_Obj:getTrackHold("TX") and not Parking.canTake(schematic, "TX", nil, nil), "held for the parking")
 	wait(19)
 	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early")
 	wait(1)
@@ -503,6 +503,39 @@ T.test("a train which has come back to the platform before its route has been se
 	assert(_Obj:getParking("TME1") == nil and #commands == 0, table.concat(commands, ","))
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "no route set after it")
 	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("a parking track released by the dispatcher before the train has gone is replaced by another one, or the train stays at the platform", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	schematic.dispatcher.trains.TME2 = {}
+	schematic.index:getTrack("TA").parking = true
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
+	assert(plan.parkingTrack == "TA", plan.parkingTrack)
+	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 30), nextTimetable())
+	local parking = assert(_Obj:getParking("TME2"))
+	assert(_Obj:getTrackHold("TA").id == "TME2" and not _Obj:getTrackHold("TX"))
+	_Obj:releaseTrackByHand(track("TA"))
+	assert(parking.plan.parkingTrack == "TX" and _Obj:getTrackHold("TX") and not _Obj:getTrackHold("TA"), parking.plan.parkingTrack)
+	assert(parking.state == "out" and notifications[#notifications]:find("TX", 1, true), notifications[#notifications])
+	-- No other one: the train stays at the platform, and gets its next timetable there.
+	_Obj:releaseTrackByHand(track("TX"))
+	assert(parking.state == "done" or parking.state == "platform", parking.state)
+	wait(1)
+	assert(_Obj:getParking("TME2") == nil and not _Obj:getTrackHold("TX"))
+end)
+
+T.test("a parking track released by the dispatcher while the train goes there or stands there leaves the parking as it is", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	schematic.dispatcher.trains.TME2 = {}
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable())
+	local parking = assert(_Obj:getParking("TME2"))
+	wait(20)
+	assert(parking.current.routeSet)
+	_Obj:releaseTrackByHand(track("TX"))
+	assert(parking.state == "out" and parking.plan.parkingTrack == "TX" and not _Obj:getTrackHold("TX"))
+	assert(notifications[#notifications]:find("jedzie albo stoi", 1, true) or notifications[#notifications]:find("going there", 1, true), notifications[#notifications])
 end)
 
 T.finish()

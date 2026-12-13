@@ -6,6 +6,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.TrainCommands")
+local TrackHold = require("lua.core.TrackHold")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
 ---Shunting moves of a train, or of its locomotive, at a station, which the server sets the routes of itself, one move after another: the base
 ---of `RunAround` and `Parking`. Each move goes from a semaphore to a track (see `ShuntingMove`): its route is set as far as it can be, the rest
@@ -90,6 +92,26 @@ end
 ---@return string
 function ShuntingJob:getTrainID()
 	return self.timetableID
+end
+
+---Returns who the tracks are held for by these moves (see `TrackHolds`), and the routes found keep off the tracks held for others:
+---the train, by default.
+---@return TrackHoldHolder, string
+function ShuntingJob:getHolder()
+	return TrackHoldHolder.TRAIN, self:getTrainID()
+end
+
+---Returns the key of the holder of these moves, see `:getHolder()`, `TrackHold.getKey()`.
+---@return string
+function ShuntingJob:getHolderKey()
+	local holder, id = self:getHolder()
+	return TrackHold.getKey(holder, id)
+end
+
+---Releases the tracks held for these moves, see `:getHolder()`: once they have finished, or have been stopped.
+function ShuntingJob:releaseHolds()
+	local holder, id = self:getHolder()
+	_Obj.trackHolds:releaseAll(holder, id)
 end
 
 ---Executed once the whole route of the given move has been set.
@@ -472,6 +494,7 @@ function ShuntingJob:stop()
 		self:stopWatching(self.current)
 	end
 	self:releaseWay()
+	self:releaseHolds()
 	self.state = "done"
 end
 
@@ -521,7 +544,7 @@ function ShuntingJob:setRoute(move)
 	local startTile = move.start and self.schematic.index:getSemaphore(move.start)
 	local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
 	local electric = _Obj.trainTracker:isElectric(self:getTrainID()) == true
-	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric)
+	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric, self:getHolderKey())
 	if not route or not self:mayUseRoute(route) then
 		return
 	end
@@ -631,6 +654,16 @@ end
 ---@param move ShuntingMove The move.
 function ShuntingJob:setWay(move)
 	local way = assert(move.way)
+	-- No way over or onto a track held for another move.
+	local key = self:getHolderKey()
+	if TrackHold.isOthers(_Obj:getTrackHold(move.target), key) then
+		return
+	end
+	for i, trackID in ipairs(way.tracks) do
+		if TrackHold.isOthers(_Obj:getTrackHold(trackID), key) then
+			return
+		end
+	end
 	local allowed = self:mayUseWay(way, move.target)
 	if not allowed then
 		return

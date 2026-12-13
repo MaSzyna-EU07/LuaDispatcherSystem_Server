@@ -166,7 +166,7 @@ T.test("the moves are planned to the cars, with them pulled to the target track,
 	local function describe(step) return string.format("%s>%s%s", step.move.start, step.move.target, step.changeDirection and "<" or "") end
 	local plan = describe(task.steps[1]) .. " " .. describe(task.steps[2]) .. " " .. describe(task.steps[3])
 	assert(plan == "S_X>TA< S_A>T1< S_1E>TX", plan)
-	assert(_Obj:isShuntingTarget("T1") and not _Obj:isShuntingTarget("TA"), "the target track is taken for the trains")
+	assert(_Obj:getTrackHold("T1") and _Obj:getTrackHold("T1").id == "SM42-550" and not _Obj:getTrackHold("TA"), "the target track is held for the shunting")
 	assert(#timetables == 0, "the driver has the technical timetable already")
 end)
 
@@ -221,7 +221,7 @@ T.test("the locomotive takes the cars step by step: coupling, the move with them
 	assert(commands[5] == "ShuntVelocity 0 0" and #commands == 5, "no direction change: " .. table.concat(commands, ","))
 	go(task.steps[3].move, "TW2")
 	wait(1)
-	assert(_Obj.shuntingTasks["SM42-550"] == nil and not _Obj:isShuntingTarget("T1"), "done")
+	assert(_Obj.shuntingTasks["SM42-550"] == nil and not _Obj:getTrackHold("T1"), "done")
 	assert(notifications[#notifications]:find("wróciła na TX", 1, true) or notifications[#notifications]:find("back on TX", 1, true), notifications[#notifications])
 end)
 
@@ -666,7 +666,7 @@ T.test("a stopped shunting does nothing more", function()
 	setUp()
 	local task = assert(start())
 	_Obj:stopShunting(track("TA"))
-	assert(_Obj.shuntingTasks["SM42-550"] == nil and task:isDone() and not _Obj:isShuntingTarget("T1"))
+	assert(_Obj.shuntingTasks["SM42-550"] == nil and task:isDone() and not _Obj:getTrackHold("T1"))
 	commands = {}
 	wait(60)
 	assert(#commands == 0 and _Obj:assertGetSemaphore("S_X").speed == Speed.STOP)
@@ -788,6 +788,44 @@ T.test("cars which fit on no head track are taken in pieces, if the task allows:
 		task:fail(require("lua.core.Message")("shunting.directionUnknown"))
 		assert(notifications[#notifications]:find("3 z 7", 1, true) or notifications[#notifications]:find("3 of 7", 1, true), notifications[#notifications])
 	end)
+end)
+
+T.test("the target track held for the shunting keeps other moves off it, and released by the dispatcher, stops the shunting", function()
+	setUp()
+	local task = assert(start())
+	local PathMode = require("lua.core.Enums.PathMode")
+	local schematic = _Obj:assertGetSchematic("ST")
+	local function canGo(holder) return schematic:pathfind("TX", "T1", PathMode.SHUNT, false, nil, nil, nil, holder) ~= nil end
+	assert(not canGo("0:R1"), "a train keeps off it")
+	assert(canGo("1:SM42-550") and canGo(nil), "the shunting itself, and a route by hand, go there")
+	-- With the other way through T2 held too, nor over it.
+	_Obj.trackHolds:hold("T2", require("lua.core.Enums.TrackHoldHolder").DISPATCHER, "dyspozytor", require("lua.core.Enums.TrackHoldReason").DISPATCHER)
+	assert(schematic:pathfind("TX", "TA", PathMode.SHUNT, false, nil, nil, nil, nil), "by hand")
+	assert(not schematic:pathfind("TX", "TA", PathMode.SHUNT, false, nil, nil, nil, "0:R1"), "nor over it")
+	_Obj:releaseTrackByHand(track("T2"))
+	_Obj:releaseTrackByHand(track("T1"))
+	assert(task:isDone() and task.problem and not _Obj:getTrackHold("T1"))
+	wait(1)
+	assert(_Obj.shuntingTasks["SM42-550"] == nil)
+	assert(notifications[#notifications - 1]:find("T1", 1, true), table.concat(notifications, "|"))
+end)
+
+T.test("a track held by the dispatcher by hand is not the target of a shunting, until it is released", function()
+	setUp()
+	_Obj:holdTrackByHand(track("T1"))
+	assert(_Obj:getTrackHold("T1").holder == require("lua.core.Enums.TrackHoldHolder").DISPATCHER)
+	notifications = {}
+	start()
+	assert(_Obj.shuntingTasks["SM42-550"] == nil and notifications[1]:find("T1", 1, true), notifications[1])
+	_Obj:releaseTrackByHand(track("T1"))
+	assert(not _Obj:getTrackHold("T1") and start())
+	-- Held for another: not by hand.
+	notifications = {}
+	_Obj:holdTrackByHand(track("T1"))
+	assert(notifications[1]:find("już", 1, true) or notifications[1]:find("already", 1, true), notifications[1])
+	notifications = {}
+	_Obj:releaseTrackByHand(track("TA"))
+	assert(notifications[1]:find("nie jest", 1, true) or notifications[1]:find("not held", 1, true), notifications[1])
 end)
 
 T.finish()

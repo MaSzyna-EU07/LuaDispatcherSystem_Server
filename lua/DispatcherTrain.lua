@@ -13,6 +13,8 @@ local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.TrainCommands")
 local RunAround = require("lua.RunAround")
+local TrackHold = require("lua.core.TrackHold")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
 ---A train on the list of a dispatcher: its plan through the dispatcher's schematic and its progress.
 ---The dispatcher decides which trains it handles and when. This class knows how to dispatch a single train.
@@ -1399,6 +1401,12 @@ function DispatcherTrain:findRouteUpToLastSemaphore(resumeTile, tile)
 	return best:withoutLast()
 end
 
+---Returns the key of this train as the holder of the tracks the dispatcher holds (see `TrackHold`): its routes keep off the tracks held for others.
+---@return string
+function DispatcherTrain:getHolderKey()
+	return TrackHold.getKey(TrackHoldHolder.TRAIN, self.timetable.id)
+end
+
 ---Returns the route from the current step to the given tile, or `nil` if it cannot be set now.
 ---With `ignoreOccupied`, returns the best route, as if no track was occupied or reserved, or `nil` if there is none.
 ---@private
@@ -1411,13 +1419,13 @@ function DispatcherTrain:findRoute(resumeTile, tile, ignoreOccupied)
 		-- Part of the route has been set already, and the train may be on it. Its tracks are reserved or occupied by the train,
 		-- so the rest is found from the semaphore where that part ends. It may take another way than the first attempt.
 		local target = self.schematic:getPathTarget(tile.trackID, PathMode.TRAIN)
-		return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied, self:isElectric())
+		return target and self.schematic:pathfindTiles(resumeTile, target, PathMode.TRAIN, ignoreOccupied, self:isElectric(), self:getHolderKey())
 	end
 	-- The path is planned on free tracks only, so that free detours are preferred over waiting for an occupied track.
 	-- Prefer the semaphore in front of the train, and go backwards only where the train can change direction.
 	-- `:plan()` leaves no step without a track in a plan of more than one step.
 	local trackID = assert(self.steps[self.step].tile.trackID, string.format("Step %s of train %s has no track ID", self.step, self.timetable.id))
-	return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID), self:isElectric())
+	return self.schematic:pathfind(trackID, tile.trackID, PathMode.TRAIN, ignoreOccupied, self:getHead(), self:canReverseOn(trackID), self:isElectric(), self:getHolderKey())
 end
 
 ---Returns whether this train takes its power from the overhead line, so that its routes go only over electrified tracks
@@ -1715,7 +1723,7 @@ function DispatcherTrain:getPassingTrain(route)
 end
 
 ---Returns whether the track of the given tile is taken by something else than this train: occupied, reserved for another route,
----or the track cars are taken to by a shunting locomotive (see `Objects:isShuntingTarget()`).
+---or held by the dispatcher for another move, e.g. the track cars are taken to by a shunting locomotive (see `TrackHolds`).
 ---@private
 ---@param tile Tile The tile of the track.
 ---@return boolean
@@ -1724,7 +1732,7 @@ function DispatcherTrain:isTrackTaken(tile)
 	if not track then
 		return false
 	end
-	if track.reserved or _Obj:isShuntingTarget(track.id) then
+	if track.reserved or TrackHold.isOthers(_Obj:getTrackHold(tile.trackID), self:getHolderKey()) then
 		return true
 	end
 	if not track.occupied then

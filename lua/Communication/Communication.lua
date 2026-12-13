@@ -5,6 +5,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local SemaphoreType = require("lua.core.Enums.SemaphoreType")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
+local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local Protocol = require("lua.core.Protocol")
 local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
@@ -205,6 +207,26 @@ local COM_COMMANDS = {
 				return
 			end
 			_Obj:startShunting(track, from, to, passenger, count, {fill = fill, pieces = pieces})
+		end
+	},
+	tz = {
+		description = "Holds a track by hand, without a route: no train or shunting goes over it or stops on it until it is released (`tzx`).",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track.
+		execute = function(com, track)
+			_Obj:holdTrackByHand(track)
+		end
+	},
+	tzx = {
+		description = "Releases the hold of a track, by hand or for a move, e.g. the target track of a shunting, which then stops.",
+		parameters = {
+			{name = "track", type = "track"}
+		},
+		---@param track Track The track.
+		execute = function(com, track)
+			_Obj:releaseTrackByHand(track)
 		end
 	},
 	mnx = {
@@ -877,6 +899,15 @@ end
 ---@param closed boolean Whether the track is closed.
 function Communication:setBlockadeClosed(id, closed)
 	self:sendMessage(Protocol.Op.SET_BLOCKADE_CLOSED, {self:getID("blockades", id), {Protocol.encodeFlag(closed)}})
+end
+
+---Sends the hold of a track by the dispatcher (see `TrackHold`), or that it has been released.
+---@param id string The track ID.
+---@param hold TrackHold? The hold, or `nil` once it has been released.
+function Communication:setTrackHold(id, hold)
+	local holder = hold and Protocol.encodeEnum(TrackHoldHolder, hold.holder)
+	local reason = hold and Protocol.encodeEnum(TrackHoldReason, hold.reason)
+	self:sendMessage(Protocol.Op.SET_TRACK_HOLD, {self:getID("tracks", id), {Protocol.encodeOptionalEnum(holder)}, hold and hold.id or "", {Protocol.encodeOptionalEnum(reason)}})
 end
 
 function Communication:setTrackReservation(id, semaphoreID)

@@ -129,6 +129,12 @@ test("mnpp p", E)
 test("mnpg 3 Rem 1", {{"startShuntingProgram", "Rem 1", 3}})
 test("mnpg x P1", E)
 test("mnr", {{"reloadShunting"}})
+-- tz, tzx: the hold of a track by hand
+_Obj.holdTrackByHand = function(_, track) record("holdTrackByHand", track.id) end
+_Obj.releaseTrackByHand = function(_, track) record("releaseTrackByHand", track.id) end
+test("tz T1", {{"holdTrackByHand", "T1"}})
+test("tzx T1", {{"releaseTrackByHand", "T1"}})
+test("tz", E)
 -- mn: all the cars, a number of them, or as many as fit, and in pieces
 _Obj.startShunting = function(_, track, from, to, passenger, count, options) record("startShunting", passenger, count, options.fill, options.pieces) end
 test("mn T1 T1 T1", {{"startShunting", false, nil, false, false}})

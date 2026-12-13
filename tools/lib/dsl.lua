@@ -34,6 +34,7 @@ local PARAMETERS = {
 	[Op.SET_TRAIN_STATUS] = {"id:timetable", "text", "byte", "byte", "text", "time", "time"},
 	[Op.SET_SHUNTING_PROGRAM] = {"text", "text", "byte", "byte", "byte", "byte", "byte", "text", "time", "time"},
 	[Op.SET_SHUNTING_TASKS] = {"text", "text"},
+	[Op.SET_TRACK_HOLD] = {"id:track", "byte", "text", "byte"},
 	[Op.SIM_EVENT] = {"id:event", "id:vehicle", "byte"},
 	[Op.SCENERY_SCRIPT_RESUMED] = {},
 	[Op.CLIENT_COMMAND] = {"text"},

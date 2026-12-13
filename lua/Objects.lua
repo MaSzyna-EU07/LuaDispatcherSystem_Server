@@ -20,6 +20,9 @@ local ReturnTimetables = require("lua.ReturnTimetables")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 local WrongWayTrains = require("lua.WrongWayTrains")
+local TrackHolds = require("lua.TrackHolds")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
+local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 
 ---@class Objects : ObjectsBase
 ---@overload fun(): Objects
@@ -57,6 +60,8 @@ function Objects:new()
 	self.returnTimetables = ReturnTimetables()
 	---The timetables of the project and the circulations of the trains, known ahead, see `Circulations`.
 	self.circulations = Circulations()
+	---The tracks the dispatcher holds without a route, see `TrackHolds`.
+	self.trackHolds = TrackHolds()
 end
 
 ---Registers the devices drawn on the given schematic (see `SchematicIndex`): its tracks and switches, if they are not registered yet,
@@ -458,12 +463,18 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
+	local held = self.trackHolds:getOthers(to, TrackHoldHolder.SHUNTING, start.locomotive)
+	if held then
+		return nil, Message("shunting.trackHeld", {track = to, holder = TrackHolds.describe(held)})
+	end
 	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple, train, options)
 	local started, reason = task:start(start.driver)
 	if not started then
 		return nil, reason
 	end
 	self.shuntingTasks[start.locomotive] = task
+	-- The target track, until the task has finished: no other move goes there meanwhile.
+	self.trackHolds:hold(to, TrackHoldHolder.SHUNTING, start.locomotive, TrackHoldReason.SHUNTING_TARGET)
 	return task
 end
 
@@ -560,17 +571,53 @@ function Objects:getShuntingHold(timetableID)
 	return program and program.locomotive
 end
 
----Returns whether the given track is the one a shunting locomotive takes cars to, so that no train is sent there meanwhile
----(see `ShuntingTask:getTarget()`).
+---Returns the hold of the given track by the dispatcher, if it is held, see `TrackHolds`.
 ---@param trackID string The track.
----@return boolean
-function Objects:isShuntingTarget(trackID)
-	for locomotive, task in pairs(self.shuntingTasks) do
-		if task:getTarget() == trackID then
-			return true
+---@return TrackHold?
+function Objects:getTrackHold(trackID)
+	return self.trackHolds:get(trackID)
+end
+
+---Holds the given track by hand, so that no move takes it until the dispatcher releases it (see `TrackHolds`). Problems are reported to the client.
+---@param track Track The track.
+function Objects:holdTrackByHand(track)
+	local held, other = self.trackHolds:hold(track.id, TrackHoldHolder.DISPATCHER, TrackHolds.DISPATCHER_ID, TrackHoldReason.DISPATCHER)
+	if not held then
+		_Com:notify(Message("trackHold.alreadyHeld", {track = track.id, holder = TrackHolds.describe(assert(other))}), NotificationColor.ORANGE)
+		return
+	end
+	_Com:notify(Message("trackHold.held", {track = track.id}), NotificationColor.GREEN)
+end
+
+---Releases the hold of the given track by hand, whoever it is for, and stops its holder: the shunting fails, which pauses its program,
+---and the parking takes another parking track, or the train stays at the platform (see `Parking:onHoldReleased()`). Problems are reported
+---to the client.
+---@param track Track The track.
+function Objects:releaseTrackByHand(track)
+	local hold = self.trackHolds:releaseByHand(track.id)
+	if not hold then
+		_Com:notify(Message("trackHold.notHeld", {track = track.id}), NotificationColor.ORANGE)
+		return
+	end
+	_Com:notify(Message("trackHold.released", {track = track.id, holder = TrackHolds.describe(hold)}), NotificationColor.ORANGE)
+	if hold.holder == TrackHoldHolder.SHUNTING then
+		local task = self.shuntingTasks[hold.id]
+		if task then
+			task:onHoldReleased(track.id)
+		end
+	elseif hold.holder == TrackHoldHolder.PARKING then
+		local parking = self.parkings[hold.id]
+		if parking then
+			parking:onHoldReleased(track.id)
 		end
 	end
-	return false
+end
+
+---Forgets the given job which has finished: its holds are released, see `ShuntingJob:releaseHolds()`.
+---@private
+---@param job ShuntingJob The job.
+function Objects:forgetJob(job)
+	job:releaseHolds()
 end
 
 ---Advances the shunting in progress, and forgets the finished one.
@@ -580,6 +627,7 @@ function Objects:updateShuntingTasks()
 		task:update()
 		if task:isDone() then
 			self.shuntingTasks[locomotive] = nil
+			self:forgetJob(task)
 		end
 	end
 end
@@ -607,18 +655,6 @@ function Objects:getParking(timetableID)
 	return self.parkings[timetableID]
 end
 
----Returns whether the given parking track is taken by a parking in progress, see `Parking.canTake()`.
----@param trackID string The track.
----@return boolean
-function Objects:isParkingTaken(trackID)
-	for timetableID, parking in pairs(self.parkings) do
-		if parking:getParkingTrack() == trackID then
-			return true
-		end
-	end
-	return false
-end
-
 ---Starts parking the train standing on the given track with the given plan, see `Parking.findPlan()`.
 ---@param track Track The track the train stands on.
 ---@param timetableID string The timetable ID of the train: of its next timetable, given to it on the parking track.
@@ -632,6 +668,7 @@ function Objects:startParking(track, timetableID, plan, backAt, timetable)
 	end
 	local parking = Parking(schematic, track.id, timetableID, plan, backAt, timetable)
 	self.parkings[timetableID] = parking
+	parking:holdParkingTrack()
 	parking:start()
 end
 
@@ -649,6 +686,7 @@ function Objects:startParked(parkingTrack, timetableID, platformTrack, departure
 	end
 	local parking = Parking(schematic, platformTrack, timetableID, {parkingTrack = parkingTrack.id})
 	self.parkings[timetableID] = parking
+	parking:holdParkingTrack()
 	parking:startParked(departure)
 	return true
 end
@@ -662,6 +700,7 @@ function Objects:updateParkings()
 		parking:update()
 		if parking:isDone() then
 			self.parkings[timetableID] = nil
+			self:forgetJob(parking)
 			-- The plan of the train was made before: it is made again for the train standing back at the platform.
 			parking.schematic.dispatcher:removeTrain(timetableID)
 			if parking.runAroundNeeded then
@@ -678,6 +717,7 @@ function Objects:updateRunArounds()
 		runAround:update()
 		if runAround:isDone() then
 			self.runArounds[timetableID] = nil
+			self:forgetJob(runAround)
 			-- The plan of the train was made for it arriving, possibly without a way out: it can leave through the exit it came from now.
 			-- The dispatcher makes a new plan for it standing on the track, in its next tick.
 			runAround.schematic.dispatcher:removeTrain(timetableID)

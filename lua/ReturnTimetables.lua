@@ -218,7 +218,7 @@ function ReturnTimetables:issue(timetable)
 	-- It goes there with its timetable finished, and gets the next one there; the run-around, if needed, is done back at the platform.
 	local parking = self:planParking(timetable, next, track, runAround)
 	if parking then
-		_Obj:startParking(track, number, parking.plan, parking.backAt, {data = next.data, start = start, driver = driver, previousID = id, circulation = next.circulation})
+		_Obj:startParking(track, number, parking.plan, parking.backAt, {data = next.data, start = start, driver = driver, previousID = id, circulation = next.circulation, carrier = next.carrier})
 		return
 	end
 	local sent, reason = TrainCommands.giveTimetable(track, number, next.data, start, driver)
