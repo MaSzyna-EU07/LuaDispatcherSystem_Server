@@ -1096,6 +1096,8 @@ end
 ---Looks for the direction of the given train, which is within one track, by the isolated circuits past the ends of its consist
 ---(see `API:vehicleGetNextIsolated()`): the circuit past its rear end is the track it has come from, and the circuit past its front end
 ---the track it goes to, from which the track it has come from is the next one past the other end of its track. Either is enough.
+---A circuit further than the next track, past the tracks between which have no isolated circuit in the scenery, stands for the next track
+---towards it (see `:findNeighborTowards()`), if that is found through the switches as they are set now; otherwise the circuit itself is taken.
 ---A train going to the circuit past its front end, from the end of a track with nothing past it (e.g. a buffer stop), has no track it has come
 ---from, so its front is not set, but it can go one way only. If neither circuit is a track of the server, the client is told once that
 ---the direction of the train is not known.
@@ -1110,11 +1112,12 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
 	local first, last = consist[1], consist[#consist]
 	-- The ends of the consist: the end of the first vehicle facing the front of the train, and of the last one facing its rear.
 	local behind = _Obj:getTrack(_API:vehicleGetNextIsolated(last.vehicle, last.reversed and 0 or 1))
-	local from = behind and behind ~= track and behind.id or nil
+	local from = behind and behind ~= track and (self:findNeighborTowards(track.id, behind.id) or behind.id) or nil
 	local ahead = nil
 	if not from then
 		ahead = _Obj:getTrack(_API:vehicleGetNextIsolated(first.vehicle, first.reversed and 1 or 0))
-		local entry = ahead and ahead ~= track and self:findBoundary(ahead.id, track.id)
+		local next = ahead and ahead ~= track and self:findNeighborTowards(track.id, ahead.id)
+		local entry = next and self:findBoundary(next, track.id)
 		if entry then
 			-- Through the track, from the end the train goes to, to the next track past its other end.
 			local follower = TrackFollower(entry.tile, entry.dir)
@@ -1136,6 +1139,33 @@ function TrainTracker:inferDirectionByIsolated(timetableID, consist, track)
 		local message = Message("tracker.directionUnknown", {train = timetableID})
 		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
 	end
+end
+
+---Returns the track next to the given one which leads to the given track further on, through the switches as they are set now, e.g. to
+---the isolated circuit past an end of a train, beyond the tracks which have no isolated circuit in the scenery and are not seen. Returns
+---the given track itself if it is next to the given one, or `nil` if it is not reached.
+---@private
+---@param trackID string The track.
+---@param targetID string The track further on.
+---@return string?
+function TrainTracker:findNeighborTowards(trackID, targetID)
+	if self:findBoundary(targetID, trackID) then
+		return targetID
+	end
+	for i, neighborID in ipairs(_MapIndex:getTrackNeighbors(trackID)) do
+		local boundary = self:findBoundary(trackID, neighborID)
+		if boundary then
+			local reached = false
+			self:followTracks(boundary.tile, boundary.dir, {[trackID] = true}, function(track)
+				reached = track.id == targetID
+				return not reached
+			end)
+			if reached then
+				return neighborID
+			end
+		end
+	end
+	return nil
 end
 
 ---Turns the front of the given train around, after its driver has changed the cab for the train to go the other way: the front is on the track

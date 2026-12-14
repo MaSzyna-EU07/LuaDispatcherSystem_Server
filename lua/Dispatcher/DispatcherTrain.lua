@@ -827,7 +827,8 @@ function DispatcherTrain:getExitTile(tile)
 	-- another track of that station is tried, and then only the schematic of that station.
 	-- A train coming from an exit is checked with the routing info, while a train standing on the schematic is checked with its tile.
 	local start = {tile = tile, head = self:getHeadOnTile(tile), canReverse = self:canReverseOn(tile.trackID)}
-	local path, reached, preferred, skipped = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true)
+	local before = tile.warpID and TrainWays.getSchematicsBefore(timetable, self.schematic, tile.warpID) or nil
+	local path, reached, preferred, skipped = TrainWays.getMapPath(timetable, self.schematic, tile.warpID, start, true, before)
 	if path and #path == 1 and not path[1].exitOut then
 		-- The stations it has still to go through elsewhere cannot be reached, so its way ends here.
 		return nil, true, false
@@ -848,7 +849,12 @@ function DispatcherTrain:getExitTile(tile)
 		end
 	end
 	if not path then
-		_Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
+		if self:wouldGoOnReversed(tile) then
+			-- It stands the wrong way, e.g. with its locomotive at the front, which cannot lead it back: see `:plan()`.
+			_Log.write(string.format("Train %s has no way from %s to %s the way it stands, only the other way", timetable.id, self.schematic.shortcut, target.schematic.shortcut), Severity.INFO)
+		else
+			_Log.write(string.format("Could not find path from %s to %s, aborting", self.schematic.shortcut, target.schematic.shortcut), Severity.ERROR)
+		end
 		return nil, nil, false
 	end
 	local exitOut = assert(path[1].exitOut)

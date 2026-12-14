@@ -166,6 +166,11 @@ T.test("a vehicle alone within one track is told its direction by its cab and th
 	enter("A", loco)
 	enter("B", loco)
 	assert(head("SM42") == "B - -", head("SM42"))
+	-- On C, with the circuit past the rear end on A: B between has no isolated circuit in the scenery, so it is the track it has come from.
+	reset()
+	enter("C", loco)
+	_MapIndex.getTrackNeighbors = function(_, id) return ({A = {"B"}, B = {"A", "C"}, C = {"B"}})[id] end
+	assert(head("SM42") == "C 7 3", head("SM42"))
 	_API, _Obj.getTrack, _MapIndex = api, getTrack, mapIndex
 	for _, track in pairs(trackObjects) do track.vehicles = {} end
 end)
