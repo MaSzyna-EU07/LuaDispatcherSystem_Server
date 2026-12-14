@@ -54,6 +54,7 @@ _Obj = {
 		cabChanges = {},
 		startCabChange = TrainTracker.startCabChange,
 		getCabChangeTime = TrainTracker.getCabChangeTime,
+		isPrepared = function() return false end,
 		getCabChangeLeft = TrainTracker.getCabChangeLeft,
 		hasStood = function() return true end,
 		reverseHead = function()

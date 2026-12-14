@@ -30,7 +30,8 @@ end
 ---A dispatcher leads a train standing on its schematic itself, see `DispatcherTrain:changeCabIfNeeded()`. The driver gets `Change_direction`
 ---if a driver's cab leads the train the other way (see `TrainTracker:canReverse()`), and the train tracker turns the front of the train around
 ---when it sees the driver in the other cab, or once the driver has had the time (see `TrainTracker:getCabChangeLeft()`, also for the cab
----changes of the dispatchers, which end here too). A train which no driver's cab leads the other way, standing on a track of a station,
+---changes of the dispatchers, which end here too). A train placed at the start of its circulation changes the cab at once, and the client
+---is not told (see `TrainTracker:setPrepared()`). A train which no driver's cab leads the other way, standing on a track of a station,
 ---gets its locomotive run around it by the dispatcher of the station once it leads the train. Otherwise the client is told. Each train is checked once for each place of its front, and
 ---not while its driver changes the cab. Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
 function WrongWayTrains:update()
@@ -75,6 +76,11 @@ function WrongWayTrains:turnIfStandingTheWrongWay(timetable, head)
 	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, timetable.id)
 	if sent then
 		_Obj.trainTracker:startCabChange(timetable.id)
+	end
+	if sent and _Obj.trainTracker:isPrepared(timetable.id) then
+		-- Placed at the start of its circulation, see `TrainTracker:setPrepared()`: its crew sits in the right cab at once, which is no news.
+		_Log.write(string.format("Train %s, placed at the start of its circulation, stands the wrong way: its driver changes the cab at once", timetable.id), Severity.INFO)
+		return
 	end
 	local message = sent and Message("train.wrongWayCabChange", {train = timetable.id})
 		or Message("train.wrongWayCannotTell", {train = timetable.id, problem = problem})

@@ -439,6 +439,10 @@ function Circulations:startCirculation(circulation, state, times)
 	-- until the train is back at the platform.
 	local platform = self:getStartPlatform(id, track, data)
 	local given, problem = TrainCommands.giveTimetable(track, number, data, start, driver, platform ~= nil)
+	if given and state.spawned then
+		-- Placed by the server just now: its crew has prepared it, and changes the cab at once if it stands the wrong way.
+		_Obj.trainTracker:setPrepared(number)
+	end
 	local message = given and Message("circulations.started", {circulation = id, train = number, time = start:str()})
 		or Message("circulations.problem", {circulation = id, problem = Message("command.timetableNotGiven", {train = number, problem = problem})})
 	_Com:notify(message, given and NotificationColor.GREEN or NotificationColor.RED)

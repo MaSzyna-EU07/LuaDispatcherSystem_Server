@@ -165,6 +165,11 @@ T.test("a circulation on a track starts once its train is there, its trainset pu
 	circulations:update()
 	assert(#given == 1 and _Obj:getTimetable("R1") and _Obj:getTimetable("R1").stations[1].departure == Time.hm(9, 40))
 	assert(notifications[#notifications] == "Circulation C1 starts with R1 at 09:40", tostring(notifications[#notifications]))
+	-- Its crew has prepared it: its driver changes the cab at once, if it stands the wrong way.
+	assert(_Obj.trainTracker:isPrepared("R1"))
+	-- Not after it has moved.
+	_Obj.trainTracker.frontEntered.R1 = {TD = 1}
+	assert(not _Obj.trainTracker:isPrepared("R1"))
 end)
 
 T.test("a disabled circulation is as if it was not there: not checked, its trainset not put on the tracks, and no timetables given", function()
@@ -211,6 +216,7 @@ T.test("a circulation starting when the session runs starts from the timetable g
 	putTrain("TD")
 	circulations:update()
 	assert(_Obj:getTimetable("R2") and _Obj:getTimetable("R1") == nil)
+	assert(not _Obj.trainTracker:isPrepared("R2"), "a train the server has not placed: its crew may have to go to the other cab")
 end)
 
 T.test("a circulation starting through an end of the scenery is planned to come in there", function()

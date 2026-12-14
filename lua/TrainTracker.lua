@@ -117,9 +117,13 @@ function TrainTracker:new()
 	---@type table<string, string>
 	self.towards = {}
 	---The cab change the driver of each train is making for the train to go the other way, keyed by the timetable ID: when it has started,
-	---as `_Ticks`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
-	---@type table<string, {since: integer, delay: number, track: string?, from: string?}>
+	---as `_Ticks`, how many seconds it takes, the front of the train then, and whether the train is prepared (see `:startCabChange()`).
+	---@type table<string, {since: integer, delay: number, track: string?, from: string?, prepared: boolean}>
 	self.cabChanges = {}
+	---The trains placed at the start of their circulation, keyed by the timetable ID: their crew has prepared them before, so that their driver
+	---changes the cab at once until the train moves, see `:setPrepared()`.
+	---@type table<string, true>
+	self.prepared = {}
 	---Since when the driver's vehicle of each train has been seen standing, and when it has been asked last, as `_Ticks`, keyed by
 	---the timetable ID, see `:hasStood()`.
 	---@type table<string, {since: integer, askedAt: integer}>
@@ -964,21 +968,40 @@ function TrainTracker:getCabChangeTime(timetableID)
 	return self:changesCabWithinVehicle(timetableID) and CAB_CHANGE_TIME or CAB_CHANGE_TIME_OTHER_VEHICLE
 end
 
+---Notes that the given train has been placed at the start of its circulation, with its timetable given (see `Circulations:startCirculation()`):
+---its crew has prepared it before, so that if it stands the wrong way, its driver changes the cab at once, until it moves (see `:isPrepared()`):
+---the cab change ends as soon as the tracker sees the driver in the other cab (see `:getCabChangeLeft()`).
+---The simulator places the trainset with the direction of its speed, which the server cannot tell before, as it does not know the geometry of the tracks.
+---@param timetableID string The timetable ID of the train.
+function TrainTracker:setPrepared(timetableID)
+	self.prepared[timetableID] = true
+end
+
+---Returns whether the given train has been placed at the start of its circulation (see `:setPrepared()`), and has not moved since
+---(see `:hasMoved()`).
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function TrainTracker:isPrepared(timetableID)
+	return self.prepared[timetableID] == true and not self:hasMoved(timetableID)
+end
+
 ---Notes that the driver of the given train has been told to change the cab (`Change_direction`), for the train to go the other way.
----Returns how many seconds it takes, see `:getCabChangeTime()`. Until then, the train is not told to change the cab again (see `:getCabChangeLeft()`).
+---Returns how many seconds it takes at most, see `:getCabChangeTime()`. Until then, the train is not told to change the cab again (see `:getCabChangeLeft()`).
 ---@param timetableID string The timetable ID of the train.
 ---@return integer
 function TrainTracker:startCabChange(timetableID)
 	local delay = self:getCabChangeTime(timetableID)
 	local head = self:getHead(timetableID)
-	self.cabChanges[timetableID] = {since = _Ticks, delay = delay, track = head and head.track, from = head and head.from}
+	self.cabChanges[timetableID] = {since = _Ticks, delay = delay, track = head and head.track, from = head and head.from, prepared = self:isPrepared(timetableID)}
 	return delay
 end
 
 ---Returns how many seconds the driver of the given train still takes to change the cab (see `:startCabChange()`), or `nil` if the train
 ---makes no cab change. When the time is over, the cab change is done: the tracker turns the front of the train around when it sees the driver
 ---in the cab at the other end (see `:hasTurnedAround()`), and if it has not by then, e.g. as the cab the driver sits in is not told,
----the front is turned around here (see `:reverseHead()`).
+---the front is turned around here (see `:reverseHead()`). The cab change of a prepared train (see `:setPrepared()`) ends as soon as the tracker
+---has turned its front around: its front is never turned around by the time before the driver is seen in the other cab, as it would be
+---turned around again then.
 ---@param timetableID string The timetable ID of the train.
 ---@return integer?
 function TrainTracker:getCabChangeLeft(timetableID)
@@ -986,13 +1009,14 @@ function TrainTracker:getCabChangeLeft(timetableID)
 	if not change then
 		return nil
 	end
+	local head = self:getHead(timetableID)
+	local turned = head ~= nil and (head.track ~= change.track or head.from ~= change.from)
 	local left = change.since + change.delay - _Ticks
-	if left > 0 then
+	if left > 0 and not (change.prepared and turned) then
 		return left
 	end
 	self.cabChanges[timetableID] = nil
-	local head = self:getHead(timetableID)
-	if head and head.track == change.track and head.from == change.from then
+	if head and not turned then
 		self:reverseHead(timetableID)
 	end
 	_Log.write(string.format("Train %s has changed its cab, it goes the other way now", timetableID), Severity.INFO)
@@ -1307,6 +1331,7 @@ function TrainTracker:forgetTrain(timetableID)
 	-- A cab change still under way would turn the front found anew around, see `:getCabChangeLeft()`.
 	self.cabChanges[timetableID] = nil
 	self.standing[timetableID] = nil
+	self.prepared[timetableID] = nil
 end
 
 ---Returns whether the given train has stood for the given number of seconds: the vehicle of its driver, on the given track or else where

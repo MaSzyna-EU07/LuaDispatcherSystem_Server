@@ -105,6 +105,25 @@ T.test("a train standing the wrong way without a cab to lead it the other way is
 	assert(notifications[#notifications]:find("no driver's cab leads it the other way", 1, true), notifications[#notifications])
 end)
 
+T.test("a train placed at the start of its circulation, standing the wrong way, changes the cab at once, without telling the client", function()
+	_Obj.wrongWayTrains.checked["TMS1"] = nil
+	_Obj.trainTracker.cabChanges["TMS1"] = nil
+	_Obj.trainTracker:setPrepared("TMS1")
+	local count, sent = #notifications, #commands
+	_Obj.wrongWayTrains:update()
+	assert(#commands == sent + 1 and commands[#commands] == "l:Change_direction", table.concat(commands, ","))
+	assert(#notifications == count, tostring(notifications[#notifications]))
+	-- Not over by the time: only once the tracker sees the driver in the other cab, as the front would be turned around twice otherwise.
+	assert((_Obj.trainTracker:getCabChangeLeft("TMS1") or 0) > 5, "changing the cab")
+	local head = _Obj.trainTracker.heads["TMS1"]
+	local from = head.from
+	head.from = "L1"
+	assert(_Obj.trainTracker:getCabChangeLeft("TMS1") == nil and _Obj.trainTracker.heads["TMS1"].from == "L1", "over, the front not turned around again")
+	head.from = from
+	_Obj.trainTracker.prepared["TMS1"] = nil
+	table.remove(commands)
+end)
+
 T.test("a train standing the wrong way without a cab to lead it the other way on a track of a station is left to the dispatcher there", function()
 	-- Its locomotive is run around it there, see `DispatcherTrain:changeCabIfNeeded()`.
 	_Obj.wrongWayTrains.checked["TMS1"] = nil
