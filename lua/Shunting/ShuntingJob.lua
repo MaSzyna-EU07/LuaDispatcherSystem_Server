@@ -35,14 +35,18 @@ ShuntingJob.STANDING = "runAround.standing"
 ---How many seconds the train may go on along a move without entering or leaving a track of its route, or else the client is told,
 ---see `:checkSetOff()`. Longer than `SET_OFF_LIMIT`, as a slow train may go over a long track for a while.
 ShuntingJob.STANDING_LIMIT = 300
+---How many seconds a move may wait for a driver of another train behind a semaphore before the client is told, see `:waitsForDriverBehind()`.
+ShuntingJob.BEHIND_LIMIT = 600
 
 ---A shunting move: the semaphore its route starts on (`start`), or the way without a semaphore it goes (`way`), the track it goes to (`target`),
 ---the tracks of the dispatched part of its route (`tracks`), the ones of them which have been occupied since (`passed`), whether the whole route
 ---has been set (`routeSet`), and whether the train has cleared it (`done`). Also when the first part of its route has been set (`routeSetAt`),
 ---whether the train has entered it since (`setOff`), and whether the client has been told that it has not (`setOffTold`); when the train
 ---has last gone on (`progressAt`: a part of its route set, a track of it entered or left), how many of the tracks it has passed are free
----(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`.
----@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?}
+---(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`. While it waits
+---for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`): the name of that train (`behind`), since when
+---(`behindSince`), and whether the client has been told (`behindTold`).
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, behind: string?, behindSince: integer?, behindTold: boolean?}
 
 ---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
 ---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
@@ -560,7 +564,7 @@ function ShuntingJob:setRoute(move)
 	local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
 	local electric = _Obj.trainTracker:isElectric(self:getTrainID()) == true
 	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric, self:getHolderKey())
-	if not route or not self:mayUseRoute(route, move.target) then
+	if not route or self:waitsForDriverBehind(move, startTile) or not self:mayUseRoute(route, move.target) then
 		return
 	end
 	local zoneSet = self:setZoneSwitches(assert(startTile))
@@ -584,6 +588,85 @@ function ShuntingJob:setRoute(move)
 		-- Continue from the semaphore where the dispatched part ends.
 		move.start = route.itineraries[dispatched + 1].semaphore
 	end
+end
+
+---Adds the tracks behind the given semaphore tile, from where a driver reaches it without another semaphore, to the given set: going back from it
+---through a switch zone (see `ShuntingJob.isZone()`) in all directions of its switches, the tracks of the zone and the ones it leads to, e.g.
+---Iz100, 101 and 102 behind Tm11 at Rembertów. Nothing is added if the semaphore has no zone behind it.
+---@param startTile Tile The semaphore tile.
+---@param tracks table<string, true> The set.
+function ShuntingJob.addTracksBehind(startTile, tracks)
+	local dir = _Dir.invertDir(assert(startTile:getSemaphoreDirection()))
+	local first = startTile:getNeighbor(dir)
+	if not first or not ShuntingJob.isZone(startTile.schematic, first.trackID) then
+		return
+	end
+	local visited = {}
+	local function follow(tile, inDir, depth)
+		if visited[tile] then
+			return
+		end
+		visited[tile] = true
+		if tile.trackID then
+			tracks[tile.trackID] = true
+		end
+		if depth >= ZONE_LIMIT or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
+			return
+		end
+		for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(inDir))) do
+			local neighbor = tile:getNeighbor(nextDir)
+			if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
+				follow(neighbor, nextDir, depth + 1)
+			end
+		end
+	end
+	follow(first, dir, 0)
+end
+
+---Returns whether the given name of a driver's train, as the simulator gives it, is of a train this job moves or works with, see
+---`:waitsForDriverBehind()`: its own.
+---@protected
+---@param name string The name, in lower case.
+---@return boolean
+function ShuntingJob:isOwnDriver(name)
+	return name == self:getTrainID():lower()
+end
+
+---Returns whether the given move must wait for a driver of another train, e.g. another shunting locomotive, standing behind a semaphore
+---with a switch zone behind it, as both would go on its signal: the AI drivers in shunting go on any shunting signal in front of them, not
+---only on the one set for them. So a route does not start from such a semaphore (the given one) while another driver is behind it, and no
+---move goes to a track behind such a semaphore, while another driver is behind it, e.g. into Rembertów 101 while another locomotive waits on 102
+---to leave through Tm11. The log is told once which driver it waits for, and the client once it has waited for `BEHIND_LIMIT`.
+---@protected
+---@param move ShuntingMove The move.
+---@param startTile Tile? The semaphore tile its route starts on, if it has one.
+---@return boolean
+function ShuntingJob:waitsForDriverBehind(move, startTile)
+	local tracks = {}
+	if startTile then
+		ShuntingJob.addTracksBehind(startTile, tracks)
+	end
+	for i, exit in ipairs(ShuntingJob.getZoneExits(self.schematic, move.target)) do
+		ShuntingJob.addTracksBehind(exit.tile, tracks)
+	end
+	for i, trackID in ipairs(_Utils.tableGetSortedKeys(tracks)) do
+		local track = _Obj:getTrack(trackID)
+		for j, vehicle in ipairs(track and track:getVehicles() or {}) do
+			local name = _API:trainGetName(vehicle)
+			if name and not self:isOwnDriver(name:lower()) then
+				if move.behind ~= name then
+					move.behind, move.behindSince, move.behindTold = name, _Ticks, false
+					self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}))
+				elseif not move.behindTold and _Ticks - move.behindSince >= ShuntingJob.BEHIND_LIMIT then
+					move.behindTold = true
+					self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}), NotificationColor.ORANGE)
+				end
+				return true
+			end
+		end
+	end
+	move.behind = nil
+	return false
 end
 
 ---Finds the way from a track the train is on back to the given semaphore tile through a switch zone (see `ShuntingJob.isZone()`), and adds
@@ -683,6 +766,9 @@ function ShuntingJob:setWay(move)
 		if TrackHold.isOthers(_Obj:getTrackHold(trackID), key) then
 			return
 		end
+	end
+	if self:waitsForDriverBehind(move, nil) then
+		return
 	end
 	local allowed = self:mayUseWay(way, move.target)
 	if not allowed then

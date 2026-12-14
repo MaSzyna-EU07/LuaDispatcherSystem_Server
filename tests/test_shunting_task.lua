@@ -27,6 +27,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 _MapIndex = require("lua.core.MapIndex")()
 
 -- The station of `test_run_around.lua`: the track T1 between the switches W1 and W2, T2 next to it, and the stubs TA and TX behind them.
@@ -547,6 +548,40 @@ T.test("the switches of the zone are not set while it is a part of another route
 	track("TZ").reserved = false
 	wait(1)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and w3.state == toTX)
+end)
+
+T.test("no route starts from a semaphore with a switch zone behind it while the driver of another train is behind it, as it would go too", function()
+	setUp(nil, true)
+	-- Another shunting locomotive on TY, which is left through TZ to S_X too, as at Rembertów 101 and 102 to Tm11.
+	local other = {scenery = "ST44-1201", timetable = "st44-1201"}
+	enter("TY", other)
+	local task = assert(start(), notifications[1])
+	wait(80)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP and task.steps[1].move.behind == "st44-1201", "waits for it")
+	assert(#notifications == 1, notifications[#notifications])
+	wait(ShuntingJob.BEHIND_LIMIT)
+	assert(#notifications == 2 and (notifications[2]:find("st44-1201", 1, true)) and notifications[2]:find("TY", 1, true), notifications[#notifications])
+	free("TY")
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and task.steps[1].move.behind == nil)
+end)
+
+T.test("no move goes to a track behind such a semaphore while the driver of another train is behind it, but its own cars and train do not count", function()
+	setUp(nil, true)
+	local task = assert(start(), notifications[1])
+	enter("TY", {scenery = "ST44-1201", timetable = "ST44-1201"})
+	---@diagnostic disable-next-line: invisible
+	assert(task:waitsForDriverBehind({target = "TX"}, nil), "TX is left through S_X, and ST44-1201 is behind it")
+	---@diagnostic disable-next-line: invisible
+	assert(not task:waitsForDriverBehind({target = "T1"}, nil), "T1 has semaphores of its own")
+	free("TY")
+	enter("TY", car1)
+	---@diagnostic disable-next-line: invisible
+	assert(not task:waitsForDriverBehind({target = "TY"}, nil), "cars and its own locomotive on TX")
+	enter("TY", {scenery = "EU07-001", timetable = "R1"})
+	task.train = "R1"
+	---@diagnostic disable-next-line: invisible
+	assert(not task:waitsForDriverBehind({target = "TY"}, nil), "the train it is tied to waits for it")
 end)
 
 -- A station like Rembertów 14: the target track TD is left to the west only through the switch zone TZ, where no semaphore faces west,

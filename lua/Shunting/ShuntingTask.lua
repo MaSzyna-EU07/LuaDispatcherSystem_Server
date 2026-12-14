@@ -1210,6 +1210,15 @@ function ShuntingTask:fail(problem)
 	ShuntingJob.fail(self, problem)
 end
 
+---Returns whether the given name of a driver's train is of the locomotive of this shunting, or of the train it is tied to (see `train`),
+---which waits for it, see `ShuntingJob:waitsForDriverBehind()`.
+---@protected
+---@param name string The name, in lower case.
+---@return boolean
+function ShuntingTask:isOwnDriver(name)
+	return ShuntingJob.isOwnDriver(self, name) or (self.train ~= nil and name == self.train:lower())
+end
+
 ---Returns how many seconds a move over the given tracks to the given target track takes to clear them: their lengths, without the target
 ---track, where it stops (see `MapIndex:getTrackLength()`), and the length of the train of the shunting, the locomotive with the cars coupled
 ---to it (see `TrainTracker:getLength()`), at `MOVE_SPEED`, with `MOVE_MARGIN`.
