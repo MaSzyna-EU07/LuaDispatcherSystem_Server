@@ -221,7 +221,11 @@ function DispatcherTrain:plan(tile)
 				problem = Message("plan.finalTrackUnreachable", {station = entry.name})
 			end
 		else
-			if entry.track and stationTile.stationTrack ~= entry.track then
+			if entry.track and stationTile.stationTrack ~= entry.track and not tile.warpID and _IsSameTrack(stationTile, tile) then
+				-- E.g. it has gone to another track, as the one of its timetable has been taken (see `:findRouteToAlternativeTrack()`),
+				-- and has got its next timetable there.
+				_Log.write(string.format("Train %s stands on track %s of station %s, not on track %s of its timetable, and departs from there", timetable.id, tostring(stationTile.stationTrack), entry.name, entry.track), Severity.INFO)
+			elseif entry.track and stationTile.stationTrack ~= entry.track then
 				_Log.write(string.format("Track %s for station %s is missing or unreachable, picked track %s instead", entry.track, entry.name, tostring(stationTile.stationTrack)), Severity.ERROR)
 			end
 			self:reportTrackLength(entry, stationTile)
@@ -381,8 +385,7 @@ function DispatcherTrain:getWayOut(exitOut)
 	if exitTile.warpID ~= exitOut or self.step >= #self.steps or not self:isOnSchematic() then
 		return nil
 	end
-	local destination = exitTile:getWarpDestination()
-	local after = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
+	local after = TrainWays.getMapPathPast(self.timetable, exitTile)
 	if not after then
 		return nil
 	end

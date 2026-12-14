@@ -144,8 +144,7 @@ end
 ---@param exitTile Tile The exit tile.
 ---@return MapPathNode?
 function DispatcherTrain:getNextStationNode(exitTile)
-	local destination = exitTile:getWarpDestination()
-	local path = destination and TrainWays.getMapPath(self.timetable, destination.schematic, destination.warpID)
+	local path = TrainWays.getMapPathPast(self.timetable, exitTile)
 	for i, node in ipairs(path or {}) do
 		if node.schematic.index.hasControllableSemaphores then
 			return node

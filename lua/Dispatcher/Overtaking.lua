@@ -149,8 +149,7 @@ end
 ---@return OvertakingCandidate[]
 function Overtaking.getCandidates(timetable, schematic, exitOut, distance, exclude)
 	local exitTile = schematic.index:getExit(exitOut)
-	local destination = exitTile and exitTile:getWarpDestination()
-	local after = destination and TrainWays.getMapPath(timetable, destination.schematic, destination.warpID)
+	local after = exitTile and TrainWays.getMapPathPast(timetable, exitTile)
 	if not after then
 		return {}
 	end
