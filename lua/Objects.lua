@@ -19,6 +19,7 @@ local SetRoutes = require("lua.Dispatcher.SetRoutes")
 local EntrySchedule = require("lua.Traffic.EntrySchedule")
 local TrainLights = require("lua.Dispatcher.TrainLights")
 local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
+local PlatformBoards = require("lua.Traffic.PlatformBoards")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 local WrongWayTrains = require("lua.Dispatcher.WrongWayTrains")
@@ -73,6 +74,8 @@ function Objects:new()
 	self.trackHolds = TrackHolds()
 	---The ways past the semaphores showing the substitute signal, which hold their tracks instead of reserving them, see `SubstituteWays`.
 	self.substituteWays = SubstituteWays()
+	---The platform boards of the station tracks, see `PlatformBoards`.
+	self.platformBoards = PlatformBoards()
 end
 
 ---Registers the devices drawn on the given schematic (see `SchematicIndex`): its tracks and switches, if they are not registered yet,
@@ -757,7 +760,7 @@ end
 ---Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the trains standing the wrong way (see `WrongWayTrains`),
 ---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
----(see `ReturnTimetables:update()`). Called every second.
+---(see `ReturnTimetables:update()`) and the platform boards (see `PlatformBoards:update()`). Called every second.
 function Objects:update()
 	self:updateRunArounds()
 	self:updateParkings()
@@ -770,6 +773,7 @@ function Objects:update()
 	self.substituteWays:update()
 	self.circulations:update()
 	self.returnTimetables:update()
+	self.platformBoards:update()
 end
 
 ---Returns the parking of the train with the given timetable, if it is parked, or going there or back, see `Parking`.

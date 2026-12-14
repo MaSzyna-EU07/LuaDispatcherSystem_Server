@@ -298,6 +298,31 @@ end
 --   but at its first one, also without a stopping time, as it starts there.
 -- A station with an arrival and no stopping time is passed through, as is one without an arrival.
 
+---Returns the delay of the train at its station of the given index, in seconds, at least 0: that of the last time it has been seen
+---at a station, or more if it should have come there by now.
+---@param index integer The index of the station.
+---@param now integer The current time, as `Time:getInt()`.
+---@return integer
+function ServerTimetable:getDelay(index, now)
+	local delay = 0
+	for i = index, 1, -1 do
+		local entry = self.stations[i]
+		if entry.departureAct and entry.departure then
+			delay = entry.departureAct:getInt() - entry.departure:getInt()
+			break
+		elseif entry.arrivalAct and entry.arrival then
+			delay = entry.arrivalAct:getInt() - entry.arrival:getInt()
+			break
+		end
+	end
+	local entry = self.stations[index]
+	local time = entry.arrivalAct == nil and (entry.arrival or entry.departure)
+	if time then
+		delay = math.max(delay, now - time:getInt())
+	end
+	return math.max(0, delay)
+end
+
 ---Returns whether the train stands at the station of the given entry: for some time, or as its final station.
 ---@param entry TimetableEntry The entry.
 ---@return boolean

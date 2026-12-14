@@ -331,7 +331,7 @@ end)
 T.test("station tracks are picked in the direction of a standing train", function()
 	local StationTrackPicker = require("lua.Dispatcher.StationTrackPicker")
 	local onB, onA = schematic:assertGetTile(5, 1), schematic:assertGetTile(1, 1)
-	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}, tiles = {onA}, hasStationTrack = true}}
+	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}, boards = {}, tiles = {onA}, hasStationTrack = true}}
 	local function pick(head, allowReverse)
 		local picker = StationTrackPicker(schematic, onB, {{name = "W"}}, nil, _Random)
 		picker:setStartDirection(head, allowReverse)
