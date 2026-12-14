@@ -655,15 +655,18 @@ end
 
 ---Returns the timetable ID of a train other than the given one which will need the given track of the given schematic within
 ---`MAIN_TRACK_FREE_TIME` seconds, or `nil` if there is none, see `:getTrainNeedingTrack()`. Also for the shunting moves, which give way
----to the trains (see `ShuntingTask`).
+---to the trains (see `ShuntingTask`) only within the given seconds: a train of the dispatcher counts then only once it needs its tracks
+---within them (see `:getNeededIn()`), not as soon as it has been planned, e.g. far away, or onto its way out after a long stop.
 ---@param trackID string The track ID.
 ---@param schematic Schematic The schematic of the track.
 ---@param exceptID string? The timetable ID of the train which does not count.
+---@param within number? How many seconds ahead count, if not `MAIN_TRACK_FREE_TIME`, in which case each train of the dispatcher counts.
 ---@return string?
-function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID)
+function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID, within)
 	local dispatcher = schematic.dispatcher
 	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
-		if id ~= exceptID and dispatcher.trains[id]:willGoOver(trackID) then
+		local train = dispatcher.trains[id]
+		if id ~= exceptID and train:willGoOver(trackID) and (not within or train:getNeededIn(trackID) <= within) then
 			return id
 		end
 	end
@@ -679,13 +682,59 @@ function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID)
 			for j, way in ipairs(TrainWays.getWaysThrough(other, schematic)) do
 				local info = way.exitIn and way.exitIn ~= way.exitOut and index:getRoutingInfo(way.exitIn, way.exitOut)
 				if info and info.tracks and info.tracks[trackID]
-					and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= MAIN_TRACK_FREE_TIME then
+					and Overtaking.getRunningTime(other, way.km) + Overtaking.getStoppingTime(other, way.schematics) <= (within or MAIN_TRACK_FREE_TIME) then
 					return id
 				end
 			end
 		end
 	end
 	return nil
+end
+
+---Returns in how many seconds this train will need the given track of its plan here, at least 0. A track it goes over after a stop where it
+---waits for its departure (see `ServerTimetable.waitsForDeparture()`), e.g. on its way out, once its route out of there is set, `DEPARTURE_LEAD`
+---before that departure. Any other track: at once once the train is on the schematic or near its entrance (`NEAR_SEMAPHORES`, see
+---`TrainWays.getDistanceToEntrance()`), or else once it is expected at its first station of this schematic which it has not left yet,
+---its delay included (see `ServerTimetable:getDelay()`); at once if no time is known. The routes may have been set far ahead of the train,
+---so its step does not tell how near it is.
+---@param trackID string The track ID.
+---@return number
+function DispatcherTrain:getNeededIn(trackID)
+	local now = _CurrentTime:getInt()
+	local stop, found = nil, false
+	for i = self.step, #self.steps do
+		local tile = self.steps[i].tile
+		if tile.trackID == trackID then
+			found = true
+			break
+		end
+		local entry = self.steps[i].entry
+		if entry and ServerTimetable.waitsForDeparture(self.timetable, entry) then
+			stop = entry
+		end
+		local nextTile = self.steps[i + 1] and self.steps[i + 1].tile
+		if tile.trackID and nextTile and nextTile.trackID and self:getRouteTracks(tile.trackID, nextTile.trackID)[trackID] then
+			found = true
+			break
+		end
+	end
+	if found and stop then
+		return math.max(0, stop.departure:getInt() - DEPARTURE_LEAD - now)
+	end
+	if self.entered then
+		return 0
+	end
+	local distance = self.approachExit and TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
+	if distance and distance + 1 <= NEAR_SEMAPHORES then
+		return 0
+	end
+	for i, entry in ipairs(self.timetable.stations) do
+		local time = entry.arrival or entry.departure
+		if time and not entry.departureAct and self.schematic.index.stations[entry.name] then
+			return math.max(0, time:getInt() + self.timetable:getDelay(i, now) - now)
+		end
+	end
+	return 0
 end
 
 ---Returns whether the best direct way between any two exits of the schematic of the given index goes over the given track (see `RoutingInfo.tracks`).

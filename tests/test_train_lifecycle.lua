@@ -5,6 +5,7 @@ require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Dispatcher = require("lua.Dispatcher.Dispatcher")
 local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
 -- Whether the next station has a place to wait on is tested in `test_waiting_room_ahead.lua`.
 ---@diagnostic disable-next-line: duplicate-set-field, invisible
 DispatcherTrain.findWaitingRoomAhead = function() return nil end
@@ -106,6 +107,34 @@ T.test("a stopping train stays until it has left the schematic", function()
 	dispatcher:tick()
 	assert(dispatcher.trains.R1 == nil, "left the schematic")
 	assert(#notifications == 0)
+end)
+
+T.test("a train needs its tracks when expected here while far away, even with its routes set ahead, at once when near or on the schematic, and its way out only at its departure", function()
+	reset()
+	local TrainWays = require("lua.core.TrainWays")
+	local getDistance = TrainWays.getDistanceToEntrance
+	local distance = 5
+	---@diagnostic disable-next-line: duplicate-set-field
+	TrainWays.getDistanceToEntrance = function() return distance end
+	local t = timetable("R6", true)
+	t.getDelay = ServerTimetable.getDelay
+	-- Its routes have been set ahead up to X: its step is X, though it has not come yet.
+	local train = setmetatable({schematic = schematic, timetable = t, step = 2, steps = {{tile = exitW}, {tile = station, entry = t.stations[2]}, {tile = exitE}},
+		entered = false, approachExit = "W", getRouteTracks = function() return {} end}, {__index = DispatcherTrain})
+	_CurrentTime = Time.hm(10, 0)
+	assert(train:getNeededIn("st1") == 20 * 60, "its arrival at X at 10:20")
+	assert(train:getNeededIn("exitE") == 24 * 60, "its way out, a minute before its departure at 10:25")
+	t.stations[1].departureAct = Time.hm(10, 4)
+	assert(train:getNeededIn("st1") == 24 * 60, "4 minutes late")
+	distance = 1
+	assert(train:getNeededIn("st1") == 0, "near")
+	assert(train:getNeededIn("exitE") == 24 * 60)
+	-- At X, it waits for its departure at 10:25: its route out is set a minute before.
+	train.entered = true
+	_CurrentTime = Time.hm(10, 21)
+	assert(train:getNeededIn("exitE") == 3 * 60, train:getNeededIn("exitE"))
+	assert(train:getNeededIn("st1") == 0)
+	TrainWays.getDistanceToEntrance = getDistance
 end)
 
 T.test("a passing train dispatched before it arrives is not removed until it has left", function()

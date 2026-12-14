@@ -137,8 +137,9 @@ end
 ---Returns whether the given route of a move may be set now. A class derived may hold it, e.g. for the trains, which go first.
 ---@protected
 ---@param route Route The route.
+---@param target string The track it goes to.
 ---@return boolean
-function ShuntingJob:mayUseRoute(route)
+function ShuntingJob:mayUseRoute(route, target)
 	return true
 end
 
@@ -559,7 +560,7 @@ function ShuntingJob:setRoute(move)
 	local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
 	local electric = _Obj.trainTracker:isElectric(self:getTrainID()) == true
 	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric, self:getHolderKey())
-	if not route or not self:mayUseRoute(route) then
+	if not route or not self:mayUseRoute(route, move.target) then
 		return
 	end
 	local zoneSet = self:setZoneSwitches(assert(startTile))
