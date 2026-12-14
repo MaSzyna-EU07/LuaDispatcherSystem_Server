@@ -299,26 +299,34 @@ end
 -- A station with an arrival and no stopping time is passed through, as is one without an arrival.
 
 ---Returns the delay of the train at its station of the given index, in seconds, at least 0: that of the last time it has been seen
----at a station, or more if it should have come there by now.
+---at a station, or more if it should have got further by now: left the station it stands at, or come to the next one on the map, e.g. while
+---it has not left its first station yet. The stations beyond the scenery do not count for the latter, as the train is not seen there.
 ---@param index integer The index of the station.
 ---@param now integer The current time, as `Time:getInt()`.
 ---@return integer
 function ServerTimetable:getDelay(index, now)
 	local delay = 0
+	-- The first time of the timetable up to that station which the train has not got to yet.
+	local pending = nil
 	for i = index, 1, -1 do
 		local entry = self.stations[i]
-		if entry.departureAct and entry.departure then
-			delay = entry.departureAct:getInt() - entry.departure:getInt()
-			break
-		elseif entry.arrivalAct and entry.arrival then
-			delay = entry.arrivalAct:getInt() - entry.arrival:getInt()
+		if entry.departureAct or entry.arrivalAct then
+			if entry.departureAct and entry.departure then
+				delay = entry.departureAct:getInt() - entry.departure:getInt()
+			elseif entry.arrivalAct and entry.arrival then
+				delay = entry.arrivalAct:getInt() - entry.arrival:getInt()
+			end
+			if not entry.departureAct then
+				pending = entry.departure or pending
+			end
 			break
 		end
+		if _MapIndex:getSchematicForStation(entry.name) then
+			pending = entry.arrival or entry.departure or pending
+		end
 	end
-	local entry = self.stations[index]
-	local time = entry.arrivalAct == nil and (entry.arrival or entry.departure)
-	if time then
-		delay = math.max(delay, now - time:getInt())
+	if pending then
+		delay = math.max(delay, now - pending:getInt())
 	end
 	return math.max(0, delay)
 end

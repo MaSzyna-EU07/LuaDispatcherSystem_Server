@@ -126,6 +126,48 @@ T.test("the delay seen at the last station counts, and grows while the train is 
 	assert(shown and not shown:find("opoznienie", 1, true), tostring(shown))
 end)
 
+T.test("the boards are updated at once when a timetable is added, e.g. when they are loaded at the start", function()
+	setUp()
+	update(10, 0)
+	addTrain("EIE1026", "IC", "2")
+	_CurrentTime = Time.hm(10, 5)
+	_Ticks = _Ticks + 1
+	textures = {}
+	_Obj:update()
+	assert(textures[1] and textures[1].texture:find("numer=IC_1026", 1, true), tostring(textures[1] and textures[1].texture))
+	textures = {}
+	_Ticks = _Ticks + 1
+	_Obj:update()
+	assert(#textures == 0, "nothing new: not before the next interval")
+end)
+
+T.test("a train which has not left its first station on the map in time is late, not shown on time", function()
+	setUp()
+	-- From Sulejówek (on the map here) at 10:00 to Rembertów at 10:30; at 10:20 it still stands at Sulejówek, 20 minutes late, so it is
+	-- not due at Rembertów before 10:50: not shown yet, as it would be at 10:30.
+	_MapIndex.stationSchematics["Sulejówek"] = _Obj:assertGetSchematic("Rem")
+	local timetable = _Obj:addTimetable("ROJ10890", {category = "SKM", stations = {
+		{name = "Sulejówek", stopTime = 0},
+		{name = "Warszawa Rembertów", travelTime = 30, track = "2"},
+	}}, "10:00")
+	assert(timetable:getDelay(2, Time.hm(10, 20):getInt()) == 1200)
+	local shown = update(10, 20)
+	assert(shown == "make:scripts/tablica_pti?peron=1&tor=2", tostring(shown))
+	-- Gone at 10:21 (21 minutes late): shown with its delay.
+	timetable:setStopProgress(1, nil, Time.hm(10, 21))
+	shown = update(10, 36)
+	assert(shown and shown:find("godzina=10:30&numer=SKM_10890&opoznienie=21", 1, true), tostring(shown))
+	_MapIndex.stationSchematics["Sulejówek"] = nil
+end)
+
+T.test("a station beyond the scenery which the train has not been seen at does not make it late", function()
+	setUp()
+	-- Warszawa Wschodnia is not on the map: the train is not seen there, so its departure at 10:10 does not count at 10:15.
+	local timetable = addTrain("EIE1026", "IC", "2")
+	assert(timetable:getDelay(3, Time.hm(10, 15):getInt()) == 0)
+	assert(timetable:getDelay(3, Time.hm(10, 23):getInt()) == 180, "late at Rembertów itself")
+end)
+
 T.test("a train ending on the track is shown as coming from its first station until 3 minutes after its arrival", function()
 	setUp()
 	local timetable = _Obj:addTimetable("ROJ10890", {category = "SKM", stations = {

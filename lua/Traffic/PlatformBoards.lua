@@ -22,7 +22,7 @@ PlatformBoards.SHOW_BEFORE = 15 * 60
 PlatformBoards.ARRIVED_SHOWN = 3 * 60
 ---The least delay shown on a board, in minutes.
 PlatformBoards.DELAY_SHOWN = 5
----How often the boards are updated, in seconds.
+---How often the boards are updated, in seconds; also at once when a timetable has been added or removed, e.g. when they are loaded at the start.
 PlatformBoards.INTERVAL = 60
 
 ---Creates the boards, none showing anything yet.
@@ -30,13 +30,19 @@ function PlatformBoards:new()
 	---The texture each board shows, keyed by the name of its model.
 	---@type table<string, string>
 	self.shown = {}
+	---How many timetables there were at the last update.
+	---@type integer?
+	self.timetableCount = nil
 end
 
----Updates the boards, every `INTERVAL` seconds, if the simulator can put the textures (see `API:canSetModelTexture()`). Called every second.
+---Updates the boards, every `INTERVAL` seconds or when the number of timetables has changed, if the simulator can put the textures
+---(see `API:canSetModelTexture()`). Called every second.
 function PlatformBoards:update()
-	if _Ticks % PlatformBoards.INTERVAL ~= 0 or not _API:canSetModelTexture() then
+	local count = #_Obj:getTimetableList()
+	if (_Ticks % PlatformBoards.INTERVAL ~= 0 and count == self.timetableCount) or not _API:canSetModelTexture() then
 		return
 	end
+	self.timetableCount = count
 	for i, schematic in ipairs(_Obj:getSchematics()) do
 		for j, station in ipairs(_Utils.tableGetSortedKeys(schematic.index.stations)) do
 			local data = schematic.index.stations[station]
