@@ -13,6 +13,7 @@ local Message = require("lua.core.Message")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local TimetableFile = require("lua.core.TimetableFile")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
 ---and the inputs and the outputs of the simulator, and the commands of the client, read from the command file.
@@ -447,6 +448,7 @@ local COM_COMMANDS = {
 		---@param time string The starting timetable time, e.g. `"10:30"`.
 		---@param data table The timetable data.
 		execute = function(com, schematic, exitID, number, time, data)
+			com:warnMissingStations(number, data)
 			local entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, time, data)
 			if not entry then
 				_Obj.entrySchedule:rejectTrainset()
@@ -505,6 +507,7 @@ local COM_COMMANDS = {
 		---@param time string The starting timetable time, e.g. `"10:30"`.
 		---@param data table The timetable data.
 		execute = function(com, track, number, time, data)
+			com:warnMissingStations(number, data)
 			local sent, problem = TrainCommands.giveTimetable(track, number, data, time)
 			if not sent then
 				com:notify(Message("command.timetableNotGiven", {train = number, problem = problem}), NotificationColor.RED)
@@ -1045,6 +1048,20 @@ function Communication:notify(message, color, severity)
 	-- The client is told in Polish, and the log is in English (see `Message`).
 	self:sendMessage(Protocol.Op.NOTIFY, {{Protocol.encodeNotificationColor(color or NotificationColor.GREEN)}, Message.toText(message, "pl")})
 	_Log.write("[COMMUNICATION] Notification: " .. tostring(message), severity or (color == NotificationColor.RED and Severity.ERROR or Severity.INFO))
+end
+
+---Warns the client about each station of the map which the train of the given timetable, received from it (e.g. by `ttd`), passes between
+---two stops of its timetable, but which its timetable does not have (see `TimetableFile.findMissingStations()`). The timetable is taken
+---as it is: a warning only.
+---@param number string The number of the timetable.
+---@param data table The timetable data.
+function Communication:warnMissingStations(number, data)
+	if type(data) ~= "table" or not _MapIndex then
+		return
+	end
+	for i, problem in ipairs(TimetableFile.findMissingStations(number, data, _MapIndex)) do
+		self:notify(problem, NotificationColor.ORANGE, Severity.WARNING)
+	end
 end
 
 function Communication:highlightTile(schematicID, x, y, type)

@@ -119,6 +119,20 @@ test("seed abc", E)
 test("tt T1", {{"getTrainsOnTrack", objects.track.T1}})
 test("ttd T1 ROJ1 10:30 {\"stations\": [{\"name\": \"A B\"}]}", {{"TrainCommands.giveTimetable", "T1", "ROJ1", "table", "10:30"}})
 test("ttd T1 ROJ1 10:30 {broken", E)
+T.test("`ttd` warns about a station of the map the timetable leaves out, and gives the timetable anyway", function()
+	calls = {}
+	local mapIndex = _MapIndex
+	---@diagnostic disable-next-line: missing-fields
+	_MapIndex = {findMissingStation = function(_, from, to) return (from == "A" and to == "C") and "B" or nil end}
+	local notify = com.notify
+	com.notify = function(_, message, color) record("notify", tostring(message), color) end
+	local ok, err = pcall(com.doCommand, com, 'ttd T1 ROJ1 10:30 {"stations": [{"name": "A"}, {"name": "C"}, {"name": "Beyond"}]}')
+	com.notify, _MapIndex = notify, mapIndex
+	assert(ok, err)
+	local NotificationColor = require("lua.core.Enums.NotificationColor")
+	assert(#calls >= 2 and calls[1][1] == "notify" and calls[1][2]:find("between A and C the train passes the station B", 1, true) and calls[1][3] == NotificationColor.ORANGE, dump(calls))
+	assert(calls[2][1] == "TrainCommands.giveTimetable", dump(calls))
+end)
 -- mnpp, mnpg, mnr: the shunting programs by their IDs, which may have spaces
 _Obj.controlShuntingProgramByID = function(_, id, action) record("controlShuntingProgramByID", id, action) end
 _Obj.startShuntingProgram = function(_, id, task) record("startShuntingProgram", id, task) end

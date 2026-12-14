@@ -131,12 +131,14 @@ function Circulations:setData(data)
 end
 
 ---Returns what is wrong with the timetables, the circulations and the shunting programs, see `TimetableFile.check()`, and on the map: the final
----station of each timetable or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), the start of each circulation is a track
+---station of each timetable or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), no timetable leaves out a station
+---of the map its train passes (see `TimetableFile.findMissingStations()`), the start of each circulation is a track
 ---which exists, or an end of the scenery letting the trains in, with the track behind it, and the tracks of each task of a shunting program
 ---have shunting targets on one schematic.
 ---@return Message[]
 function Circulations:check()
 	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations, shunting = self.shunting}, {
+		mapIndex = _MapIndex,
 		getShuntingSchematic = function(trackID)
 			return _MapIndex:getShuntingSchematicForTrack(trackID)
 		end,

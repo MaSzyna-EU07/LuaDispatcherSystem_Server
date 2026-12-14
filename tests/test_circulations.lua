@@ -29,6 +29,8 @@ local TrainWays = require("lua.core.TrainWays")
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainWays.getTarget = function() return {} end
 _MapIndex = {getStationForTrack = function(_, trackID) return ({TA = "A", TD = "D"})[trackID] end, getShuntingSchematicForTrack = function() return nil end,
+	-- No station of the map is left out, unless a test says otherwise.
+	findMissingStation = function() return nil end,
 	-- No station is on a schematic, so no way through the map is looked for.
 	getSchematicForStation = function() return nil end}
 
@@ -140,6 +142,15 @@ T.test("the file is checked: the timetables, the circulations, their chains of s
 		end
 	end)
 	assert(all:find("end of the scenery W on schematic E has no track ID", 1, true), all)
+	-- A station of the map the train passes between A and D: B.
+	local findMissing = _MapIndex.findMissingStation
+	_MapIndex.findMissingStation = function(_, from, to) return (from == "A" and to == "D") and "B" or nil end
+	all = ""
+	for i, problem in ipairs(load(file()):check()) do
+		all = all .. tostring(problem) .. "\n"
+	end
+	_MapIndex.findMissingStation = findMissing
+	assert(all:find("Timetable R1: between A and D the train passes the station B", 1, true) and not all:find("R2:", 1, true), all)
 end)
 
 ---Puts a train with a driver, without a timetable yet, on the given track.
