@@ -1338,6 +1338,14 @@ function Communication:recordUpdateSimMemcell(name, values)
 	self:record(Protocol.Op.UPDATE_SIM_MEMCELL, parts)
 end
 
+---Writes that the server has put a texture on a model of the scenery.
+---@param model string The name of the model.
+---@param index integer The number of the replaceable skin, 1 to 4.
+---@param texture string The texture.
+function Communication:recordSetSimModelTexture(model, index, texture)
+	self:record(Protocol.Op.SET_SIM_MODEL_TEXTURE, {model, {index}, texture})
+end
+
 ---Writes that the server has written a file for the simulator to read.
 ---@param path string The path to the file.
 ---@param contents string The contents of the file.

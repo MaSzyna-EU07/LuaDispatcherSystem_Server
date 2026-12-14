@@ -209,6 +209,23 @@ function API:isolatedGetLength(name)
 	return _Recorder:onIsolatedLength(name, api.isolated_getlength(name))
 end
 
+---Returns whether the simulator can put a texture on a model of the scenery, as a texture event does (`model_settexture_n`, the simulator
+---builds of the server since 2026-12-14, not in MaSzyna yet).
+---@return boolean
+function API:canSetModelTexture()
+	return api.model_settexture_n ~= nil
+end
+
+---Puts the given texture in place of a replaceable skin of the model of the given name, as a texture event of the scenery does.
+---Only a simulator which can (see `:canSetModelTexture()`) is asked.
+---@param model string The name of the model in the scenery.
+---@param index integer The number of the replaceable skin, 1 to 4.
+---@param texture string The texture, as the scenery names it.
+function API:modelSetTexture(model, index, texture)
+	_Recorder:onModelTexture(model, index, texture)
+	api.model_settexture_n(model, index, texture)
+end
+
 ---Spawns a new trainset. Returns whether the simulator has placed it already: an older simulator places it in this call, and its vehicles
 ---enter their tracks right away, while `spawn_trainset` of MaSzyna `staging` (since 2026-11) places it at the start of its next update.
 ---A trainset placed on no track of the server is taken for one not placed yet.

@@ -31,6 +31,7 @@ local OUTPUT_OPS = {
 	[Op.SPAWN_TRAINSET] = true,
 	[Op.WRITE_SIM_FILE] = true,
 	[Op.SEND_VEHICLE_TIMETABLE] = true,
+	[Op.SET_SIM_MODEL_TEXTURE] = true,
 }
 
 ---Creates the stand-in for the module of the simulator. Its answers are set by `session.replay()`.
@@ -216,6 +217,11 @@ function session.createSimulator()
 			sim.onOutput(Op.SEND_VEHICLE_TIMETABLE)
 			return true
 		end
+	end
+	---Makes the stand-in put textures on models, as a simulator with `model_settexture_n` does (see `API:canSetModelTexture()`).
+	---Only for a session of such a simulator.
+	function sim.setModelTextures()
+		sim.module.model_settexture_n = function() sim.onOutput(Op.SET_SIM_MODEL_TEXTURE) end
 	end
 	return sim
 end
@@ -438,6 +444,12 @@ function session.replay(projectPath, messages, scenario, version)
 	for i, message in ipairs(messages) do
 		if message.op == Op.SEND_VEHICLE_TIMETABLE then
 			sim.takeTimetableText()
+			break
+		end
+	end
+	for i, message in ipairs(messages) do
+		if message.op == Op.SET_SIM_MODEL_TEXTURE then
+			sim.setModelTextures()
 			break
 		end
 	end

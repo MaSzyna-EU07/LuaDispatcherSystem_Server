@@ -315,6 +315,14 @@ function SessionRecorder:onMemcellUpdate(name, values)
 	_Com:recordUpdateSimMemcell(name, values)
 end
 
+---Writes that the server puts a texture on a model of the scenery.
+---@param model string The name of the model.
+---@param index integer The number of the replaceable skin.
+---@param texture string The texture.
+function SessionRecorder:onModelTexture(model, index, texture)
+	_Com:recordSetSimModelTexture(model, index, texture)
+end
+
 ---Writes that the server writes a file for the simulator to read.
 ---@param path string The path to the file.
 ---@param contents string The contents of the file.

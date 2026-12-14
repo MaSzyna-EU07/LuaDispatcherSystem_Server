@@ -58,6 +58,7 @@ local PARAMETERS = {
 	[Op.WRITE_SIM_FILE] = {"text", "text"},
 	[Op.SIM_VEHICLE_STANDING] = {"id:vehicle", "byte"},
 	[Op.SEND_VEHICLE_TIMETABLE] = {"id:vehicle", "text", "text", "text"},
+	[Op.SET_SIM_MODEL_TEXTURE] = {"text", "byte", "text"},
 	[Op.INIT_SCHEMATIC] = {"text"},
 	[Op.INIT_TRACK] = {"text"},
 	[Op.INIT_SWITCH] = {"text"},
