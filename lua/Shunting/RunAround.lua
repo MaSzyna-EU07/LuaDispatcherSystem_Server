@@ -328,6 +328,7 @@ function RunAround:update()
 	if not move.done then
 		move.done = self:isMoveDone(move)
 		if not move.done then
+			self:checkSetOff(move)
 			return
 		end
 		self:stopWatching(move)

@@ -23,11 +23,26 @@ local ShuntingJob = Class:derive("ShuntingJob")
 ShuntingJob.ROUTE_DELAY = 20
 ---The key of the message telling that a command has not been sent to the driver, with `command` and `problem`.
 ShuntingJob.CANNOT_SEND = "runAround.cannotSend"
+---The key of the message telling that the train has not set off on a move whose route has been set, with `target` and `seconds`,
+---see `:checkSetOff()`.
+ShuntingJob.NOT_SET_OFF = "runAround.notSetOff"
+---How many seconds after the route of a move has been set the train must have entered it, or else the client is told,
+---see `:checkSetOff()`.
+ShuntingJob.SET_OFF_LIMIT = 180
+---The key of the message telling that the train has stopped on its way on a move whose route is set, with `target` and `seconds`,
+---see `:checkSetOff()`.
+ShuntingJob.STANDING = "runAround.standing"
+---How many seconds the train may go on along a move without entering or leaving a track of its route, or else the client is told,
+---see `:checkSetOff()`. Longer than `SET_OFF_LIMIT`, as a slow train may go over a long track for a while.
+ShuntingJob.STANDING_LIMIT = 300
 
 ---A shunting move: the semaphore its route starts on (`start`), or the way without a semaphore it goes (`way`), the track it goes to (`target`),
 ---the tracks of the dispatched part of its route (`tracks`), the ones of them which have been occupied since (`passed`), whether the whole route
----has been set (`routeSet`), and whether the train has cleared it (`done`).
----@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean}
+---has been set (`routeSet`), and whether the train has cleared it (`done`). Also when the first part of its route has been set (`routeSetAt`),
+---whether the train has entered it since (`setOff`), and whether the client has been told that it has not (`setOffTold`); when the train
+---has last gone on (`progressAt`: a part of its route set, a track of it entered or left), how many of the tracks it has passed are free
+---(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`.
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?}
 
 ---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
 ---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
@@ -552,6 +567,10 @@ function ShuntingJob:setRoute(move)
 		return
 	end
 	local success, dispatched = self.schematic:setRoute(route)
+	if success or dispatched > 0 then
+		move.routeSetAt = move.routeSetAt or _Ticks
+		move.progressAt = _Ticks
+	end
 	for i = 1, dispatched do
 		for trackID, _ in pairs(route.itineraries[i].tracks) do
 			self:watch(move, trackID)
@@ -686,6 +705,8 @@ function ShuntingJob:setWay(move)
 		self:watch(move, trackID)
 	end
 	move.routeSet = true
+	move.routeSetAt = _Ticks
+	move.progressAt = _Ticks
 	self:onRouteSet(move)
 end
 
@@ -732,6 +753,51 @@ end
 ---@param trackID string The track ID.
 function ShuntingJob:onTrackBusy(move, trackID)
 	move.passed[trackID] = true
+	move.setOff = true
+	move.progressAt = _Ticks
+end
+
+---Tells the client once that the train has not set off on the given move: its route, or the first part of it, has been set `SET_OFF_LIMIT`
+---ago, and the train has neither entered a track of it nor left one it had been on, e.g. as its driver has not taken the shunting signal.
+---Also once that it has stopped on its way: its whole route is set, and for `STANDING_LIMIT` it has neither entered a track of it nor left
+---one, e.g. as a semaphore of the route shows nothing in the simulator, having a wrong name. A train standing on the target track is not
+---on its way any more, e.g. coupling to the cars there. The moves go on, as the driver may still set off. Called on each update while
+---the move is under way.
+---@protected
+---@param move ShuntingMove The move.
+function ShuntingJob:checkSetOff(move)
+	if not move.routeSetAt then
+		return
+	end
+	local freed = 0
+	for trackID, _ in pairs(move.passed) do
+		local track = _Obj:getTrack(trackID)
+		if track and not track.occupied then
+			freed = freed + 1
+		end
+	end
+	if freed > (move.freed or 0) then
+		move.setOff = true
+		move.progressAt = _Ticks
+	end
+	move.freed = freed
+	local standing = _Ticks - (move.progressAt or move.routeSetAt)
+	if not move.setOff and not move.setOffTold and standing >= self.SET_OFF_LIMIT then
+		move.setOffTold = true
+		self:say(Message(self.NOT_SET_OFF, {target = move.target, seconds = self.SET_OFF_LIMIT}), NotificationColor.ORANGE)
+	elseif move.setOff and move.routeSet and not move.stoppedTold and standing >= self.STANDING_LIMIT and not self:isOnTarget(move) then
+		move.stoppedTold = true
+		self:say(Message(self.STANDING, {target = move.target, seconds = self.STANDING_LIMIT}), NotificationColor.ORANGE)
+	end
+end
+
+---Returns whether the train is on the target track of the given move, as the train tracker knows it.
+---@private
+---@param move ShuntingMove The move.
+---@return boolean
+function ShuntingJob:isOnTarget(move)
+	local target = _Obj:getTrack(move.target)
+	return target ~= nil and _Obj.trainTracker:isOnTrack(self:getTrainID(), target)
 end
 
 ---Stops watching the tracks of the route of the given move.

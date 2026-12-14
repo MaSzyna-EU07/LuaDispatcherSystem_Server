@@ -112,6 +112,65 @@ local function wait(seconds)
 	end
 end
 
+T.test("the client is told once if the locomotive does not set off on its shunting signal, and the run-around goes on", function()
+	setUp()
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"))
+	wait(20)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "move 1: shunting signal in front of the locomotive")
+	-- The driver does not take the signal, e.g. as the W4 of the station has made a train of them again.
+	notifications = {}
+	wait(179)
+	assert(#notifications == 0, notifications[1])
+	wait(1)
+	assert(#notifications == 1 and notifications[1]:find("has not set off for TX", 1, true), notifications[1])
+	wait(300)
+	assert(#notifications == 1, "told only once: " .. tostring(notifications[2]))
+	-- The driver sets off late after all: the run-around goes on.
+	enter("TW2", loco)
+	enter("TX", loco)
+	free("TW2")
+	_Obj:updateRunArounds()
+	assert(runAround.moves[1].done and #notifications == 1)
+end)
+
+T.test("a locomotive setting off on its shunting signal is not reported as standing", function()
+	setUp()
+	_Obj:startRunAround(track("T1"))
+	wait(20)
+	notifications = {}
+	-- It enters the switch, and goes slowly to TX.
+	enter("TW2", loco)
+	wait(299)
+	assert(#notifications == 0, notifications[1])
+	-- On TX, its rear still on the switch, it is no longer on its way, e.g. coupling to the cars there.
+	enter("TX", loco)
+	wait(400)
+	assert(#notifications == 0, notifications[1])
+end)
+
+T.test("the client is told once if the locomotive stops on its way, its route set, and the run-around goes on", function()
+	setUp()
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"))
+	wait(20)
+	notifications = {}
+	-- It enters the switch, and stands there, e.g. as a semaphore further on shows nothing in the simulator.
+	enter("TW2", loco)
+	local since = _Ticks
+	while #notifications == 0 and _Ticks < since + 400 do
+		wait(1)
+	end
+	assert(_Ticks - since == 300 and notifications[1]:find("has stood for 300 s on its way to TX", 1, true), (_Ticks - since) .. " " .. tostring(notifications[1]))
+	wait(400)
+	assert(#notifications == 1, "told only once: " .. tostring(notifications[2]))
+	-- It goes on after all.
+	enter("TX", loco)
+	free("TW2")
+	wait(1)
+	assert(runAround.moves[1].done and #notifications == 1)
+end)
+
 T.test("the locomotive goes around its train step by step, with time before each route", function()
 	setUp()
 	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving

@@ -56,6 +56,8 @@ local TrackHolds = require("lua.Dispatcher.TrackHolds")
 local ShuntingTask = ShuntingJob:derive("ShuntingTask")
 
 ShuntingTask.CANNOT_SEND = "shunting.cannotSend"
+ShuntingTask.NOT_SET_OFF = "shunting.notSetOff"
+ShuntingTask.STANDING = "shunting.standing"
 ---The couplers the locomotive couples to freight cars with, see `RunAround`.
 ShuntingTask.FREIGHT_COUPLERS = 3
 ---The couplers the locomotive couples to passenger cars with, also the air pipe and the heating, see `RunAround`.
@@ -957,6 +959,7 @@ function ShuntingTask:updateMove()
 	self:releaseLeftReversal()
 	move.done = self:isMoveDone(move)
 	if not move.done then
+		self:checkSetOff(move)
 		return
 	end
 	self:stopWatching(move)

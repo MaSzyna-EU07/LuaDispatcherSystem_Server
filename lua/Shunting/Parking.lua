@@ -40,6 +40,8 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local Parking = ShuntingJob:derive("Parking")
 
 Parking.CANNOT_SEND = "parking.cannotSend"
+Parking.NOT_SET_OFF = "parking.notSetOff"
+Parking.STANDING = "parking.standing"
 ---How many seconds to wait before trying the way back again, when it is not free.
 local RETRY_DELAY = 30
 ---The least time the train stays parked, in seconds: a shorter stay is not worth the moves.
@@ -471,6 +473,7 @@ function Parking:update()
 			return
 		end
 		if not self:isMoveDone(move) then
+			self:checkSetOff(move)
 			return
 		end
 		self:stopWatching(move)
