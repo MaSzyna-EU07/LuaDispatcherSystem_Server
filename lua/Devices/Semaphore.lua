@@ -134,6 +134,19 @@ function Semaphore:canSetImage(image)
 	return _API:eventExists(_Utils.deviceKey(self.id) .. "_" .. image)
 end
 
+---Returns whether the scenery has an event for any image of this semaphore which lets a train go past it (see `SpeedUtils.getProceedImages()`):
+---without any, e.g. as the semaphore is drawn with a wrong ID, it cannot show a signal to go on in the simulator, and the trains stop
+---in front of it, though their routes are set.
+---@return boolean
+function Semaphore:canShowProceed()
+	for i, image in ipairs(SpeedUtils.getProceedImages(self.semaphoreType == SemaphoreType.TM, self.shape)) do
+		if self:canSetImage(image) then
+			return true
+		end
+	end
+	return false
+end
+
 ---Returns whether the only signal this semaphore can show for a train to go on is the substitute signal (Sz), e.g. as the scenery
 ---has no other events for it: it can show Sz, and shows it for a train going at any speed, when the next semaphore shows a signal
 ---to go on, or when there is no next semaphore. It may still show another signal when the next semaphore shows a signal to stop,

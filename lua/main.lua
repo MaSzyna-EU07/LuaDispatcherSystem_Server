@@ -70,6 +70,7 @@ function _Init(scenario, filename)
 		-- Once the simulator has read the whole scenery.
 		_SimStarted = true
 		_CheckSimCircuits()
+		_CheckSimSemaphores()
 		_DoCallback("start")
 	end)
 end
@@ -90,6 +91,28 @@ function _CheckSimCircuits(schematicID)
 		end
 		if #tracks > 0 then
 			local message = Message("schematic.noCircuits", {schematic = name, tracks = Message.list(tracks)})
+			_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
+		end
+	end
+end
+
+---Tells the client about the semaphores of the given schematic, or of all of them, which cannot show any signal to go on, as the scenery
+---has no events for it (see `Semaphore:canShowProceed()`), e.g. drawn with a wrong ID: the trains stop in front of them. A semaphore of more
+---than one schematic is told on the first one only, when all of them are checked.
+---@param schematicID string? The shortcut of the schematic, if only that one is checked.
+function _CheckSimSemaphores(schematicID)
+	local told = {}
+	for i, name in ipairs(schematicID and {schematicID} or _Obj:getSchematicList()) do
+		local semaphores = {}
+		for j, semaphoreID in ipairs(_Utils.tableGetSortedKeys(_Obj:assertGetSchematic(name).index.semaphores)) do
+			local semaphore = _Obj:getSemaphore(semaphoreID)
+			if semaphore and not told[semaphoreID] and not semaphore:canShowProceed() then
+				told[semaphoreID] = true
+				table.insert(semaphores, semaphoreID)
+			end
+		end
+		if #semaphores > 0 then
+			local message = Message("schematic.noProceedEvents", {schematic = name, semaphores = Message.list(semaphores)})
 			_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
 		end
 	end
@@ -135,6 +158,7 @@ function _LoadSchematics(schematicID)
 		-- Before the start, the simulator may not have read the whole scenery yet: checked then once it has.
 		if _SimStarted then
 			_CheckSimCircuits(schematicID)
+			_CheckSimSemaphores(schematicID)
 		end
 	else
 		_Log.write("Failed to (re)load project file: " .. projFilename, Severity.ERROR)
