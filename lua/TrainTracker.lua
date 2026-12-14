@@ -120,7 +120,15 @@ function TrainTracker:new()
 	---as `_Ticks`, how many seconds it takes, and the front of the train then, see `:startCabChange()`.
 	---@type table<string, {since: integer, delay: number, track: string?, from: string?}>
 	self.cabChanges = {}
+	---Since when the driver's vehicle of each train has been seen standing, and when it has been asked last, as `_Ticks`, keyed by
+	---the timetable ID, see `:hasStood()`.
+	---@type table<string, {since: integer, askedAt: integer}>
+	self.standing = {}
 end
+
+---How many seconds may pass between two questions whether a train has stood (see `TrainTracker:hasStood()`) for it to be taken to have stood
+---all the time between them: more than the 5 s between two ticks of a dispatcher (see `Dispatcher:tick()`).
+local STANDING_ASKED_GAP = 15
 
 ---Executed when the front of the given train has entered the given track, once the track has counted its vehicle (see `:onVehicleEnter()`).
 ---The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already, e.g. by the cars
@@ -1298,6 +1306,42 @@ function TrainTracker:forgetTrain(timetableID)
 	self.towards[timetableID] = nil
 	-- A cab change still under way would turn the front found anew around, see `:getCabChangeLeft()`.
 	self.cabChanges[timetableID] = nil
+	self.standing[timetableID] = nil
+end
+
+---Returns whether the given train has stood for the given number of seconds: the vehicle of its driver, on the given track or else where
+---the train is known to be (see `:findDriverVehicle()`), has stood (see `API:vehicleIsStanding()`) each time it has been asked, the questions
+---being no more than `STANDING_ASKED_GAP` seconds apart, so that the driver is told to change the cab or to uncouple the locomotive only once
+---the train has stopped, e.g. at the W4 of its station. Returns `true` if the simulator does not tell the speeds (see `API:canReadVelocity()`),
+---and `false` if the driver is not found.
+---@param timetableID string The timetable ID of the train.
+---@param trackID string? The track the driver is on, if known.
+---@param seconds number How long the train must have stood.
+---@return boolean
+function TrainTracker:hasStood(timetableID, trackID, seconds)
+	if not _API:canReadVelocity() then
+		return true
+	end
+	local track = trackID and _Obj:getTrack(trackID)
+	local driver = nil
+	for i, vehicle in ipairs(track and track:getVehicles() or {}) do
+		if not driver and _API:trainGetName(vehicle) == timetableID then
+			driver = vehicle
+		end
+	end
+	driver = driver or self:findDriverVehicle(timetableID)
+	local standing = driver ~= nil and _API:vehicleIsStanding(driver)
+	if not standing then
+		self.standing[timetableID] = nil
+		return false
+	end
+	local entry = self.standing[timetableID]
+	if not entry or _Ticks - entry.askedAt > STANDING_ASKED_GAP then
+		entry = {since = _Ticks, askedAt = _Ticks}
+		self.standing[timetableID] = entry
+	end
+	entry.askedAt = _Ticks
+	return _Ticks - entry.since >= seconds
 end
 
 ---Returns the track the given train, standing at the end of the tracks (e.g. at a buffer stop), goes towards, while its front is not known

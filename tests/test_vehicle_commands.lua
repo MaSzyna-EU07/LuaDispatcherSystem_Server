@@ -97,59 +97,23 @@ T.test("a simulator which takes a timetable as text gets it so, without a file o
 	assert(#written == 0 and #commands == 1 and commands[1] == "loco:Shunt", table.concat(commands, ","))
 end)
 
-T.test("the stations where the train changes its direction get their mark only when the timetable is given again before the train leaves", function()
+T.test("the timetable has no mark @ of the stations where the train changes its direction, as the dispatcher tells the driver what to do there", function()
 	local texts = {}
 	_API.canSetTimetableText = function() return true end
 	---@diagnostic disable-next-line: duplicate-set-field
-	_API.vehicleSetTimetable = function(_, vehicle, text, speed) table.insert(texts, {vehicle = vehicle.name, text = text, speed = speed}) return true end
+	_API.vehicleSetTimetable = function(_, vehicle, text, speed) table.insert(texts, text) return true end
 	-- The locomotive runs around the train at A first, and the train changes its direction at B.
-	local data = {stations = {{name = "A", speed = 100, stopTime = 5, runAround = true}, {name = "B", travelTime = 10, stopTime = 10}, {name = "C", travelTime = 10}}}
-	local function marks(text) return select(2, text:gsub("po,@", "")) end
-	-- The driver has the timetable already, as the simulator names the train by it.
-	local driver = vehicle({name = "loco", timetable = "TME4"})
-	local track = setup(driver, car)
-	assert(TrainCommands.giveTimetable(track, "TME4", data, "10:00") == true)
-	local timetable = _Obj:assertGetTimetable("TME4")
-	timetable.reversalStations = {[2] = true}
-	assert(marks(texts[1].text) == 1 and timetable:hasReversalsToGive(), "only the run-around at A: " .. texts[1].text)
-	local given, why = TrainCommands.giveReversals(track, timetable)
-	assert(given and #texts == 2 and texts[2].speed == 0, tostring(why))
-	assert(marks(texts[2].text) == 1 and texts[2].text:find("B 2 10.15 |     ]\n[       |     |                              po,@", 1, true), texts[2].text)
-	assert(not timetable:hasReversalsToGive() and timetable:hasRunAroundAt(2))
-	-- A train coming into the scenery is not told to change the cab before it gets there.
-	track = setup(driver, car)
-	assert(TrainCommands.giveTimetable(track, "TME5", data, "10:00", nil, false, true) == true)
-	assert(_Obj:assertGetTimetable("TME5").reversalsGiven)
-	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
-end)
-
-T.test("a train given its timetable again stays in the cab its driver sits in, though the simulator puts the driver in the other one", function()
-	-- As MaSzyna does (`TController::takeTimetableOrders()`): the direction is the sign of the speed times the direction to the origin
-	-- of the scenery, here behind the front end of the vehicle; with the speed 0 always to the rear end.
-	local speeds = {}
-	local driver = vehicle({name = "loco", timetable = "TME6", cab = 0})
-	_API.canSetTimetableText = function() return true end
-	_API.canReadCabs = function() return true end
-	_API.vehicleGetCabs = function(_, v) return true, true, v.cab end
+	local TrainWays = require("lua.core.TrainWays")
+	local getReversalStops = TrainWays.getReversalStops
 	---@diagnostic disable-next-line: duplicate-set-field
-	_API.vehicleSetTimetable = function(_, v, text, speed)
-		table.insert(speeds, speed)
-		v.cab = -speed > 0 and 0 or 1
-		return true
-	end
-	local data = {stations = {{name = "A", speed = 100, stopTime = 5}, {name = "B", travelTime = 10}}}
-	local track = setup(driver, car)
-	-- A new timetable: the direction is found by the cab afterwards.
-	assert(TrainCommands.giveTimetable(track, "TME6", data, "10:00") == true and driver.cab == 1 and #speeds == 1)
-	-- Given again, standing: back to the front cab it sat in, with the speed the other way.
-	local timetable = _Obj:assertGetTimetable("TME6")
-	driver.cab, speeds = 0, {}
-	assert(TrainCommands.giveRunAroundHere(track, timetable) == true)
-	assert(driver.cab == 0 and table.concat(speeds, ",") == "0,0.1,-0.1", table.concat(speeds, ",") .. " cab " .. driver.cab)
-	-- In the rear cab, the speed 0 keeps it.
-	driver.cab, speeds = 1, {}
-	assert(TrainCommands.giveReversals(track, timetable) == true and driver.cab == 1 and #speeds == 1)
-	_API.canSetTimetableText, _API.vehicleSetTimetable, _API.canReadCabs, _API.vehicleGetCabs = nil, nil, nil, nil
+	TrainWays.getReversalStops = function() return {[2] = true} end
+	local data = {stations = {{name = "A", speed = 100, stopTime = 5, runAround = true}, {name = "B", travelTime = 10, stopTime = 10}, {name = "C", travelTime = 10}}}
+	local track = setup(vehicle({name = "loco", timetable = "TME4"}), car)
+	local given = TrainCommands.giveTimetable(track, "TME4", data, "10:00")
+	TrainWays.getReversalStops = getReversalStops
+	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
+	local timetable = _Obj:assertGetTimetable("TME4") --[[@as ServerTimetable]]
+	assert(given and #texts == 1 and timetable:turnsAt(1) and not texts[1]:find("@", 1, true), texts[1])
 end)
 
 T.finish()

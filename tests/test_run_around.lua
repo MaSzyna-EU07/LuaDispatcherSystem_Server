@@ -6,7 +6,6 @@ local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
-local TrainCommands = require("lua.Dispatcher.TrainCommands")
 _CurrentTime = Time.hm(10, 0)
 
 local commands, notifications = {}, {}
@@ -102,8 +101,9 @@ T.test("the moves are planned through the free tracks, back to the other end of 
 	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
 	assert(runAround.moves[1].target == "TX" and runAround.moves[2].target == "TA" and runAround.moves[3].target == "T1")
 	assert(runAround.moves[1].start == "S_1E" and runAround.moves[2].start == "S_X" and runAround.moves[3].start == "S_A")
-	-- The driver uncouples the locomotive on their own: nothing is sent.
-	assert(#commands == 0, table.concat(commands, ","))
+	-- The train stands (the simulator tells no speeds here): the driver is told to uncouple the locomotive at once.
+	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+	commands = {}
 end)
 
 ---Waits the given number of seconds, updating the run-arounds every second.
@@ -229,30 +229,22 @@ T.test("the first route is set only once the locomotive has been uncoupled, as a
 	_Obj.trainTracker.getConsist = getConsist
 end)
 
-T.test("a driver who has not uncoupled the locomotive while the train has been standing is told to, as the station may have no W4 for it", function()
+T.test("the driver is told to uncouple the locomotive only once the train has stood for a while, as it may still be braking to the W4", function()
 	setUp()
-	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
-	local tracks = {"T1", "TW1"}
-	local tracker = _Obj.trainTracker
-	---@diagnostic disable-next-line: duplicate-set-field
-	tracker.getConsist = function() return consist end
-	---@diagnostic disable-next-line: duplicate-set-field
-	tracker.getTracks = function() return tracks end
+	local standing = false
+	_API.canReadVelocity = function() return true end
+	_API.vehicleIsStanding = function() return standing end
 	_Obj:startRunAround(track("T1"))
 	wait(30)
-	-- The rear of the train has left the switch, and the train rolls on to the semaphore.
-	tracks = {"T1"}
-	wait(180)
-	assert(#commands == 0, "the train may still be rolling: " .. table.concat(commands, ","))
+	assert(#commands == 0, "the train is still moving: " .. table.concat(commands, ","))
+	standing = true
+	wait(5)
+	assert(#commands == 0, "it has not stood long enough: " .. table.concat(commands, ","))
 	wait(1)
 	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
-	wait(180)
+	wait(30)
 	assert(#commands == 1, "told once: " .. table.concat(commands, ","))
-	consist = {{vehicle = loco}}
-	wait(10)
-	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "too early for the first route")
-	wait(1)
-	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "move 1")
+	_API.canReadVelocity, _API.vehicleIsStanding = nil, nil
 end)
 
 T.test("the run-around is done once the locomotive has coupled to the cars and its driver has had the time to change the cab, which tells the direction", function()
@@ -291,10 +283,17 @@ T.test("a train which has arrived from the other side is run around the other wa
 	assert(runAround.moves[1].start == "S_1W" and runAround.moves[2].start == "S_A" and runAround.moves[3].start == "S_X")
 end)
 
-T.test("no run-around if the timetable does not have one at the station", function()
+T.test("a run-around at a station of the timetable without one, e.g. decided at run time, has the locomotive uncoupled by a command", function()
 	setUp(false)
+	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
+	assert(not timetable:turnsAt(2))
 	_Obj:startRunAround(track("T1"))
-	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no run-around", 1, true), notifications[1])
+	-- Told to shunt while standing at the W4 of the station, the driver no longer looks at it (MaSzyna `shuntAtStop`).
+	assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
+	-- The station stays in the timetable for the simulator, without any mark.
+	local text = timetable:generateSimText()
+	assert(text:find("Station", 1, true) and not text:find("@", 1, true), text)
 end)
 
 T.test("no run-around if the train does not stop at the station, as its departure time would not be waited for", function()
@@ -307,14 +306,7 @@ T.test("no run-around if the train does not stop at the station, as its departur
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 end)
 
-T.test("a train given the timetable with the run-around while standing has its locomotive uncoupled by a command", function()
-	setUp()
-	_Obj:startRunAround(track("T1"), true)
-	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
-	assert(runAround.uncouple and #commands == 1 and commands[1] == "loco:Shunt 0 0", table.concat(commands, ","))
-end)
-
-T.test("a run-around at a station which is not in the timetable needs no mark there, and the locomotive is uncoupled by a command", function()
+T.test("a run-around at a station which is not in the timetable has the locomotive uncoupled by a command as well", function()
 	createStation(false)
 	-- The train goes from Start to Far, and waits at Station, e.g. as it cannot go on from there.
 	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
@@ -325,8 +317,8 @@ T.test("a run-around at a station which is not in the timetable needs no mark th
 	enter("T1", car2)
 	commands, notifications = {}, {}
 	_Obj:startRunAround(track("T1"))
-	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
-	assert(runAround.uncouple and #commands == 1 and commands[1] == "loco:Shunt 0 0", "only the locomotive: " .. table.concat(commands, ","))
+	assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", "only the locomotive: " .. table.concat(commands, ","))
 end)
 
 T.test("the commands go only to the locomotive of the train, not to another train on the same track, and the run-around stops without it", function()
@@ -361,13 +353,11 @@ T.test("no run-around if there is more than one train on the track", function()
 	assert(notifications[1]:find("there are 2 trains on the track (TME1, TMS2)", 1, true), notifications[1])
 end)
 
-T.test("the station of the run-around is marked with @ in the timetable for the simulator", function()
+T.test("the station of the run-around has no mark @ in the timetable for the simulator, as the driver is told to uncouple there", function()
 	setUp()
-	local text = _Obj:assertGetTimetable("TME1"):generateSimText()
-	local _, marks = text:gsub("po,@", "")
-	assert(marks == 1, text)
-	setUp(false)
-	assert(not _Obj:assertGetTimetable("TME1"):generateSimText():find("@", 1, true))
+	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
+	local text = timetable:generateSimText()
+	assert(timetable:turnsAt(2) and text:find("Station", 1, true) and not text:find("@", 1, true), text)
 end)
 
 T.test("no run-around without a free way around the train", function()
@@ -385,31 +375,9 @@ T.test("no run-around through a track held for another move, nor one which is st
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no free way around the train", 1, true), notifications[1])
 	assert(holdOf("TA") == "-", "held without a run-around: " .. holdOf("TA"))
 	_Obj.trackHolds:release("TX", TrackHoldHolder.DISPATCHER, "dyspozytor")
-	assert(_Obj:startRunAround(track("T1"), nil, true) and holdOf("TX") == "0:TME1 6")
+	assert(_Obj:startRunAround(track("T1"), true) and holdOf("TX") == "0:TME1 6")
 	_Obj:stopRunAround(track("T1"))
 	assert(holdOf("TX") == "-" and holdOf("TA") == "-", holdOf("TX") .. ", " .. holdOf("TA"))
-end)
-
-T.test("a run-around decided at run time leaves the current station out of the timetable for the simulator until the train leaves", function()
-	createStation(false)
-	enter("TW1", loco)
-	enter("T1", loco)
-	free("TW1")
-	enter("T1", car1)
-	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
-	assert(not timetable:hasRunAroundAt(2) and not timetable:hasReversalsToGive())
-	local _, before = timetable:generateSimText():gsub("Station", "")
-	assert(TrainCommands.giveRunAroundHere(track("T1"), timetable))
-	-- Its W4 is then not one of the driver's stations: it does not turn shunting into driving as a train, and no `@` is needed.
-	local text = timetable:generateSimText()
-	local _, stations = text:gsub("Station", "")
-	assert(stations == before - 1 and not text:find("@", 1, true) and text:find("Start", 1, true) and timetable:hasReversalsToGive(), text)
-	assert(_Obj:startRunAround(track("T1"), true) and _Obj:getRunAround("TME1").uncouple, notifications[1])
-	_Obj:stopRunAround(track("T1"))
-	-- Given again before it leaves: with the station.
-	assert(TrainCommands.giveReversals(track("T1"), timetable))
-	local _, after = timetable:generateSimText():gsub("Station", "")
-	assert(after == before and not timetable:generateSimText():find("@", 1, true) and not timetable:hasReversalsToGive())
 end)
 
 T.test("a locomotive pushing its train, at its rear end, is run around it from that end", function()

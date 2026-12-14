@@ -41,7 +41,7 @@ local function entry(name, arrival, departure)
 end
 ---Registers a train with the given steps (track ID and timetable entry pairs) and returns its timetable.
 local function train(dispatcher, id, steps, stations)
-	local timetable = {id = id, currentStation = 1, stations = stations, hasReversalsToGive = function() return false end}
+	local timetable = {id = id, currentStation = 1, stations = stations}
 	local t = DispatcherTrain(dispatcher.schematic, timetable)
 	for _, s in ipairs(steps) do
 		table.insert(t.steps, {tile = tile(s[1], stationTracks[s[1]]), entry = s[2]})
@@ -125,28 +125,6 @@ T.test("the first station waits for the departure even without a stopping time",
 	assert(routes() == "st1->exitE", routes())
 end)
 
-T.test("a train which changes its direction on its way gets the marks of it right before it leaves its first track, once", function()
-	local d = newDispatcher()
-	local first = entry("X", Time.hm(10, 0), Time.hm(10, 0))
-	local tt = train(d, "R13", {{"st1", first}, {"exitE"}}, {first, entry("B", Time.hm(10, 30), Time.hm(10, 40)), entry("C", Time.hm(11, 0))})
-	local pending = true
-	tt.hasReversalsToGive = function() return pending end
-	local given = {}
-	local TrainCommands = require("lua.Dispatcher.TrainCommands")
-	local giveReversals = TrainCommands.giveReversals
-	---@diagnostic disable-next-line: duplicate-set-field
-	TrainCommands.giveReversals = function(track, timetable) table.insert(given, timetable.id) pending = false return true end
-	occupants.st1 = "R13"
-	at(9, 50)
-	d.trains[tt.id]:dispatch()
-	assert(#given == 0 and routes() == "", "not before the departure")
-	at(9, 59)
-	d.trains[tt.id]:dispatch()
-	d.trains[tt.id]:dispatch()
-	TrainCommands.giveReversals = giveReversals
-	assert(#given == 1 and given[1] == "R13" and routes() == "st1->exitE", table.concat(given, ",") .. " " .. routes())
-end)
-
 T.test("two stops on one schematic: the train is held at the first one", function()
 	local d = newDispatcher()
 	local s1, s2 = entry("X", Time.hm(10, 20), Time.hm(10, 22)), entry("Y", Time.hm(10, 30), Time.hm(10, 31))
@@ -178,14 +156,15 @@ T.test("a train going back from a station where it does not stop gets the way ba
 	assert(routes() == "exitW->st1,st1->exitW", routes())
 end)
 
----Registers the train R12 going back from the station X with a stop there, marked with `@` in its timetable, with a train tracker which tells
----whether it can be driven from its rear end, and the train standing there. Returns the train, the run-arounds started, and the cab changes.
+---Registers the train R12 going back from the station X with a stop there, where its timetable says it changes its direction, with a train
+---tracker which tells whether it can be driven from its rear end and whether it has stood, and the train there. Returns the train,
+---the run-arounds started, the cab changes, and a function setting whether it has stood.
 local function turningTrain(canReverse)
 	local d = newDispatcher()
 	local stop = entry("X", Time.hm(10, 10), Time.hm(10, 20))
 	local tt = train(d, "R12", {{"exitW"}, {"st1", stop}, {"exitW"}}, {entry("A", nil, Time.hm(10, 0)), stop, entry("A", Time.hm(10, 40))})
 	tt.currentStation = 2
-	tt.hasRunAroundAt = function(_, index) return index == 2 end
+	tt.turnsAt = function(_, index) return index == 2 end
 	local t = d.trains[tt.id]
 	t.steps[2].reverses = true
 	t.step = 2
@@ -194,6 +173,8 @@ local function turningTrain(canReverse)
 	tracker.canReverse = function() return canReverse end
 	tracker.startCabChange = function(_, id) table.insert(cabChanges, id) return 60 end
 	tracker.getCabChangeTime = function() return 180 end
+	local stood = true
+	tracker.hasStood = function() return stood end
 	---@diagnostic disable-next-line: duplicate-set-field
 	tracker.getHead = function() return {track = "st1"} end
 	_Obj.trainTracker = tracker
@@ -201,7 +182,7 @@ local function turningTrain(canReverse)
 	occupants.st1 = "R12"
 	_Ticks = 0
 	at(10, 12)
-	return t, runArounds, cabChanges
+	return t, runArounds, cabChanges, function(value) stood = value end
 end
 
 local function restoreObjects()
@@ -210,7 +191,7 @@ local function restoreObjects()
 	_Obj.getRunAround = function() return nil end
 end
 
-T.test("a train with a locomotive going back from a station marked with @ gets the locomotive run around it there", function()
+T.test("a train with a locomotive going back from a station where it changes its direction gets the locomotive run around it there", function()
 	local t, runArounds, cabChanges = turningTrain(false)
 	t:dispatch()
 	t:dispatch()
@@ -218,10 +199,10 @@ T.test("a train with a locomotive going back from a station marked with @ gets t
 	restoreObjects()
 end)
 
-T.test("a run-around at a station marked with @ which has not started, e.g. with no free way around the train, is tried again after a while, quietly", function()
+T.test("a run-around where the train changes its direction which has not started, e.g. with no free way around the train, is tried again after a while, quietly", function()
 	local t, runArounds = turningTrain(false)
 	local quiet = {}
-	_Obj.startRunAround = function(_, track, _, q) table.insert(runArounds, track) table.insert(quiet, tostring(q)) return false end
+	_Obj.startRunAround = function(_, track, q) table.insert(runArounds, track) table.insert(quiet, tostring(q)) return false end
 	t:dispatch()
 	_Ticks = 29
 	t:dispatch()
@@ -239,48 +220,32 @@ T.test("a run-around at a station marked with @ which has not started, e.g. with
 	restoreObjects()
 end)
 
-T.test("a multiple unit going back from a station marked with @ changes the cab on its own there, and is told to if it has not in time", function()
-	local t, runArounds, cabChanges = turningTrain(true)
+T.test("a multiple unit going back from a station where it changes its direction is told to change the cab there once it stands", function()
+	local t, runArounds, cabChanges, setStood = turningTrain(true)
 	local sent = {}
 	local TrainCommands = require("lua.Dispatcher.TrainCommands")
 	local send = TrainCommands.send
 	---@diagnostic disable-next-line: duplicate-set-field
 	TrainCommands.send = function(_, command) table.insert(sent, command) return true end
-	local behind = true
-	---@diagnostic disable-next-line: invisible, duplicate-set-field
-	t.startsBehind = function() return behind end
-	_Ticks = 1000
-	t:dispatch()
-	assert(#cabChanges == 0 and #sent == 0 and #runArounds == 0 and routes() == "", "the cab change is waited for, without telling the driver")
-	assert(t.steps[2].turnStarted and t.steps[2].ownCabChangeUntil == 1000 + 60 + 180)
-	-- The driver has changed the cab: the way out starts in front of the train now.
-	behind = false
-	at(10, 20)
-	t:dispatch()
-	assert(#sent == 0 and routes() == "st1->exitW", routes())
-	-- A driver who has not changed the cab in time, e.g. without a W4 of the station, is told to.
-	t, runArounds, cabChanges = turningTrain(true)
 	---@diagnostic disable-next-line: invisible, duplicate-set-field
 	t.startsBehind = function() return true end
-	_Ticks = 1000
-	t:dispatch()
-	_Ticks = 1000 + 239
-	t:dispatch()
-	assert(#sent == 0, "still waited for")
-	_Ticks = 1000 + 240
 	local assertGetTrack = _Obj.assertGetTrack
 	_Obj.assertGetTrack = function(_, id) return {id = id} end
+	setStood(false)
+	t:dispatch()
+	assert(#sent == 0 and #runArounds == 0 and t.waitsToStand and routes() == "", "not told while it may still be moving")
+	setStood(true)
 	t:dispatch()
 	_Obj.assertGetTrack = assertGetTrack
 	TrainCommands.send = send
-	assert(#sent == 1 and sent[1] == "Change_direction" and #cabChanges == 1, table.concat(sent, ","))
+	assert(#sent == 1 and sent[1] == "Change_direction" and #cabChanges == 1 and #runArounds == 0 and not t.waitsToStand, table.concat(sent, ","))
 	restoreObjects()
 end)
 
 T.test("a track where the locomotive can be run around the train is picked where it goes back, or where its timetable has a run-around", function()
 	local a, b, c = entry("A", nil, Time.hm(10, 0)), entry("B", Time.hm(10, 10), Time.hm(10, 20)), entry("C", Time.hm(10, 30), nil)
 	local marked = {}
-	local train = {timetable = {id = "R13", stations = {a, b, c}, hasRunAroundAt = function(_, i) return marked[i] == true end}}
+	local train = {timetable = {id = "R13", stations = {a, b, c}, turnsAt = function(_, i) return marked[i] == true end}}
 	local tracker = T.simpleTrainTracker()
 	---@type boolean?
 	local canReverse = false

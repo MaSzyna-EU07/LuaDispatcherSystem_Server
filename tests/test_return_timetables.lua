@@ -126,7 +126,7 @@ local function finish(value, canReverse)
 	_Obj.trainTracker.getTracks = function() return {} end
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
-	_Obj.startRunAround = function(_, track, givenStanding) table.insert(runArounds, track.id .. (givenStanding and " standing" or "")) end
+	_Obj.startRunAround = function(_, track) table.insert(runArounds, track.id) end
 	return timetable, runArounds
 end
 
@@ -161,10 +161,9 @@ T.test("a locomotive which cannot go the other way runs around its train, which 
 	local _, runArounds = finish(true, false)
 	wait(ReturnTimetables.ISSUE_DELAY)
 	local back = assert(_Obj:getTimetable("R0"))
-	assert(back:hasRunAroundAt(1) and #runArounds == 1 and runArounds[1] == "T1 standing", "the run-around is started, uncoupling by a command: " .. tostring(runArounds[1]))
-	-- The station it stands at is left out of the timetable for the driver until it leaves, so that its W4 does not turn shunting
-	-- into driving as a train (see `TrainCommands.giveRunAroundHere()`).
-	assert(back.runAroundHere == 1 and #given == 1 and not given[1]:find("| D %d") and given[1]:find("| C %d") and not given[1]:find("@", 1, true), given[1])
+	assert(back:turnsAt(1) and #runArounds == 1 and runArounds[1] == "T1", "the run-around is started: " .. tostring(runArounds[1]))
+	-- The driver gets no mark @ of any station: the locomotive is uncoupled by a command (see `RunAround`).
+	assert(#given == 1 and given[1]:find("| D %d") and not given[1]:find("@", 1, true), given[1])
 	assert(back.stations[1].departure:str() == "10:40", "20 minutes: " .. back.stations[1].departure:str())
 end)
 
@@ -191,7 +190,7 @@ T.test("the driver is found by the vehicle known when the train has finished, as
 	_Obj.trainTracker.findDriverVehicle = function() return nil end
 	canReverse = nil
 	wait(ReturnTimetables.ISSUE_DELAY)
-	assert(driver and _Obj:getTimetable("R0") and _Obj:getTimetable("R0"):hasRunAroundAt(1), tostring(notifications[#notifications]))
+	assert(driver and _Obj:getTimetable("R0") and _Obj:getTimetable("R0"):turnsAt(1), tostring(notifications[#notifications]))
 end)
 
 T.test("a driver who has left the vehicle known since the end of the timetable is looked for on the tracks of the train", function()

@@ -92,22 +92,18 @@ T.test("ServerTimetable builds the stops and inherits the core methods", functio
 	assert(st:generateSimText():find("Siedlce", 1, true))
 end)
 
-T.test("the stations where the way of the train leads back are marked with @ in the timetable for the simulator", function()
+T.test("the stations where the way of the train leads back are found, and the timetable for the simulator has no mark @ of them", function()
 	_CurrentTime = Time.hm(10, 0)
 	local TrainWays = require("lua.core.TrainWays")
 	local getReversalStops = TrainWays.getReversalStops
 	---@diagnostic disable-next-line: duplicate-set-field
 	TrainWays.getReversalStops = function() return {[2] = true} end
 	local st = ServerTimetable("TME3", {stations = {{name = "A", stopTime = 1}, {name = "B", travelTime = 5, stopTime = 10}, {name = "A", travelTime = 5}}}, "10:30")
-	assert(not st:generateSimText():find("@", 1, true) and not st:hasRunAroundAt(2), "not before they are found")
+	assert(not st:turnsAt(2), "not before they are found")
 	st:markReversals()
 	TrainWays.getReversalStops = getReversalStops
-	assert(not st:generateSimText():find("@", 1, true) and not st:hasRunAroundAt(2) and st:hasReversalsToGive(), "not before they are given")
-	st.reversalsGiven = true
-	local _, marks = st:generateSimText():gsub("po,@", "")
-	assert(marks == 1 and st:hasRunAroundAt(2) and not st:hasRunAroundAt(1) and not st:hasReversalsToGive(), st:generateSimText())
-	st.markedFrom = 3
-	assert(not st:generateSimText():find("@", 1, true) and st:hasRunAroundAt(2), "none before the first station with its mark")
+	assert(st:turnsAt(2) and not st:turnsAt(1) and not st:turnsAt(3), "the station where it goes back")
+	assert(not st:generateSimText():find("@", 1, true), st:generateSimText())
 end)
 
 T.test("timetable issued after midnight has its times on day 1", function()

@@ -19,20 +19,13 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---(see `RunAround:updateCoupling()`).
 ---Moving the locomotive needs only a shunting signal (Ms2), as the driver is shunting by then.
 ---
----The station must be marked with `@` in the timetable of the train (`ServerTimetable:hasRunAroundAt()`): an AI driver standing at the W4
----of a station from its timetable turns any shunting order back into driving as a train, unless the station has that mark.
----With it, the driver uncouples the locomotive on their own after stopping (with the cars behind it), goes on shunting and no longer
----looks at that W4. That is why no command is sent to uncouple: sent to an uncoupled locomotive, `Shunt 0 0` would hold it in place.
----The scenery may have no W4 of the station for the track of the train, though (e.g. Grzebowilk): the driver then stops in front of the semaphore
----without uncoupling, and is told to uncouple once the train has been standing for a while (see `RunAround:uncoupleIfStanding()`).
----At a station which is not in the timetable of the train, the driver has no W4 of its own station, so no mark is needed there,
----and the locomotive is uncoupled with `Shunt 0 0` instead (`uncouple`), as it is for a train given the timetable with the mark while it has been
----standing at the station, e.g. the next one of its circulation (see `ReturnTimetables:issue()`): its driver has stopped without the mark,
----and does not uncouple on their own. A train standing the wrong way at a station of its timetable is given it without that station instead
----(see `TrainCommands.giveRunAroundHere()`). Either way, once it has coupled to the other end of the train, the driver changes the cab
----and drives as a train again (`Shunt -3 -<couplers>`, see `RunAround:getCouplers()`).
+---The locomotive is uncoupled with `Shunt 0 0` once the train stands (see `RunAround:uncoupleOnceStanding()`), at any station: a driver told
+---to shunt while standing at the W4 of a station of the timetable no longer looks at that W4 until they drive as a train again (MaSzyna
+---`TController`, `shuntAtStop`), while a driver still moving would not uncouple there. Once it has coupled to the other end of the train,
+---the driver changes the cab and drives as a train again (`Shunt -3 -<couplers>`, see `RunAround:getCouplers()`), and waits at the W4
+---for the time of departure.
 ---@class RunAround : ShuntingJob
----@overload fun(schematic: Schematic, trackID: string, timetableID: string, uncouple: boolean?): RunAround
+---@overload fun(schematic: Schematic, trackID: string, timetableID: string): RunAround
 local RunAround = ShuntingJob:derive("RunAround")
 
 ---The couplers (a sum of the coupler bits) the locomotive couples to freight cars with.
@@ -50,22 +43,19 @@ local STOP_DELAY = 10
 ---then (see `RunAround:isUncoupled()`). The route is not set before `ShuntingJob.ROUTE_DELAY` after the start anyway.
 local UNCOUPLED_DELAY = 10
 
----How many seconds the tracks of the train must stay the same, as it stands, before its driver, who has not uncoupled the locomotive on their own,
----is told to (see `RunAround:uncoupleIfStanding()`).
-local UNCOUPLE_COMMAND_DELAY = 180
+---How many seconds the train must have stood before its driver is told to uncouple the locomotive (see `RunAround:uncoupleOnceStanding()`).
+local STAND_TIME = 5
 
 ---How many seconds to wait after the locomotive has coupled to the cars before the direction of the train is found by the cab of its driver,
 ---who changes the cab right after coupling (see `RunAround:updateCoupling()`).
 local CAB_CHANGE_DELAY = 15
 
----Where the run-around of a train starts: the timetable ID of the train, the schematic the run-around is planned on, and whether the station
----is not in the timetable of the driver (also when left out of it, see `TrainCommands.giveRunAroundHere()`), so that the locomotive is uncoupled
----by a command (see `RunAround:new()`).
----@alias RunAroundStart {timetableID: string, schematic: Schematic, offTimetable: boolean}
+---Where the run-around of a train starts: the timetable ID of the train, and the schematic the run-around is planned on.
+---@alias RunAroundStart {timetableID: string, schematic: Schematic}
 
 ---Returns where the run-around of the train standing on the given track starts, or `nil` and why it cannot be started: no train or more than
 ---one stands there, its run-around is in progress already, its locomotive cannot be shunted on any schematic of the track, or its timetable
----has no run-around or no stop at its station.
+---has no stop at its station.
 ---@param track Track The track the train is standing on.
 ---@param inProgress table<string, RunAround> The run-arounds in progress, keyed by the timetable IDs of their trains.
 ---@return RunAroundStart?, Message?
@@ -85,30 +75,23 @@ function RunAround.check(track, inProgress)
 	if not schematic then
 		return nil, Message("runAround.noShuntTarget")
 	end
-	-- See `RunAround` for why the timetable must say so. At a station which is not in its timetable, e.g. where the train waits
-	-- as it cannot go on, the driver has no W4 of its own station there: the locomotive is uncoupled by a command instead.
+	-- Also at a station which is not in its timetable, e.g. where the train waits as it cannot go on.
 	local timetable = _Obj:getTimetable(timetableID)
 	local station = _MapIndex:getStationForTrack(track.id)
 	local offTimetable = timetable ~= nil and station ~= nil and not timetable:hasStation(station)
-	-- The current station left out of the timetable for the simulator, see `TrainCommands.giveRunAroundHere()`: it is off the timetable for the driver.
-	local leftOut = timetable ~= nil and (timetable --[[@as ServerTimetable]]).runAroundHere == timetable.currentStation
-	if not offTimetable and not leftOut and not (timetable and timetable:hasRunAroundAt(timetable.currentStation)) then
-		return nil, Message("runAround.notInTimetable")
-	elseif not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
+	if not offTimetable and timetable and not timetable:hasStopAt(timetable.currentStation) then
 		-- Without a stop, the route out of the station would be set right after the run-around, without waiting for the departure time.
 		return nil, Message("runAround.noStop")
 	end
-	return {timetableID = timetableID, schematic = schematic, offTimetable = offTimetable or leftOut}
+	return {timetableID = timetableID, schematic = schematic}
 end
 
 ---Creates a run-around for the train standing on the given track. Call `:plan()` and then `:start()`.
 ---@param schematic Schematic The schematic the train is on.
 ---@param trackID string The track the train is standing on.
 ---@param timetableID string The timetable of the train.
----@param uncouple boolean? Whether the locomotive is uncoupled by a command, at a station which is not in the timetable of the train.
-function RunAround:new(schematic, trackID, timetableID, uncouple)
+function RunAround:new(schematic, trackID, timetableID)
 	ShuntingJob.new(self, schematic, trackID, timetableID)
-	self.uncouple = uncouple == true
 	---The three moves of the locomotive.
 	---@type ShuntingMove[]
 	self.moves = {}
@@ -123,19 +106,17 @@ function RunAround:new(schematic, trackID, timetableID, uncouple)
 	---The front of the train is set to come from there when the run-around is done, as the train will then leave the other way.
 	---@type string?
 	self.farEnd = nil
-	---How many vehicles the train has when the run-around starts, as the train tracker reads them by the couplers (see `TrainTracker:getConsist()`),
-	---or `nil` if it cannot tell: the first route is set only once the locomotive has been uncoupled, see `:isUncoupled()`.
+	---How many vehicles the train has when its driver is told to uncouple the locomotive, as the train tracker reads them by the couplers
+	---(see `TrainTracker:getConsist()`), or `nil` if it cannot tell: the first route is set only once the locomotive has been uncoupled,
+	---see `:isUncoupled()`.
 	---@type integer?
 	self.consistLength = nil
+	---Whether the driver has been told to uncouple the locomotive, see `:uncoupleOnceStanding()`.
+	self.uncoupleSent = false
 	---Whether the locomotive has been uncoupled from the cars, see `:isUncoupled()`.
 	self.uncoupled = false
 	---Whether the log has been told that the run-around waits for the locomotive to be uncoupled.
 	self.uncouplingTold = false
-	---The tracks of the train, as one text, the last time they have been looked at while waiting for the locomotive to be uncoupled,
-	---and since when they have been so, as `_Ticks`, see `:uncoupleIfStanding()`.
-	---@type string?
-	self.tracksKey = nil
-	self.tracksSince = 0
 	---When the locomotive has been seen coupled to the cars again, as `_Ticks`, see `:updateCoupling()`.
 	---@type integer?
 	self.coupledAt = nil
@@ -285,8 +266,8 @@ function RunAround:plan()
 	return true
 end
 
----Starts the run-around: the tracks X and Y are held for the train (see `TrackHolds`). The driver uncouples the locomotive on their own,
----or is told to, see the class description.
+---Starts the run-around: the tracks X and Y are held for the train (see `TrackHolds`), and the driver is told to uncouple the locomotive
+---once the train stands, see `:uncoupleOnceStanding()`.
 function RunAround:start()
 	assert(#self.moves == 3, "Plan the run-around first")
 	local holder, id = self:getHolder()
@@ -295,16 +276,25 @@ function RunAround:start()
 	self.state = "moving"
 	self.move = 1
 	self.current = self.moves[1]
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	self.consistLength = consist and #consist or nil
-	if self.uncouple then
-		local sent = self:sendCommand(self.trackID, "Shunt", 0, 0)
-		if not sent then
-			return
-		end
-	end
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY
 	self:say(Message("runAround.started", {first = self.moves[1].target, second = self.moves[2].target}), NotificationColor.GREEN)
+	self:uncoupleOnceStanding()
+end
+
+---Tells the driver to uncouple the locomotive (`Shunt 0 0`), once, as soon as the train has stood for `STAND_TIME` (see `TrainTracker:hasStood()`):
+---e.g. a train coming back from its parking track may still be moving to the W4 of its station. The route of the first move is set
+---`ShuntingJob.ROUTE_DELAY` after it at the earliest.
+---@private
+function RunAround:uncoupleOnceStanding()
+	if self.uncoupleSent or not _Obj.trainTracker:hasStood(self.timetableID, self.trackID, STAND_TIME) then
+		return
+	end
+	self.uncoupleSent = true
+	local consist = _Obj.trainTracker:getConsist(self.timetableID)
+	self.consistLength = consist and #consist or nil
+	if self:sendCommand(self.trackID, "Shunt", 0, 0) then
+		self.routeAllowedAt = math.max(self.routeAllowedAt, _Ticks + ShuntingJob.ROUTE_DELAY)
+	end
 end
 
 ---Advances the run-around. Called every second.
@@ -318,14 +308,16 @@ function RunAround:update()
 	end
 	local move = self.moves[self.move]
 	if not move.routeSet then
+		if not self.uncoupleSent then
+			self:uncoupleOnceStanding()
+			return
+		end
 		if not self.uncoupled then
 			local uncoupled = self:isUncoupled()
 			self.uncoupled = uncoupled
 			if uncoupled and self.uncouplingTold then
 				-- The driver has only just uncoupled the locomotive: they get the time to go on shunting.
 				self.routeAllowedAt = math.max(self.routeAllowedAt, _Ticks + UNCOUPLED_DELAY)
-			elseif not uncoupled then
-				self:uncoupleIfStanding()
 			end
 		end
 		if self.uncoupled and _Ticks >= self.routeAllowedAt then
@@ -367,9 +359,8 @@ function RunAround:update()
 end
 
 ---Returns whether the locomotive has been uncoupled from the cars of its train, so that its first move can start: the consist of its driver
----has fewer vehicles than when the run-around has started (see `consistLength`). The route of the first move must not be set before:
----a driver who has not stopped at the W4 of the station yet, still driving as a train, would go on shunting at its shunting signal
----with the whole train, without uncoupling the locomotive (with the mark `@` the driver uncouples it only after stopping at that W4).
+---has fewer vehicles than when they have been told to uncouple it (see `consistLength`). The route of the first move must not be set before:
+---the driver would go on shunting at its shunting signal with the whole train.
 ---Returns `true` if the train tracker cannot tell the consist, so that the moves start after `ShuntingJob.ROUTE_DELAY` only.
 ---@private
 ---@return boolean
@@ -383,27 +374,6 @@ function RunAround:isUncoupled()
 		_Log.write(string.format("Run-around of %s on %s: waiting for the locomotive to be uncoupled from its %d vehicles", self.timetableID, self.trackID, self.consistLength - 1), Severity.INFO)
 	end
 	return false
-end
-
----Tells the driver to uncouple the locomotive (`Shunt 0 0`), once, if they have not uncoupled it on their own while the train has been standing
----for `UNCOUPLE_COMMAND_DELAY`, i.e. its tracks have stayed the same (see `TrainTracker:getTracks()`): the mark `@` takes effect only
----at the W4 of the station, which the scenery may not have for the track of the train. A driver who has stopped at it has uncoupled by then.
----@private
-function RunAround:uncoupleIfStanding()
-	if self.uncouple then
-		return
-	end
-	local key = table.concat(_Obj.trainTracker:getTracks(self.timetableID), ",")
-	if key ~= self.tracksKey then
-		self.tracksKey, self.tracksSince = key, _Ticks
-		return
-	end
-	if _Ticks < self.tracksSince + UNCOUPLE_COMMAND_DELAY then
-		return
-	end
-	self.uncouple = true
-	_Log.write(string.format("Run-around of %s on %s: the driver has not uncoupled the locomotive on their own within %d s of standing, e.g. without a W4 of the station there: told to", self.timetableID, self.trackID, UNCOUPLE_COMMAND_DELAY), Severity.INFO)
-	self:sendCommand(self.trackID, "Shunt", 0, 0)
 end
 
 ---Finishes the run-around once the locomotive has coupled to the cars (its consist has as many vehicles as at the start, see `consistLength`)

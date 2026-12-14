@@ -2,7 +2,6 @@ local LeaveCarsTask = require("lua.Shunting.LeaveCarsTask")
 local OwnShuntingTask = require("lua.Shunting.OwnShuntingTask")
 local Severity = require("lua.core.Utils.LogSeverity")
 local ShuntingTask = require("lua.Shunting.ShuntingTask")
-local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local TrackHold = require("lua.core.TrackHold")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
@@ -14,10 +13,9 @@ local Class = require("lua.core.class")
 ---`TimetableFile.checkStationShunting()`), like a pickup goods train: its actions, done one after another (see `OwnShuntingTask`), drop cars
 ---on other tracks, or pick them up, or leave the last cars of the train on its track (see `LeaveCarsTask`). The train does not leave until they have been done (see `Objects:holdsForTrainShunting()`).
 ---
----They start once the train has stood at the station for `START_DELAY` seconds of the simulation since its arrival. The driver is given
----the timetable without that station first, as for a run-around (see `TrainCommands.giveRunAroundHere()`): the W4 of the station would turn
----shunting back into driving as a train. The station is given back when the train leaves (see `DispatcherTrain:giveReversalsBeforeLeaving()`):
----once they have been done, the train gets a new plan.
+---They start once the train has stood at the station for `START_DELAY` seconds of the simulation since its arrival, by commands to its driver:
+---told to shunt while standing at the W4 of the station, the driver no longer looks at it until they drive as a train again, e.g. at the signal
+---of the departure (MaSzyna `TController`, `shuntAtStop`). Once they have been done, the train gets a new plan.
 ---
 ---An action which cannot start, e.g. as there is no way for it, or its tracks are held for another move, is tried again every `RETRY` seconds;
 ---the client is told why only the first time. If it stops after the locomotive has been uncoupled from its train, the train is not as it has
@@ -99,8 +97,8 @@ function TrainShunting:new(timetable, stationIndex, trackID)
 	self.retryAt = 0
 	---Whether the client has been told why an action has not started.
 	self.told = false
-	---Whether the driver has been given the timetable without the station, so that the train needs a new plan once the shunting has finished.
-	self.given = false
+	---Whether an action has started, so that the train needs a new plan once the shunting has finished.
+	self.started = false
 	---Whether the shunting has been skipped by the dispatcher.
 	self.skipped = false
 end
@@ -196,20 +194,18 @@ function TrainShunting:getCouplers()
 	return ShuntingTask.FREIGHT_COUPLERS
 end
 
----Starts the current action: holds the track of the train and the other track of the action for the shunting (see `TrackHolds`), and gives
----the driver the timetable without the station, if they have not got it yet. If it cannot start, it is tried again (see `:onFailed()`):
----the timetable is given only once the tracks of the action are known to be right and free, so that the train is left as it is otherwise.
+---Starts the current action: holds the track of the train and the other track of the action for the shunting (see `TrackHolds`).
+---If it cannot start, it is tried again (see `:onFailed()`): nothing is told to the driver before the tracks of the action are known
+---to be right and free, so that the train is left as it is otherwise.
 ---@private
 function TrainShunting:startAction()
-	local timetable = self.timetable
-	local track = _Obj:getTrack(self.trackID)
-	if not track then
+	if not _Obj:getTrack(self.trackID) then
 		self:onFailed(Message("shunting.noShuntTarget", {track = self.trackID}), false)
 		return
 	end
 	local action = self.actions[self.action]
 	if action.leave then
-		self:startLeaving(track, action)
+		self:startLeaving(action)
 		return
 	end
 	-- One of them, see `TimetableFile.checkShuntingAction()`.
@@ -235,14 +231,7 @@ function TrainShunting:startAction()
 		self:onFailed(problem, false)
 		return
 	end
-	if timetable.runAroundHere ~= timetable.currentStation then
-		local given, notGiven = TrainCommands.giveRunAroundHere(track, timetable)
-		if not given then
-			self:onFailed(Message("trainShunting.notGiven", {problem = notGiven}), false)
-			return
-		end
-	end
-	self.given = true
+	self.started = true
 	local task = OwnShuntingTask(assert(schematic), self.trackID, self.timetableID, action, self:getCouplers())
 	-- Tried again quietly, see `:onFailed()`.
 	task:begin(self:getActionMessage(), not self.told)
@@ -251,22 +240,11 @@ function TrainShunting:startAction()
 	self.task, self.state = task, "running"
 end
 
----Starts the given action leaving the last cars of the train on the given track it stands on (see `LeaveCarsTask`): gives the driver
----the timetable without the station first, if they have not got it yet, as the W4 of the station would turn shunting back into driving
----as a train.
+---Starts the given action leaving the last cars of the train on the track it stands on (see `LeaveCarsTask`).
 ---@private
----@param track Track The track of the train.
 ---@param action TrainShuntingAction The action.
-function TrainShunting:startLeaving(track, action)
-	local timetable = self.timetable
-	if timetable.runAroundHere ~= timetable.currentStation then
-		local given, notGiven = TrainCommands.giveRunAroundHere(track, timetable)
-		if not given then
-			self:onFailed(Message("trainShunting.notGiven", {problem = notGiven}), false)
-			return
-		end
-	end
-	self.given = true
+function TrainShunting:startLeaving(action)
+	self.started = true
 	local task = LeaveCarsTask(self.trackID, self.timetableID, action)
 	task:begin(self:getActionMessage(), not self.told)
 	self.task, self.state = task, "running"

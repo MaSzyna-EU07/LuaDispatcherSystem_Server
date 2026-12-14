@@ -55,6 +55,7 @@ _Obj = {
 		startCabChange = TrainTracker.startCabChange,
 		getCabChangeTime = TrainTracker.getCabChangeTime,
 		getCabChangeLeft = TrainTracker.getCabChangeLeft,
+		hasStood = function() return true end,
 		reverseHead = function()
 			reversed = reversed + 1
 			head = {track = head.track, from = "after", dir = 2, tile = st1}
@@ -79,7 +80,7 @@ local function newTrain()
 	head = {track = "st1", from = "before", dir = 1, tile = st1}
 	_CurrentTime, _Ticks = Time.hm(10, 0), 0
 	local entry = {name = "X", track = "1", arrival = Time.hm(10, 0), departure = Time.hm(10, 15)}
-	local train = DispatcherTrain(schematic, {id = "R1", hasReversalsToGive = function() return false end, stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
+	local train = DispatcherTrain(schematic, {id = "R1", stations = {{name = "A", departure = Time.hm(9, 50)}, entry, {name = "B", arrival = Time.hm(10, 40)}}})
 	train.steps = {{tile = st1, entry = entry}, {tile = exitE}}
 	train.overtakingDecided = true
 	return train
@@ -141,19 +142,17 @@ T.test("a train pushed by its locomotive, whose way starts in front of it, has t
 	canLead = false
 	local started = {}
 	_MapIndex.getStationForTrack = function(_, id) return id == "st1" and "X" or nil end
-	_Obj.startRunAround = function(_, track, givenStanding, quiet)
-		table.insert(started, string.format("%s %s %s", track.id, tostring(givenStanding), tostring(quiet)))
+	_Obj.startRunAround = function(_, track, quiet)
+		table.insert(started, string.format("%s %s", track.id, tostring(quiet)))
 		return true
 	end
 	local timetable = train.timetable
 	timetable.currentStation = 2
 	timetable.hasStation = function(_, station) return station == "X" end
-	-- Its timetable has been given without its current station already (see `TrainCommands.giveRunAroundHere()`).
-	timetable.runAroundHere = 2
 	train:dispatch()
 	assert(train.runAroundOn == "st1" and #routes == 0, "not to be run around: " .. table.concat(routes, ","))
 	-- The driver changes the direction on their own when told to uncouple the locomotive with the cars in front (see `RunAround:plan()`).
-	assert(#started == 1 and started[1] == "st1 false false" and #commands == 0, table.concat(started, "; ") .. " / " .. table.concat(commands, ","))
+	assert(#started == 1 and started[1] == "st1 false" and #commands == 0, table.concat(started, "; ") .. " / " .. table.concat(commands, ","))
 	assert(train.status.reason == require("lua.core.Enums.TrainWaitReason").RUN_AROUND, "status " .. tostring(train.status.reason))
 	_CurrentTime, _Ticks = Time.hm(10, 2), 120
 	train:dispatch()

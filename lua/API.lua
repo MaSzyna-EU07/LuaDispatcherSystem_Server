@@ -16,6 +16,9 @@ function API:new()
 	-- The API has no state.
 end
 
+---The speed in km/h below which a vehicle is taken to stand (see `API:vehicleIsStanding()`).
+API.STANDING_SPEED = 0.1
+
 ---Prints a message to the log.
 ---@param message string The message to be printed to the log.
 function API:log(message)
@@ -156,6 +159,22 @@ end
 function API:vehicleGetCabs(vehicle)
 	local front, rear, occupied = api.dynobj_getcabs(vehicle)
 	return _Recorder:onVehicleCabs(vehicle, front == true, rear == true, occupied)
+end
+
+---Returns whether the simulator tells the speeds of the vehicles (`dynobj_getvelocity`, MaSzyna `staging` since 2026-12), so that a driver
+---is told to change the cab or to uncouple the locomotive only once the train stands (see `TrainTracker:hasStood()`).
+---@return boolean
+function API:canReadVelocity()
+	return api.dynobj_getvelocity ~= nil
+end
+
+---Returns whether the specified vehicle stands: its speed is below `API.STANDING_SPEED`, or the simulator gives none. Only a simulator
+---which can (see `:canReadVelocity()`) is asked.
+---@param vehicle TDynamicObject* The vehicle.
+---@return boolean
+function API:vehicleIsStanding(vehicle)
+	local speed = api.dynobj_getvelocity(vehicle)
+	return _Recorder:onVehicleStanding(vehicle, speed == nil or speed < API.STANDING_SPEED)
 end
 
 ---Returns whether the simulator tells the isolated circuit past each end of a vehicle (`dynobj_getnextisolated`, MaSzyna `staging`

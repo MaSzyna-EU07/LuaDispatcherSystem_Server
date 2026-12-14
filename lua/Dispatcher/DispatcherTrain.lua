@@ -37,12 +37,10 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
 ---@field reverses boolean? Set on the station track the train changes its direction on to go on, as its way through the map leads back from there
 ---(see `MapPathNode.reverses`): the way out of it is set only once the train is on that track, see `DispatcherTrain:isStepReady()`.
----@field turnStarted boolean? Set once the train has started to change its direction on this step, at a station with the mark `@`: its locomotive
----runs around it, or its driver changes the cab on their own, see `DispatcherTrain:turnAtMarkedStation()`.
----@field ownCabChangeUntil integer? Until when the driver of the train, which can be driven from its rear end, is waited for to change the cab
----on their own on this step, at a station with the mark `@`, as `_Ticks`, see `DispatcherTrain:turnAtMarkedStation()`.
+---@field turnStarted boolean? Set once the locomotive of the train has started to run around it on this step, where the train changes
+---its direction, see `DispatcherTrain:turnAtStation()`.
 ---@field runAroundRetryAt integer? When the run-around of the locomotive on this step, which has not started, is tried again, as `_Ticks`,
----see `DispatcherTrain:turnAtMarkedStation()`.
+---see `DispatcherTrain:turnAtStation()`.
 ---@field waitsForLine boolean? Set on the side track a train which does not stop on the station waits on for its way out, see `DispatcherTrain:mayWaitAt()`.
 
 ---The state of a train waiting on a side track of a station to let faster trains pass, see `DispatcherTrain:isHeld()`.
@@ -82,9 +80,9 @@ local PASSENGER_PRIORITY = 2
 local PASSING_WAIT = 60
 ---How many meters longer than a train a track must be for the train to fit on it, as the AI does not stop exactly at the semaphore.
 local FIT_MARGIN = 10
----How many seconds the driver of a train which can be driven from its rear end, standing on the track of a station marked with `@`, gets to stop
----at the W4 there before the time to change the cab on their own (see `TrainTracker:getCabChangeTime()`) starts, see `DispatcherTrain:turnAtMarkedStation()`.
-local OWN_CAB_CHANGE_STOP = 60
+---How many seconds a train must have stood before its driver is told to change the cab (see `TrainTracker:hasStood()`): told while still moving,
+---e.g. braking to the W4 of its station, the driver would stop short of it.
+local STAND_TIME = 5
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
@@ -144,6 +142,8 @@ function DispatcherTrain:new(schematic, timetable)
 	---(see `:changeCabIfNeeded()`).
 	---@type string?
 	self.runAroundOn = nil
+	---Whether the driver is to change the cab once the train stands, see `:changeCabIfNeeded()`.
+	self.waitsToStand = false
 	---Whether the run-around on `runAroundOn` has been tried already, so that the client is told why it has not started only the first time.
 	self.runAroundTried = false
 	---When the run-around on `runAroundOn`, which has not started, is tried again, as `_Ticks`, or `nil` before the first try.
@@ -765,8 +765,8 @@ end
 
 ---Returns the index of the given station entries of this train at whose station its locomotive is to be run around it, so that a track
 ---where it can be is picked there (see `StationTrackPicker:setRunAround()`): the last one if the train changes its direction there, having come
----in through an exit (see `:markReversal()`), or else the first one whose station the timetable has a run-around at
----(see `ServerTimetable:hasRunAroundAt()`), unless the train stands on a track of that station already, e.g. after its run-around.
+---in through an exit (see `:markReversal()`), or else the first one whose station the train changes its direction at
+---(see `ServerTimetable:turnsAt()`), unless the train stands on a track of that station already, e.g. after its run-around.
 ---Only for a train which cannot be driven from its rear end (see `TrainTracker:canReverse()`), and only where it stops.
 ---Returns `nil` if there is none.
 ---@private
@@ -784,7 +784,7 @@ function DispatcherTrain:getRunAroundIndex(entries, reverses, tile)
 	local standingAt = not tile.warpID and tile.trackID and _MapIndex:getStationForTrack(tile.trackID) or nil
 	for i, entry in ipairs(entries) do
 		for j, station in ipairs(self.timetable.stations) do
-			if station == entry and entry.arrival and entry.name ~= standingAt and self.timetable:hasRunAroundAt(j) then
+			if station == entry and entry.arrival and entry.name ~= standingAt and self.timetable:turnsAt(j) then
 				return i
 			end
 		end
@@ -901,8 +901,7 @@ function DispatcherTrain:mayRunAroundOn(tile)
 end
 
 ---Starts the run-around of the locomotive of this train, standing on `runAroundOn`, see `:mayRunAroundOn()`; a locomotive which pushes the train
----leaves from its rear end (see `RunAround:plan()`). At a station of its timetable, the driver is given the timetable again without it
----(see `TrainCommands.giveRunAroundHere()`), and the locomotive is uncoupled by a command, as at a station which is not in the timetable.
+---leaves from its rear end (see `RunAround:plan()`). The locomotive is uncoupled once the train stands (see `RunAround`).
 ---A run-around which does not start, e.g. as no way around the train is free, or its tracks are held for others, is tried again every
 ---`RUN_AROUND_RETRY` seconds; the client is told why only the first time. Once it has finished, the train gets a new plan (see `Objects:updateRunArounds()`).
 ---@private
@@ -912,24 +911,10 @@ function DispatcherTrain:startRunAround()
 		return
 	end
 	self.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
-	local timetable = self.timetable --[[@as ServerTimetable]]
 	local track = _Obj:assertGetTrack(assert(self.runAroundOn))
 	local first = not self.runAroundTried
 	self.runAroundTried = true
-	-- A station, see `:mayRunAroundOn()`.
-	local station = assert(_MapIndex:getStationForTrack(track.id))
-	local givenStanding = not timetable:hasStation(station)
-	if not givenStanding and timetable.runAroundHere ~= timetable.currentStation then
-		local given, problem = TrainCommands.giveRunAroundHere(track, timetable)
-		if not given then
-			if first then
-				_Com:notify(Message("runAround.notStartedOn", {track = track.id, problem = problem}), NotificationColor.RED)
-			end
-			return
-		end
-		givenStanding = true
-	end
-	self.runAroundStarted = _Obj:startRunAround(track, givenStanding, not first)
+	self.runAroundStarted = _Obj:startRunAround(track, not first)
 end
 
 ---Returns whether the front of this train, standing on the track of the given tile, is past a semaphore: no semaphore guards that track
@@ -1212,8 +1197,10 @@ function DispatcherTrain:mayStartStep(resumeTile)
 		if left then
 			self:setStatus(TrainWaitReason.CAB_CHANGE, nil, _CurrentTime + left)
 		elseif self.runAroundOn or self.steps[self.step].runAroundRetryAt then
-			-- Its locomotive is to be run around it, see `:startRunAround()`, `:turnAtMarkedStation()`.
+			-- Its locomotive is to be run around it, see `:startRunAround()`, `:turnAtStation()`.
 			self:setStatus(TrainWaitReason.RUN_AROUND)
+		elseif self.waitsToStand then
+			-- Nothing is wrong: the cab is changed once it stands.
 		else
 			self:setStatus(TrainWaitReason.CAB_PROBLEM)
 		end
@@ -1227,25 +1214,7 @@ function DispatcherTrain:mayStartStep(resumeTile)
 		end
 		return false
 	end
-	self:giveReversalsBeforeLeaving()
 	return true
-end
-
----Gives this train, about to leave the track of its first step, its timetable again with the mark `@` of the stations where it changes
----its direction, if it has not got it yet (see `ServerTimetable.reversalsGiven`): it is not told to change the cab after that until
----it gets there. Its cab has been changed before, if needed (see `:changeCabIfNeeded()`).
----@private
-function DispatcherTrain:giveReversalsBeforeLeaving()
-	if self.step ~= 1 then
-		return
-	end
-	local timetable = self.timetable --[[@as ServerTimetable]]
-	local track = self.steps[1].tile:getTrack()
-	if not track or not self:isOnTrack(track) or not timetable:hasReversalsToGive() then
-		return
-	end
-	_Log.write(string.format("Train %s gets its timetable again with the mark @ of the stations where it changes its direction", timetable.id), Severity.INFO)
-	TrainCommands.giveReversals(track, timetable)
 end
 
 ---Returns the route out of the current step of this train to the track of the next one, or `nil` if none is free. A side track taken since it
@@ -1998,8 +1967,9 @@ end
 
 ---Has the driver of this train change the cab when its way out of the current step starts behind it (see `:startsBehind()`), so that the train
 ---goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab
----(see `TrainTracker:startCabChange()`). A cab change started before, e.g. for a train standing the wrong way
----(see `WrongWayTrains:update()`), is waited for too, so that the driver is not told to change the cab again.
+---(see `TrainTracker:startCabChange()`), and only once the train has stood for `STAND_TIME` (see `TrainTracker:hasStood()`), as
+---`waitsToStand` tells meanwhile. A cab change started before, e.g. for a train standing the wrong way (see `WrongWayTrains:update()`),
+---is waited for too, so that the driver is not told to change the cab again.
 ---The way out is looked for as soon as the train stands
 ---on the track of the step, so that the cab is changed before the departure. Nothing is done if the cabs are not known
 ---(see `TrainTracker:canReverse()`). Returns whether the train may be dispatched on, and why not if it may not.
@@ -2008,6 +1978,7 @@ end
 function DispatcherTrain:changeCabIfNeeded()
 	local id = self.timetable.id
 	local tracker = _Obj.trainTracker
+	self.waitsToStand = false
 	local left = tracker:getCabChangeLeft(id)
 	if left then
 		return false, string.format("its driver is changing the cab, %d s left", left)
@@ -2017,7 +1988,7 @@ function DispatcherTrain:changeCabIfNeeded()
 	if not nextStep or not track or tracker:canReverse(id) == nil or not self:isOnTrack(track) then
 		return true
 	end
-	local turning, turnReason = self:turnAtMarkedStation(track)
+	local turning, turnReason = self:turnAtStation(track)
 	if turning then
 		return false, turnReason
 	end
@@ -2037,11 +2008,11 @@ function DispatcherTrain:changeCabIfNeeded()
 		end
 		return true
 	end
-	local ownUntil = self.steps[self.step].ownCabChangeUntil
-	if ownUntil and _Ticks < ownUntil then
-		return false, string.format("its driver is to change the cab on their own, %d s left", ownUntil - _Ticks)
-	end
 	local head = assert(self:getHead())
+	if not tracker:hasStood(id, head.track, STAND_TIME) then
+		self.waitsToStand = true
+		return false, "it is to change the cab once it stands"
+	end
 	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(head.track), "Change_direction", 0, 0, id)
 	if not sent then
 		return false, string.format("the cab cannot be changed: %s", tostring(problem))
@@ -2051,48 +2022,37 @@ function DispatcherTrain:changeCabIfNeeded()
 	return false, string.format("its driver is changing the cab, %d s left", delay)
 end
 
----Has this train, standing on the given track of the current step, where it changes its direction (see `TrainStep.reverses`), change it there
----if its station has the mark `@` in the timetable of the train (see `ServerTimetable:markReversals()`). The mark makes the driver of a train
----with a locomotive uncouple it after stopping and go on shunting, so its locomotive is run around the train (see `Objects:startRunAround()`),
----while the driver of a train which can be driven from its rear end, e.g. a multiple unit, changes the cab on their own after stopping at the W4.
----The way out is set once the train tracker has seen the driver in the other cab (see `TrainTracker:hasTurnedAround()`); until `ownCabChangeUntil`
----the driver is not told to change it (see `:changeCabIfNeeded()`), and after it they are, as the scenery may have no W4 of the station
----for the track of the train, where the mark takes effect. Done once for the step. Returns whether the train waits for the run-around,
----and why: also a train which needs a run-around which has not started, which the client has been told (see `Objects:startRunAround()`).
+---Has the locomotive of this train, standing on the given track of the current step, where it changes its direction (see `TrainStep.reverses`,
+---`ServerTimetable:turnsAt()`), run around it there, if the train cannot be driven from its rear end (see `TrainTracker:canReverse()`):
+---the locomotive is uncoupled once the train stands (see `RunAround`). A train which can be, e.g. a multiple unit, has its driver change the cab
+---instead, as anywhere its way starts behind it (see `:changeCabIfNeeded()`). Returns whether the train waits for the run-around, and why:
+---also a train which needs a run-around which has not started, which the client has been told (see `Objects:startRunAround()`).
 ---@private
 ---@param track Track The track of the current step.
 ---@return boolean, string?
-function DispatcherTrain:turnAtMarkedStation(track)
+function DispatcherTrain:turnAtStation(track)
 	local id = self.timetable.id
 	local step = self.steps[self.step]
 	local current = self.timetable.currentStation
-	if not step.reverses or self.timetable.stations[current] ~= step.entry or not self.timetable:hasRunAroundAt(current) then
+	if not step.reverses or self.timetable.stations[current] ~= step.entry or not self.timetable:turnsAt(current) then
 		return false
 	end
-	local tracker = _Obj.trainTracker
-	if tracker:canReverse(id) == false then
-		-- Tried again every `RUN_AROUND_RETRY` seconds until it starts, e.g. once a way around the train is free; the client is told why only the first time.
-		if not step.turnStarted and _Ticks >= (step.runAroundRetryAt or 0) then
-			local first = step.runAroundRetryAt == nil
-			if first then
-				_Log.write(string.format("Train %s changes its direction at %s: its locomotive is run around it", id, step.entry.name), Severity.INFO)
-			end
-			step.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
-			step.turnStarted = _Obj:startRunAround(track, nil, not first)
-		end
-		if _Obj:getRunAround(id) then
-			return true, "its locomotive runs around it"
-		end
-		return true, string.format("its locomotive has to run around it on %s, but the run-around has not started", track.id)
-	end
-	if step.turnStarted then
+	if _Obj.trainTracker:canReverse(id) ~= false or step.turnStarted and not _Obj:getRunAround(id) then
 		return false
 	end
-	step.turnStarted = true
-	local wait = OWN_CAB_CHANGE_STOP + tracker:getCabChangeTime(id)
-	step.ownCabChangeUntil = _Ticks + wait
-	_Log.write(string.format("Train %s is to change its cab on its own at %s, marked with @, within %d s", id, step.entry.name, wait), Severity.INFO)
-	return false
+	-- Tried again every `RUN_AROUND_RETRY` seconds until it starts, e.g. once a way around the train is free; the client is told why only the first time.
+	if not step.turnStarted and _Ticks >= (step.runAroundRetryAt or 0) then
+		local first = step.runAroundRetryAt == nil
+		if first then
+			_Log.write(string.format("Train %s changes its direction at %s: its locomotive is run around it", id, step.entry.name), Severity.INFO)
+		end
+		step.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
+		step.turnStarted = _Obj:startRunAround(track, not first)
+	end
+	if _Obj:getRunAround(id) then
+		return true, "its locomotive runs around it"
+	end
+	return true, string.format("its locomotive has to run around it on %s, but the run-around has not started", track.id)
 end
 
 ---Returns whether any vehicle of this train is on any track of the schematic, also a wagon (see `TrainTracker:getTracks()`).

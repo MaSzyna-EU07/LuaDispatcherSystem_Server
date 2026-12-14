@@ -23,33 +23,15 @@ function ServerTimetable:new(id, data, startTime, technical)
 	self.stationTrackID = nil
 	---@type DepartureCandidate?
 	self.departureCandidate = nil
-	---The indices of the stations where the locomotive runs around its train (`"runAround": true` in the station data).
-	---TODO: This is temporary. Whether a run-around happens at a station is not guaranteed (e.g. in emergencies), so it should be decided
-	---at run time and not fixed in the timetable. It is needed now, as only the `@` mark makes the AI drivers leave the W4 of a station
-	---in the shunting mode, see `RunAround`.
+	---The indices of the stations where the locomotive runs around its train (`"runAround": true` in the station data), see `:turnsAt()`.
+	---TODO: Whether a run-around happens at a station is not guaranteed (e.g. in emergencies), so it is to be decided at run time,
+	---as for a train standing the wrong way (see `DispatcherTrain.runAroundOn`), and not fixed in the timetable.
 	---@type table<integer, true>
 	self.runAroundStations = {}
 	---The indices of the stations where the way of the train through the map leads back, so that it changes its direction there
-	---(see `:markReversals()`). They get the `@` mark too, once `reversalsGiven` is set: a train with a locomotive gets it run around there,
-	---while the driver of a multiple unit changes the cab on their own when stopping there.
+	---(see `:markReversals()`).
 	---@type table<integer, true>
 	self.reversalStations = {}
-	---Whether the driver has been given this timetable with the mark `@` of `reversalStations`. With the mark, the AI driver queues
-	---its orders for those stations when it gets the timetable, and a cab change the server tells it before then (`Change_direction`)
-	---takes the place of the order to drive as a train: after the cab change the driver goes on with the order of the first marked station,
-	---e.g. uncoupling the locomotive from its cars there and then (MaSzyna `TController::OrderNext()`). So the timetable is given
-	---without the mark first, and with it again right before the train leaves the track it gets the timetable on (see `TrainCommands.giveReversals()`),
-	---unless it is not told to change the cab before it leaves, e.g. coming into the scenery (see `EntrySchedule:giveTimetable()`).
-	---TODO: This is a workaround. Once the simulator no longer needs the `@` mark (see `runAroundStations`), giving the timetable again
-	---with the marks is to be dropped.
-	self.reversalsGiven = false
-	---The index of the station where the dispatcher has decided at run time that the locomotive runs around the train standing there the wrong way
-	---(see `DispatcherTrain.runAroundOn`), so that it is left out of the timetable for the simulator until the train leaves (see `:markRunAroundHere()`).
-	---@type integer?
-	self.runAroundHere = nil
-	---The first station whose mark `@` the timetable for the simulator has: when given again with `reversalStations` right before the train
-	---leaves, the station it leaves has none, as a run-around there has been done (see `TrainCommands.giveReversals()`).
-	self.markedFrom = 1
 	---The timetable data it has been made of, as for the command `ttd`, e.g. for its return timetable (see `ReturnTimetables`).
 	---@type table
 	self.data = data
@@ -354,34 +336,21 @@ function ServerTimetable.getPendingEntry(timetable, name)
 	return nil
 end
 
----Returns whether the given station of this timetable has the `@` mark: the locomotive runs around its train there,
----as the station data says, or the train changes its direction there (see `:markReversals()`).
+---Returns whether the train changes its direction at the given station of this timetable: the locomotive runs around it there, as the station
+---data says, or its way leads back from there (see `:markReversals()`). The dispatcher has the driver do it there once the train stands,
+---by commands (see `DispatcherTrain:turnAtStation()`): the timetable for the simulator has no mark `@` of the station.
 ---@param index integer The station index.
 ---@return boolean
-function ServerTimetable:hasRunAroundAt(index)
-	return self.runAroundStations[index] == true or (self.reversalsGiven and self.reversalStations[index] == true)
+function ServerTimetable:turnsAt(index)
+	return self.runAroundStations[index] == true or self.reversalStations[index] == true
 end
 
----Marks the current station as the one where the locomotive runs around the train standing there the wrong way, as the dispatcher has decided
----(see `runAroundHere`): the station is left out of the timetable for the simulator, which must be given to the driver again then
----(see `TrainCommands.giveRunAroundHere()`).
-function ServerTimetable:markRunAroundHere()
-	self.runAroundHere = self.currentStation
-end
-
----Returns whether the stations where the train changes its direction are still to be given to its driver with their mark `@`,
----see `reversalsGiven`, or the station of the run-around decided at run time is to be given back (see `runAroundHere`).
----@return boolean
-function ServerTimetable:hasReversalsToGive()
-	return (not self.reversalsGiven and next(self.reversalStations) ~= nil) or self.runAroundHere ~= nil
-end
-
----Finds the stations where the way of the train through the map leads back (see `TrainWays.getReversalStops()`), to mark them with `@`
----in the timetable for the simulator (see `reversalsGiven`). Called when the timetable is issued (see `Objects:addTimetable()`).
+---Finds the stations where the way of the train through the map leads back (see `TrainWays.getReversalStops()`), see `:turnsAt()`.
+---Called when the timetable is issued (see `Objects:addTimetable()`).
 function ServerTimetable:markReversals()
 	self.reversalStations = TrainWays.getReversalStops(self)
 	for i, index in ipairs(_Utils.tableGetSortedKeys(self.reversalStations)) do
-		_Log.write(string.format("Timetable %s: the train changes its direction at %s, which is to get the mark @", self.id, self.stations[index].name), Severity.INFO)
+		_Log.write(string.format("Timetable %s: the train changes its direction at %s", self.id, self.stations[index].name), Severity.INFO)
 	end
 end
 
@@ -409,27 +378,21 @@ function ServerTimetable:generateSimText()
 	result = result .. "[________________________________________________|_________________]\n"
 	result = result .. "[ Seria i obciążenie lokomotywy                  | EN57 192        ]\n"
 	result = result .. "[________________________________________________|_________________]\n"
-	-- Stations. The station of the run-around decided at run time is left out, see `runAroundHere`.
+	-- Stations.
 	local tracks = 2
-	local first = true
 	for i, station in ipairs(self.stations) do
 		tracks = station.tracks or tracks
-		if i ~= self.runAroundHere then
-			if not first then
-				result = result .. "[       |" .. (station.speed and "_____" or "     ") .. "|----------------------------------" .. tracks .. "-----------|-----]\n"
-			end
-			local km = station.km or ""
-			local speed = station.speed or ""
-			local name = _SanitizeASCII(_Utils.strReplace(station.name, " ", "_"))
-			local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
-			result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
-			local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
-			-- The station facilities. `@` makes the AI driver uncouple the locomotive after stopping and go on shunting, see `RunAround`,
-			-- or, in a multiple unit, change the cab.
-			local facilities = i >= self.markedFrom and self:hasRunAroundAt(i) and "po,@" or "po"
-			result = result .. "[       |     |                              " .. facilities .. "  " .. tracks .. " " .. strDeparture .. " |     ]\n"
-			first = false
+		if i > 1 then
+			result = result .. "[       |" .. (station.speed and "_____" or "     ") .. "|----------------------------------" .. tracks .. "-----------|-----]\n"
 		end
+		local km = station.km or ""
+		local speed = station.speed or ""
+		local name = _SanitizeASCII(_Utils.strReplace(station.name, " ", "_"))
+		local strArrival = station.arrival and _Time.timeToStr(station.arrival) or "  |  "
+		result = result .. "[ " .. km .. " | " .. speed .. " | " .. name .. " " .. tracks .. " " .. strArrival .. " |     ]\n"
+		local strDeparture = station.departure and _Time.timeToStr(station.departure) or ""
+		-- The station facilities. Never `@`: the dispatcher tells the driver what to do at a station, see `:turnsAt()`.
+		result = result .. "[       |     |                              po  " .. tracks .. " " .. strDeparture .. " |     ]\n"
 	end
 	result = result .. "[_______|_____|__________________________________" .. tracks .. "___________|_____]\n"
 	return result

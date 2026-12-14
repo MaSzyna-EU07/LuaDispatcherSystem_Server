@@ -49,6 +49,7 @@ function helper.simpleTrainTracker()
 	function tracker:canReverse() return nil end
 	function tracker:canLead() return nil end
 	function tracker:getCabChangeLeft() return nil end
+	function tracker:hasStood() return true end
 	function tracker:getLength() return nil end
 	function tracker:getTrainsOnTrack(track)
 		local name = track:getTimetable()

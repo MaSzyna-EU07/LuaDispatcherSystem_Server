@@ -1179,6 +1179,14 @@ function Communication:recordSimVehicleCabs(vehicle, front, rear, occupied)
 	self:sendMessage(Protocol.Op.SIM_VEHICLE_CABS, {vehicleID, {Protocol.encodeFlag(front) + 2 * Protocol.encodeFlag(rear), occupied and occupied + 1 or 0}})
 end
 
+---Writes whether a vehicle stands, see `SessionRecorder:onVehicleStanding()`: a byte, `1` if it stands.
+---@param vehicle TDynamicObject* The vehicle.
+---@param standing boolean Whether it stands.
+function Communication:recordSimVehicleStanding(vehicle, standing)
+	if not self.initialized then return end
+	self:sendMessage(Protocol.Op.SIM_VEHICLE_STANDING, {self:getVehicleID(vehicle), {Protocol.encodeFlag(standing)}})
+end
+
 ---Writes the isolated circuit the simulator has said to be past an end of a vehicle, see `SessionRecorder:onVehicleNextIsolated()`.
 ---@param vehicle TDynamicObject* The vehicle.
 ---@param vehicleEnd integer The end of the vehicle.

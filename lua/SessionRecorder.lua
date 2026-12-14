@@ -75,6 +75,9 @@ function SessionRecorder:new()
 	---The isolated circuit written past each end of each vehicle, `false` for none.
 	---@type table<TDynamicObject*, table<integer, string|false>>
 	self.vehicleNextIsolated = {}
+	---Whether each vehicle has been written to stand.
+	---@type table<TDynamicObject*, boolean>
+	self.vehicleStanding = {}
 	---The length written for each isolated circuit, `false` for none.
 	---@type table<string, number|false>
 	self.isolatedLengths = {}
@@ -220,6 +223,17 @@ function SessionRecorder:onVehicleCabs(vehicle, front, rear, occupied)
 		_Com:recordSimVehicleCabs(vehicle, front, rear, occupied)
 	end
 	return front, rear, occupied
+end
+
+---Writes whether the given vehicle stands, if it has changed, and returns it.
+---@param vehicle TDynamicObject* The vehicle.
+---@param standing boolean Whether it stands, see `API:vehicleIsStanding()`.
+---@return boolean
+function SessionRecorder:onVehicleStanding(vehicle, standing)
+	if changed(self.vehicleStanding, vehicle, standing) then
+		_Com:recordSimVehicleStanding(vehicle, standing)
+	end
+	return standing
 end
 
 ---Writes the isolated circuit past the given end of the given vehicle, if it has changed, and returns it.

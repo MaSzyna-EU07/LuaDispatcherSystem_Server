@@ -56,6 +56,9 @@ function session.createSimulator()
 		---(see `SessionRecorder:onVehicleNextIsolated()`).
 		---@type table<string, table<integer, string|false>>
 		nextIsolated = {},
+		---Whether each vehicle stands, keyed by the vehicle name (see `SessionRecorder:onVehicleStanding()`).
+		---@type table<string, boolean>
+		standing = {},
 		---The length of each isolated circuit, keyed by its name, `false` for none (see `SessionRecorder:onIsolatedLength()`).
 		---@type table<string, number|false>
 		isolatedLengths = {},
@@ -180,6 +183,18 @@ function session.createSimulator()
 				return nil
 			end
 			return ends[vehicleEnd] or nil
+		end
+	end
+	---Makes the stand-in tell the speeds of the vehicles, as a simulator with `dynobj_getvelocity` does (see `API:canReadVelocity()`),
+	---from what has been set in `standing`: `0` for a vehicle which stands, `1` otherwise. Only for a session of such a simulator.
+	function sim.tellVelocity()
+		sim.module.dynobj_getvelocity = function(vehicle)
+			local standing = sim.standing[tostring(vehicle)]
+			if standing == nil then
+				unanswered(string.format("dynobj_getvelocity %s", tostring(vehicle)))
+				return nil
+			end
+			return standing and 0 or 1
 		end
 	end
 	---Makes the stand-in tell the lengths of the isolated circuits, as a simulator with `isolated_getlength` does
@@ -439,6 +454,12 @@ function session.replay(projectPath, messages, scenario, version)
 		end
 	end
 	for i, message in ipairs(messages) do
+		if message.op == Op.SIM_VEHICLE_STANDING then
+			sim.tellVelocity()
+			break
+		end
+	end
+	for i, message in ipairs(messages) do
 		if message.op == Op.SIM_VEHICLE_NEXT_ISOLATED then
 			sim.tellIsolated()
 			break
@@ -499,6 +520,8 @@ function session.replay(projectPath, messages, scenario, version)
 				sim.couplers[message[1]][message[2]] = {other = message[3], otherEnd = message[4], couplings = Protocol.decodeOptionalNumber(message[5])}
 			elseif message.op == Op.SIM_VEHICLE_CABS and message[1] then
 				sim.cabs[message[1]] = {front = message[2] % 2 == 1, rear = message[2] >= 2, occupied = message[3] > 0 and message[3] - 1 or nil}
+			elseif message.op == Op.SIM_VEHICLE_STANDING and message[1] then
+				sim.standing[message[1]] = message[2] == 1
 			elseif message.op == Op.SIM_VEHICLE_NEXT_ISOLATED and message[1] then
 				sim.nextIsolated[message[1]] = sim.nextIsolated[message[1]] or {}
 				sim.nextIsolated[message[1]][message[2]] = Protocol.decodeOptionalText(message[3]) or false
@@ -760,6 +783,9 @@ function session.startLive(projectPath, scenario, seed)
 	end
 	function live.setCabs(vehicle, front, rear, occupied)
 		sim.cabs[vehicle] = {front = front, rear = rear, occupied = occupied}
+	end
+	function live.setStanding(vehicle, standing)
+		sim.standing[vehicle] = standing
 	end
 	function live.setNextIsolated(vehicle, vehicleEnd, name)
 		sim.nextIsolated[vehicle] = sim.nextIsolated[vehicle] or {}

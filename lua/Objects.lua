@@ -377,12 +377,9 @@ end
 ---Starts running the locomotive of the train standing on the given track around its train. Problems are reported to the client, unless `quiet`.
 ---Returns whether it has started.
 ---@param track Track The track the train is standing on.
----@param givenStanding boolean? Whether the train has been given the timetable with the run-around while it has been standing there, e.g. the next
----one of its circulation: its driver has stopped before the station had the mark of the run-around, so the locomotive is uncoupled by a command,
----as at a station which is not in the timetable (see `RunAround`).
 ---@param quiet boolean? Whether the client is not told why it has not started, e.g. when it is tried again, see `DispatcherTrain:startRunAround()`.
 ---@return boolean
-function Objects:startRunAround(track, givenStanding, quiet)
+function Objects:startRunAround(track, quiet)
 	local start, problem = RunAround.check(track, self.runArounds)
 	if not start then
 		if not quiet then
@@ -391,7 +388,7 @@ function Objects:startRunAround(track, givenStanding, quiet)
 		return false
 	end
 	local timetableID = start.timetableID
-	local runAround = RunAround(start.schematic, track.id, timetableID, start.offTimetable or givenStanding == true)
+	local runAround = RunAround(start.schematic, track.id, timetableID)
 	local planned, reason = runAround:plan()
 	if not planned then
 		if not quiet then
@@ -722,8 +719,8 @@ function Objects:skipTrainShunting(track)
 end
 
 ---Starts the shunting with their own locomotives of the trains standing at their stations where their timetables have it (see `TrainShunting`),
----advances it, and forgets it once it has finished: the train gets a new plan, as for a run-around (see `:updateRunArounds()`), if it has been
----given its timetable without the station, which is given back when it leaves. Called every second.
+---advances it, and forgets it once it has finished: the train gets a new plan, as for a run-around (see `:updateRunArounds()`), if an action
+---has started. Called every second.
 function Objects:updateTrainShuntings()
 	for i, timetableID in ipairs(self:getTimetableList()) do
 		local timetable = self:assertGetTimetable(timetableID)
@@ -746,7 +743,7 @@ function Objects:updateTrainShuntings()
 		if shunting:isDone() then
 			self.trainShuntings[timetableID] = nil
 			self.trainShuntingsDone[timetableID] = {timetable = shunting.timetable, index = shunting.stationIndex}
-			if shunting.given then
+			if shunting.started then
 				for j, schematic in ipairs(self:getSchematics()) do
 					if schematic.index and schematic.index:getTrack(shunting.trackID) then
 						schematic.dispatcher:removeTrain(timetableID)
@@ -818,9 +815,8 @@ function Objects:startParked(parkingTrack, timetableID, platformTrack, departure
 	return true
 end
 
----Advances the parkings in progress and forgets the finished ones: a train back at the platform which cannot be driven from its front end
----gets its locomotive run around it. Its timetable, given on the parking track with the mark of the run-around (see `ReturnTimetables:issue()`),
----has made its driver uncouple the locomotive at the W4 of the station. Called every second.
+---Advances the parkings in progress and forgets the finished ones: a train back at the platform whose timetable has the run-around there,
+---or which cannot be driven from its front end, gets its locomotive run around it (see `Parking:arriveBack()`). Called every second.
 function Objects:updateParkings()
 	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.parkings)) do
 		local parking = self.parkings[timetableID]
@@ -831,7 +827,7 @@ function Objects:updateParkings()
 			-- The plan of the train was made before: it is made again for the train standing back at the platform.
 			parking.schematic.dispatcher:removeTrain(timetableID)
 			if parking.runAroundNeeded then
-				self:startRunAround(self:assertGetTrack(parking.trackID), false)
+				self:startRunAround(self:assertGetTrack(parking.trackID))
 			end
 		end
 	end

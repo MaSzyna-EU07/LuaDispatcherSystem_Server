@@ -197,8 +197,8 @@ T.test("a train with a locomotive which could go on only the other way gets it r
 	_Obj.trainTracker.canReverse = function() return false end
 	local calls, started = {}, false
 	---@diagnostic disable-next-line: duplicate-set-field
-	_Obj.startRunAround = function(_, track, givenStanding, quiet)
-		table.insert(calls, string.format("%s %s %s", track.id, tostring(givenStanding), tostring(quiet)))
+	_Obj.startRunAround = function(_, track, quiet)
+		table.insert(calls, string.format("%s %s", track.id, tostring(quiet)))
 		return started
 	end
 	_Ticks = 0
@@ -210,8 +210,8 @@ T.test("a train with a locomotive which could go on only the other way gets it r
 		assert(not text:find("has to change direction here", 1, true), text)
 	end
 	train:dispatch()
-	-- The station is not in its timetable: the locomotive is uncoupled by a command, and the client is told why it has not started.
-	assert(#calls == 1 and calls[1] == "T4 true false", table.concat(calls, "; "))
+	-- The client is told why it has not started.
+	assert(#calls == 1 and calls[1] == "T4 false", table.concat(calls, "; "))
 	assert(train.status.reason == TrainWaitReason.RUN_AROUND and not _Obj:assertGetTrack("TW1").reserved and not _Obj:assertGetTrack("TW2").reserved, "the train must wait for the run-around")
 	_Ticks = 29
 	train:dispatch()
@@ -219,7 +219,7 @@ T.test("a train with a locomotive which could go on only the other way gets it r
 	_Ticks = 30
 	started = true
 	train:dispatch()
-	assert(#calls == 2 and calls[2] == "T4 true true", table.concat(calls, "; "))
+	assert(#calls == 2 and calls[2] == "T4 true", table.concat(calls, "; "))
 	_Ticks = 60
 	train:dispatch()
 	assert(#calls == 2, "started again")

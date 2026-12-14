@@ -221,15 +221,13 @@ function ReturnTimetables:issue(timetable)
 		_Obj:startParking(track, number, parking.plan, parking.backAt, {data = next.data, start = start, driver = driver, previousID = id, circulation = next.circulation, carrier = next.carrier})
 		return
 	end
-	local sent, reason = TrainCommands.giveTimetable(track, number, next.data, start, driver, nil, nil, runAround)
+	local sent, reason = TrainCommands.giveTimetable(track, number, next.data, start, driver)
 	if not sent then
 		_Com:notify(Message("return.notTaken", {train = id, reason = tostring(reason)}), NotificationColor.RED)
 	else
 		self:tellGiven(id, number, next)
 		if runAround then
-			-- The station is left out of the timetable for the driver, who has stopped there with the timetable before: the locomotive
-			-- is uncoupled by a command, see `TrainCommands.giveRunAroundHere()`.
-			_Obj:startRunAround(track, true)
+			_Obj:startRunAround(track)
 		end
 	end
 end

@@ -18,9 +18,8 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---of a multiple unit going to its other end to change the cab. On the parking track, the train gets its next timetable to go to its first
 ---station as a shunting move (see `TrainCommands.SHUNTING_START_SPEED`), and from then on it is a train standing on its parking track, as the one
 ---of a circulation starting there (see `:startParked()`): it goes back to the platform before its departure, and its driver drives as a train
----from the W4 of the station on, waiting there for the departure. The mark of the run-around at the station (`@`) is not used for it, as it makes
----the driver of a multiple unit change the cab at that W4. A train which cannot be driven from its front end then, e.g. a locomotive which has
----pushed its cars back, gets its locomotive run around it (see `RunAround`): only such a train has the mark in its timetable.
+---from the W4 of the station on, waiting there for the departure. A train whose timetable has the run-around at the station, or which cannot
+---be driven from its front end then, e.g. a locomotive which has pushed its cars back, gets its locomotive run around it (see `RunAround`).
 ---
 ---TODO: The real model (see the memory of the project): the parking tracks of the carriers, a technical timetable to a parking station,
 ---and the locomotives going to their own tracks or being swapped.
@@ -344,10 +343,8 @@ function Parking:giveTimetable(onPlatform)
 	local driver = self:findDriver(track.id)
 	local given, reason = false, nil
 	if driver then
-		-- Still at the platform, the run-around is done there at once: the station is left out of the timetable for the driver
-		-- (see `TrainCommands.giveRunAroundHere()`). From the parking track, the driver stops at the W4 of the platform with the mark `@`.
-		local runAroundHere = onPlatform and next.data.stations[1].runAround == true
-		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform, nil, runAroundHere)
+		-- Still at the platform, the run-around is done there at once. From the parking track, it is done once the train is back there.
+		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform)
 	else
 		reason = Message("track.noDriverOf", {train = next.previousID, track = track.id})
 	end
@@ -370,8 +367,7 @@ function Parking:giveTimetable(onPlatform)
 	if onPlatform then
 		self.state = "done"
 		if next.data.stations[1].runAround then
-			-- The station is left out of the timetable for the driver, who has stopped there before: the locomotive is uncoupled by a command.
-			_Obj:startRunAround(track, true)
+			_Obj:startRunAround(track)
 		end
 	else
 		self.state = "planning"
@@ -560,18 +556,18 @@ function Parking:goBack()
 end
 
 ---Ends the parking with the train back at the platform, and gets the locomotive run around the train (see `Objects:updateParkings()`) if its timetable
----has the mark of the run-around at the station, as decided when the timetable has been issued (see `ReturnTimetables:issue()`): its driver uncouples
----the locomotive at the W4 then, also when it leads the train there, e.g. back from a parking track behind it. A train which cannot be driven
----from its front end gets it too: without the mark, the client is told why it cannot be done (see `Objects:startRunAround()`).
----The driver is not told anything: having gone there as a shunting move, they drive as a train from the W4 of the station on, and wait there
----for the departure (see `TrainCommands.SHUNTING_START_SPEED`), while a command now would stop the train short of the W4, as it may still be moving.
+---has the run-around at the station, as decided when the timetable has been issued (see `ReturnTimetables:issue()`), also when the locomotive leads
+---the train there, e.g. back from a parking track behind it. A train which cannot be driven from its front end gets it too.
+---Having gone there as a shunting move, the driver drives as a train from the W4 of the station on, and waits there for the departure
+---(see `TrainCommands.SHUNTING_START_SPEED`): the locomotive is uncoupled only once the train stands (see `RunAround`), as a command now
+---would stop the train short of the W4, as it may still be moving.
 ---@private
 function Parking:arriveBack()
 	self.state = "done"
 	self:say(Message(self.fromStart and "parking.startDone" or "parking.done"), NotificationColor.GREEN)
 	local timetable = _Obj:getTimetable(self.timetableID)
-	local marked = timetable ~= nil and timetable:hasRunAroundAt(timetable.currentStation)
-	self.runAroundNeeded = marked or _Obj.trainTracker:canLead(self.timetableID) == false
+	local turns = timetable ~= nil and (timetable --[[@as ServerTimetable]]):turnsAt(timetable.currentStation)
+	self.runAroundNeeded = turns or _Obj.trainTracker:canLead(self.timetableID) == false
 end
 
 ---Executed once the whole route of the given move has been set.
