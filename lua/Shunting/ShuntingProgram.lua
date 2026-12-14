@@ -33,6 +33,8 @@ local TrackHolds = require("lua.Dispatcher.TrackHolds")
 ---@overload fun(data: table): ShuntingProgram
 local ShuntingProgram = Class:derive("ShuntingProgram")
 
+---How many seconds a train must have stood on a track of the station after its arrival for its cars to be looked for there, see `:noteArrival()`.
+ShuntingProgram.ARRIVAL_STAND_TIME = 5
 ---After how many seconds without the locomotive on its home track, when a task could start, the client is told, once.
 local LOCOMOTIVE_WAIT_LIMIT = 2 * 60
 ---The byte of each state of a program, as the client is told it (see `ShuntingProgramState`).
@@ -257,7 +259,9 @@ function ShuntingProgram:checkTrain(task)
 end
 
 ---Notes where the given train stands after its arrival at the station of this program, if it has not been seen there yet (see `arrivals`),
----and returns where it has been seen, or `nil` if it has not.
+---and returns where it has been seen, or `nil` if it has not. The track counts once the train has stood on it for `ARRIVAL_STAND_TIME`
+---(see `TrainTracker:hasStood()`): its arrival is counted as soon as its front enters a track of the station, which may be another one
+---it goes through to its stop.
 ---@private
 ---@param trainID string The timetable ID of the train.
 ---@return {track: string, time: integer}?
@@ -270,6 +274,10 @@ function ShuntingProgram:noteArrival(trainID)
 	local index = timetable and self:findStop(timetable, "arrival")
 	local trackID = (timetable and index) and self:findTrainTrack(timetable, index) or nil
 	if not (timetable and index and trackID) then
+		return nil
+	end
+	local stood = _Obj.trainTracker:hasStood(trainID, trackID, ShuntingProgram.ARRIVAL_STAND_TIME)
+	if not stood then
 		return nil
 	end
 	local entry = timetable.stations[index]

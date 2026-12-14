@@ -37,8 +37,8 @@ local function newTask(from, to, passenger)
 		isDone = function(self) return self.done end, stop = function(self) self.done = true end}
 end
 
--- The train R1: from A through S, where it stops from 09:10 to 10:00, to B; where it is, its front and its consist.
-local train, head, consist
+-- The train R1: from A through S, where it stops from 09:10 to 10:00, to B; where it is, its front and its consist, and whether it moves.
+local train, head, consist, moving
 
 ---Makes the train arrive at S, on the track T, with its locomotive and two cars.
 local function arrive()
@@ -61,7 +61,7 @@ local function setUp(tasks, now)
 		{name = "S", arrival = Time.hm(9, 10), departure = Time.hm(10, 0)},
 		{name = "B", arrival = Time.hm(11, 0)},
 	}}
-	head, consist = nil, nil
+	head, consist, moving = nil, nil, false
 	loco.scenery, loco.timetable = "SM42-550", "SM42-550"
 	vehicles = {H = {loco}}
 	_CurrentTime = now or Time.hm(9, 0)
@@ -88,6 +88,7 @@ local function setUp(tasks, now)
 			isOnTrack = function(_, name, track) return name == loco.scenery and track.id == "L" end,
 			getHead = function(_, id) return id == "R1" and head or nil end,
 			getConsist = function(_, id) return id == "R1" and consist or nil end,
+			hasStood = function(_, id) return not (id == "R1" and moving) end,
 		},
 	}
 	return ShuntingProgram({id = "P1", locomotive = "SM42-550", home = "H", tasks = tasks})
@@ -283,6 +284,25 @@ T.test("the arrival of the train of a task is noted while an earlier task goes o
 	finish(true)
 	wait(program, 2)
 	assert(#started == 2 and started[2].from == "T" and started[2].to == "B", tostring(#started))
+end)
+
+T.test("the cars of a train are looked for on the track it stops on, not on a track of the station it has arrived on going through it", function()
+	local program = setUp({{start = "09:00", from = "A", to = "B"}, {train = "R1", at = "arrival", to = "B", trainLocomotive = "leaves"}})
+	wait(program, 1)
+	-- Its front enters T2 first, counted as its arrival, and goes on to T.
+	arrive()
+	vehicles.T2, vehicles.T, head, moving = vehicles.T, nil, {track = "T2", from = "X"}, true
+	wait(program, 3)
+	vehicles.T, vehicles.T2, head = vehicles.T2, nil, {track = "T", from = "T2"}
+	wait(program, 2)
+	moving = false
+	wait(program, 1)
+	-- Its locomotive leaves the cars there.
+	head = nil
+	table.remove(vehicles.T, 1)
+	finish(true)
+	wait(program, 2)
+	assert(#started == 2 and started[2].from == "T", tostring(started[2] and started[2].from))
 end)
 
 T.test("a task tied to a train pauses the program if no station of the program is known", function()

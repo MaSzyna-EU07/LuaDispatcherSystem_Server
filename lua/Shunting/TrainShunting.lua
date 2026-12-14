@@ -146,10 +146,12 @@ function TrainShunting:update()
 end
 
 ---Starts the first action once the train has stood at the station for `START_DELAY` seconds since its arrival, and its tracks have stayed
----the same for `STAND_TIME` seconds.
+---the same for `STAND_TIME` seconds, on the track of the station its front stands on then: the train has arrived once its front has entered
+---a track of the station, and may have gone on from there, e.g. to the track its dispatcher has planned it onto, through a route set ahead.
 ---@private
 function TrainShunting:updateWaiting()
-	local key = table.concat(_Obj.trainTracker:getTracks(self.timetableID), ",")
+	local tracks = _Obj.trainTracker:getTracks(self.timetableID)
+	local key = table.concat(tracks, ",")
 	if key ~= self.tracksKey then
 		self.tracksKey, self.tracksSince = key, _Ticks
 		return
@@ -159,6 +161,11 @@ function TrainShunting:updateWaiting()
 	if _Ticks < self.tracksSince + STAND_TIME or stood < TrainShunting.START_DELAY then
 		return
 	end
+	local trackID = tracks[1]
+	if not trackID or _MapIndex:getStationForTrack(trackID) ~= self.timetable.stations[self.stationIndex].name then
+		return
+	end
+	self.trackID = trackID
 	self:startAction()
 end
 

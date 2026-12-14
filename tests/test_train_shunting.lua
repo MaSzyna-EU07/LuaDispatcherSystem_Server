@@ -323,6 +323,22 @@ T.test("the locomotive leaves the last cars of the train on its track, keeping t
 	assert(notifications[#notifications]:find("(mpx)", 1, true), notifications[#notifications])
 end)
 
+T.test("the train shunts on the track it stands on, not the one it has arrived on, once it has gone on to another one", function()
+	-- Arrived on T1 (its front has entered a track of the station), gone on to T2, e.g. through a route set ahead to its planned track.
+	setUp({{leave = true}})
+	wait(1)
+	assert(_Obj.trainShuntings.TME1.trackID == "T1", "the track it has arrived on, at first")
+	for i, vehicle in ipairs({loco, car1, car2}) do
+		enter("T2", vehicle)
+	end
+	free("T1")
+	_Obj.trainTracker:setHead("TME1", track("T2"), "TW1")
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(_Obj.trainShuntings.TME1.trackID == "T2", tostring(_Obj.trainShuntings.TME1.trackID))
+	assert(commands[1] == "Shunt 0 0", table.concat(commands, ","))
+end)
+
 T.test("a train without shunting at its stop, or not standing there, does not wait for it", function()
 	setUp(nil)
 	assert(not _Obj:holdsForTrainShunting(timetable))
