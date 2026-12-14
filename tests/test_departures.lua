@@ -3,8 +3,8 @@ local T = dofile("tests/helper.lua")
 -- The trains on a track are the ones the track mock gives; finding a train by its wagons is tested in `test_wagons.lua`.
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-local Dispatcher = require("lua.Dispatcher")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local Dispatcher = require("lua.Dispatcher.Dispatcher")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 -- No station is on another schematic of the map.
 _MapIndex = {getSchematicForStation = function() return nil end}
 
@@ -132,7 +132,7 @@ T.test("a train which changes its direction on its way gets the marks of it righ
 	local pending = true
 	tt.hasReversalsToGive = function() return pending end
 	local given = {}
-	local TrainCommands = require("lua.TrainCommands")
+	local TrainCommands = require("lua.Dispatcher.TrainCommands")
 	local giveReversals = TrainCommands.giveReversals
 	---@diagnostic disable-next-line: duplicate-set-field
 	TrainCommands.giveReversals = function(track, timetable) table.insert(given, timetable.id) pending = false return true end
@@ -242,7 +242,7 @@ end)
 T.test("a multiple unit going back from a station marked with @ changes the cab on its own there, and is told to if it has not in time", function()
 	local t, runArounds, cabChanges = turningTrain(true)
 	local sent = {}
-	local TrainCommands = require("lua.TrainCommands")
+	local TrainCommands = require("lua.Dispatcher.TrainCommands")
 	local send = TrainCommands.send
 	---@diagnostic disable-next-line: duplicate-set-field
 	TrainCommands.send = function(_, command) table.insert(sent, command) return true end

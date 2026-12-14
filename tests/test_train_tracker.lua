@@ -7,7 +7,7 @@ require("lua.main_utils")
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.core.SchematicIndex")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 local TrainTracker = require("lua.TrainTracker")
 local PathMode = require("lua.core.Enums.PathMode")
 
@@ -61,7 +61,7 @@ end)
 -------------------------------------------------- Train tracker
 ---Returns a stand-in for a track, which gives its vehicles in the same order as a track does.
 local function trackStandIn(id)
-	return {id = id, vehicles = {}, getVehicles = require("lua.Track").getVehicles}
+	return {id = id, vehicles = {}, getVehicles = require("lua.Devices.Track").getVehicles}
 end
 local trackObjects = {A = trackStandIn("A"), B = trackStandIn("B"), C = trackStandIn("C")}
 local tracker
@@ -218,7 +218,7 @@ T.test("Track:addVehicle feeds the tracker before counting the vehicle", functio
 	-- No events are created for the tracks of this test.
 	---@diagnostic disable-next-line: duplicate-set-field
 	_API.eventCreate = function() end
-	local Track = require("lua.Track")
+	local Track = require("lua.Devices.Track")
 	local t1, t2 = Track("A"), Track("B")
 	trackObjects.A, trackObjects.B = t1, t2
 	local v = {timetable = "R6"}
@@ -235,7 +235,7 @@ T.test("the timetable is told when the front of its train enters a track, also o
 	_Com = setmetatable({}, {__index = function() return function() end end})
 	---@diagnostic disable-next-line: duplicate-set-field
 	_API.eventCreate = function() end
-	local Track = require("lua.Track")
+	local Track = require("lua.Devices.Track")
 	local entered = {}
 	local getTimetable = _Obj.getTimetable
 	_Obj.getTimetable = function(_, id) return {onFrontEntered = function(_, trackID) table.insert(entered, id .. ":" .. trackID) end} end
@@ -276,7 +276,7 @@ T.test("the simulator is asked about the vehicles of a track in the same order e
 		TrainTracker():isTrainOnTrack("R1", track)
 		assert(table.concat(asked, ",") == "userdata: 0x1,userdata: 0x2,userdata: 0x3", table.concat(asked, ","))
 		asked = {}
-		require("lua.Track").getTimetables(track)
+		require("lua.Devices.Track").getTimetables(track)
 		assert(table.concat(asked, ",") == "userdata: 0x1,userdata: 0x2,userdata: 0x3", table.concat(asked, ","))
 	end
 	_API.trainGetName = trainGetName
@@ -324,7 +324,7 @@ T.test("reachability checks for planning respect the direction of a standing tra
 end)
 
 T.test("station tracks are picked in the direction of a standing train", function()
-	local StationTrackPicker = require("lua.StationTrackPicker")
+	local StationTrackPicker = require("lua.Dispatcher.StationTrackPicker")
 	local onB, onA = schematic:assertGetTile(5, 1), schematic:assertGetTile(1, 1)
 	index.stations = {W = {tracks = {["1"] = onA}, platforms = {}, tiles = {onA}, hasStationTrack = true}}
 	local function pick(head, allowReverse)

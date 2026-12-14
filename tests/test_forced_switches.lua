@@ -13,7 +13,7 @@ _API = {
 	eventDispatch = function(_, name) table.insert(dispatched, name) end,
 }
 _Com = {initSwitch = function() end, setSwitch = function(_, id, state, forced) table.insert(sent, {id, state, forced}) end}
-local Switch = require("lua.Switch")
+local Switch = require("lua.Devices.Switch")
 
 -------------------------------------------------- Switch
 T.test("a forced switch keeps its position until it is unforced", function()
@@ -31,7 +31,7 @@ end)
 T.test("the `j` command reports a forced switch", function()
 	local com = require("lua.Communication.Communication")()
 	local switch = Switch("J2")
-	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.EntrySchedule")(), substituteWays = {getSwitchLock = function() return nil end}}
+	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.Traffic.EntrySchedule")(), substituteWays = {getSwitchLock = function() return nil end}}
 	local notified
 	local notify = com.notify
 	-- Catches the notification, and is put back below.

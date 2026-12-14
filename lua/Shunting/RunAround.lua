@@ -1,4 +1,4 @@
-local ShuntingJob = require("lua.ShuntingJob")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")

@@ -6,7 +6,7 @@ if not CLIENT or not io.open(CLIENT .. "/Communication/Communication.lua", "r") 
 	print("  SKIP: set CLIENT_PATH to the client repository to run this test")
 	os.exit(0)
 end
--- Client modules first: both repositories have files like `lua/Track.lua`.
+-- Client modules first: both repositories have modules of the same name, e.g. `Objects`.
 package.path = CLIENT .. "/?.lua;" .. package.path
 local Time = require("lua.core.Time")
 local Protocol = require("lua.core.Protocol")
@@ -76,7 +76,7 @@ serverCom:setSwitch("J1", true, false)
 serverCom:setSwitch("J2", false, true)
 serverCom:initVehicle("veh1")
 serverCom:initVehicle("veh2")
-local Timetable = dofile(SERVER .. "/lua/ServerTimetable.lua")
+local Timetable = dofile(SERVER .. "/lua/Traffic/ServerTimetable.lua")
 local data = {category = "ROJ", stations = {
 	{name = "Siedlce", track = "1", stopTime = 1},
 	{name = "Kotuń", travelTime = 5, km = 12.345, speed = 100, tracks = 1},

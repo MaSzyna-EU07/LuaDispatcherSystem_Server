@@ -4,7 +4,7 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local MapPathfinder = require("lua.core.Pathfinder.MapPathfinder")
 local TrainWays = require("lua.core.TrainWays")
 local Message = require("lua.core.Message")
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 
 ---How much earlier than its running time from the end of the scenery to its first station on the map a train is put on the tracks,
 ---in seconds, as the way from the portal to that end and the start of the train are not counted.

@@ -3,7 +3,7 @@ local T = dofile("tests/helper.lua")
 -- The trains on a track are the ones the track mock gives; finding a train by its wagons is tested in `test_wagons.lua`.
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 
 -- Station X with tracks 1-3 (st1-st3), entered from exitW and left through exitE. The tracks are drawn in rows `rows`.
 -- `taken`: track ID -> "occupied" or "reserved", `occupant`: track ID -> timetable on it,
@@ -51,7 +51,7 @@ T.routeSchematic(schematic)
 ---The tracks held by the dispatcher, see `Objects:getTrackHold()`.
 ---@type table<string, TrackHold>
 local holds = {}
-_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, getTrackHold = function(_, trackID) return holds[trackID] end, setRoutes = require("lua.SetRoutes")(), getSemaphore = function() return nil end}
+_Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, getTrackHold = function(_, trackID) return holds[trackID] end, setRoutes = require("lua.Dispatcher.SetRoutes")(), getSemaphore = function() return nil end}
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 

@@ -22,8 +22,8 @@ _Recorder = {onProjectFile = function(_, path, contents) return contents end}
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local Circulations = require("lua.Circulations")
-local ReturnTimetables = require("lua.ReturnTimetables")
+local Circulations = require("lua.Traffic.Circulations")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 local TrainWays = require("lua.core.TrainWays")
 -- The stations are on no map here: each timetable is taken to have its way, unless a test says otherwise.
 ---@diagnostic disable-next-line: duplicate-set-field

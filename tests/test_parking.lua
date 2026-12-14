@@ -6,7 +6,7 @@ require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
-local Parking = require("lua.Parking")
+local Parking = require("lua.Shunting.Parking")
 _Random = require("lua.core.Random")(1)
 _CurrentTime = Time.hm(10, 0)
 
@@ -53,7 +53,7 @@ local tiles = {
 -- Only the locomotive has a driver, and so the name of the train: the cars have none, as in the simulator.
 local loco, car1, car2 = {name = "loco", timetable = "TME1"}, {name = "car1"}, {name = "car2"}
 local function track(id) return _Obj:assertGetTrack(id) end
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 ---How the timetables given on each track are taken, keyed by the track IDs, see `TrainCommands.giveTimetable()`. A track without one
 ---is given its timetable as the simulator would.
 local timetableTakers = {}
@@ -354,7 +354,7 @@ end)
 
 T.test("the train of a circulation is parked when its layover is long enough, the parking of its circulation allows it, and it stays long enough", function()
 	setUp()
-	local ReturnTimetables = require("lua.ReturnTimetables")
+	local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 	local returns = ReturnTimetables()
 	local timetable = _Obj:assertGetTimetable("TME1")
 	local function next(start, parking)

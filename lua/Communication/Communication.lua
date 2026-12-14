@@ -12,7 +12,7 @@ local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
 ---and the inputs and the outputs of the simulator, and the commands of the client, read from the command file.

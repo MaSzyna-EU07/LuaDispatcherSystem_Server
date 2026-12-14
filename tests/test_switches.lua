@@ -10,7 +10,7 @@ _API = {
 	eventDispatch = function(_, name) table.insert(dispatched, name) end,
 }
 _Com = {initSwitch = function() end, setSwitch = function(_, id, state, forced) table.insert(sent, {id, state, forced}) end}
-local Switch = require("lua.Switch")
+local Switch = require("lua.Devices.Switch")
 
 ---Creates a tile from the given saved data, as a project of the given version.
 local function loadTile(version, data)

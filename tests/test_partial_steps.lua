@@ -7,7 +7,7 @@ _CurrentTime = Time.hm(10, 0)
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.core.SchematicIndex")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 
 -- A straight line from left to right, x = 1..12. The train stands on A and goes to D.
 --   A    A   >S1  B    B   >S2  C    C    D    D   >S3  E
@@ -57,8 +57,8 @@ end
 -- No blockades behind the exits.
 _MapIndex = {getBlockadeEntry = function() return nil end}
 _Obj = {
-	setRoutes = require("lua.SetRoutes")(),
-	trainLights = require("lua.TrainLights")(),
+	setRoutes = require("lua.Dispatcher.SetRoutes")(),
+	trainLights = require("lua.Dispatcher.TrainLights")(),
 	getTrack = function(_, id) return tracks[id] end,
 	assertGetTrack = function(_, id) return assert(tracks[id]) end,
 	getSwitch = function() return nil end,

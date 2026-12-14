@@ -6,7 +6,7 @@ local Speed = require("lua.core.Enums.Speed")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
-local TrackHolds = require("lua.TrackHolds")
+local TrackHolds = require("lua.Dispatcher.TrackHolds")
 
 ---The ways past the semaphores showing the substitute signal (Sz), which sets no route: the tracks of the way are held for the move
 ---(see `TrackHolds`, `TrackHoldReason.SUBSTITUTE`) instead of reserved, as Sz goes out by itself after a while, and the way must stay

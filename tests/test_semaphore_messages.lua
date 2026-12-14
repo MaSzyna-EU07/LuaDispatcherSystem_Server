@@ -10,7 +10,7 @@ _API = setmetatable({
 }, {__index = function() return function() end end})
 _Com = setmetatable({setSemaphore = function(_, id, speed, nextSpeed, image) table.insert(sent, {id = id, speed = speed, nextSpeed = nextSpeed, image = image}) end}, {__index = function() return function() end end})
 _Obj = {getSemaphore = function() return nil end}
-local Semaphore = require("lua.Semaphore")
+local Semaphore = require("lua.Devices.Semaphore")
 
 T.test("a speed change without an image change reaches the client, but not the simulator", function()
 	-- A dimmed shape signal shows the same image as a stop signal.

@@ -16,7 +16,7 @@ _Com = setmetatable({notify = function(_, text) table.insert(notifications, tost
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 local PathMode = require("lua.core.Enums.PathMode")
 
 --  ST:  [W]  SA  <S_5W  S_W>  T5(track 5)  T5  S_5E>  TX  [E]

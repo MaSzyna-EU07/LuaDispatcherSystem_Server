@@ -7,12 +7,12 @@ _Utils = require("lua.core.utils")
 local Time = require("lua.core.Time")
 _CurrentTime = Time.hm(10, 20)
 _Log = {write = function() end}
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 
 local schematic = {shortcut = "ST", dispatcher = {trains = {}}, index = {stations = {Station = {}}}}
 
 T.test("the trains on the station come before the ones still coming, the more important first, and then the ones departing earlier", function()
-	local Dispatcher = require("lua.Dispatcher")
+	local Dispatcher = require("lua.Dispatcher.Dispatcher")
 	local dispatcher = setmetatable({trains = {}}, {__index = Dispatcher})
 	---Adds a train of the given priority, on the station or still coming, departing at the given time.
 	local function train(id, priority, entered, departure)

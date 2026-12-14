@@ -10,7 +10,7 @@ _API = setmetatable({
 }, {__index = function() return function() end end})
 _Com = T.noop()
 _Obj = {getSemaphore = function() return nil end}
-local Semaphore = require("lua.Semaphore")
+local Semaphore = require("lua.Devices.Semaphore")
 
 ---Creates a semaphore which can display only the given images.
 local function semaphore(id, images)
@@ -62,7 +62,7 @@ end)
 ---Returns the register of the ways past Sz, which notes the semaphores whose routes it takes instead of holding their tracks,
 ---and tells them to show Sz, and the objects which tell it the signals refreshed (see `Objects:onSignalRefreshed()`).
 local function substituteWays(taken)
-	local ways = require("lua.SubstituteWays")()
+	local ways = require("lua.Dispatcher.SubstituteWays")()
 	ways.take = function(_, s)
 		table.insert(taken, s.id)
 		s.reservedTracks = {}
@@ -113,10 +113,10 @@ T.test("a semaphore which shows Sz only while the route through it is being set 
 end)
 
 T.test("a way past Sz becomes a route again once another signal can be shown, unless it has been entered", function()
-	local Track = require("lua.Track")
+	local Track = require("lua.Devices.Track")
 	local tracks = {}
 	local objects = _Obj
-	_Obj = {getSemaphore = function() return nil end, trackHolds = require("lua.TrackHolds")(), substituteWays = require("lua.SubstituteWays")(),
+	_Obj = {getSemaphore = function() return nil end, trackHolds = require("lua.Dispatcher.TrackHolds")(), substituteWays = require("lua.Dispatcher.SubstituteWays")(),
 		getTrack = function(_, id) return tracks[id] end, assertGetTrack = function(_, id) return assert(tracks[id]) end,
 		getTrackHold = function(self, id) return self.trackHolds:get(id) end,
 		onSignalRefreshed = function(self, s) self.substituteWays:onSignalRefreshed(s) end,

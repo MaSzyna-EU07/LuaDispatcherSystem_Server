@@ -190,7 +190,7 @@ T.test("the shunting starts once the train has stood at its stop for a while, an
 	assert(holdOf("TA"):find("TME1", 1, true) and holdOf("T1"):find("TME1", 1, true), holdOf("TA") .. ", " .. holdOf("T1"))
 	local status = nil
 	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = nil
-	local DispatcherTrain = require("lua.DispatcherTrain")
+	local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), timetable)
 	train:dispatch()
 	status = train.status and train.status.reason

@@ -1,11 +1,11 @@
 local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
-local Circulations = require("lua.Circulations")
+local Circulations = require("lua.Traffic.Circulations")
 local Message = require("lua.core.Message")
 local TimetableFile = require("lua.core.TimetableFile")
-local Parking = require("lua.Parking")
-local TrainCommands = require("lua.TrainCommands")
+local Parking = require("lua.Shunting.Parking")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 
 ---How long after a train has finished its timetable it gets its return timetable, in seconds, so that it has stopped by then.
 local ISSUE_DELAY = 60

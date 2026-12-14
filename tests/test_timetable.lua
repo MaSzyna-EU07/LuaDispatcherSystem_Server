@@ -5,7 +5,7 @@ _Com = T.noop()
 local Time = require("lua.core.Time")
 local Timetable = require("lua.core.Timetable")
 local State = require("lua.core.Enums.TimetableStopState")
-local ServerTimetable = require("lua.ServerTimetable")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
 
 local stateNames = {[State.PENDING] = "PENDING", [State.CURRENT] = "CURRENT", [State.SERVED] = "SERVED", [State.SKIPPED] = "SKIPPED"}
 local function states(t)

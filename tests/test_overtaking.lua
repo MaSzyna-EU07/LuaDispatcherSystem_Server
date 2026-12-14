@@ -19,7 +19,7 @@ function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
-local Overtaking = require("lua.Overtaking")
+local Overtaking = require("lua.Dispatcher.Overtaking")
 local TrainWays = require("lua.core.TrainWays")
 
 -- The trains go east: line LW, station ST, line LE (5 block sections), and the final station FIN.

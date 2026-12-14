@@ -3,8 +3,8 @@ local T = dofile("tests/helper.lua")
 -- The trains on a track are the ones the track mock gives; finding a train by its wagons is tested in `test_wagons.lua`.
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-local Dispatcher = require("lua.Dispatcher")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local Dispatcher = require("lua.Dispatcher.Dispatcher")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 -- Whether the next station has a place to wait on is tested in `test_waiting_room_ahead.lua`.
 ---@diagnostic disable-next-line: duplicate-set-field, invisible
 DispatcherTrain.findWaitingRoomAhead = function() return nil end
@@ -49,7 +49,7 @@ _Obj = {
 	getTrack = function(_, id) return tracks[id] end,
 	getSemaphore = function(_, id) return semaphores[id] end,
 	trainTracker = T.simpleTrainTracker(),
-	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.Dispatcher.SetRoutes")(),
 	getTrackHold = function() return nil end,
 }
 _API = {trainGetName = function(_, vehicle) return vehicle.timetable end}

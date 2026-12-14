@@ -2,7 +2,7 @@
 -- and prints the moves or the reason why it cannot be done, to compare them before and after a change (see "Tools" in README.md).
 -- Usage, from the root of the repository: luajit tools/snapshot_runarounds.lua <project.json> > before.txt
 local world = require("tools.lib.world")
-local RunAround = require("lua.RunAround")
+local RunAround = require("lua.Shunting.RunAround")
 
 local path = arg[1]
 if not path then

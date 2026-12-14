@@ -5,10 +5,10 @@ local Timetable = require("lua.core.Timetable")
 local Message = require("lua.core.Message")
 local TrainWays = require("lua.core.TrainWays")
 local TimetableFile = require("lua.core.TimetableFile")
-local Parking = require("lua.Parking")
-local EntrySchedule = require("lua.EntrySchedule")
-local TrainCommands = require("lua.TrainCommands")
-local ShuntingProgram = require("lua.ShuntingProgram")
+local Parking = require("lua.Shunting.Parking")
+local EntrySchedule = require("lua.Traffic.EntrySchedule")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local ShuntingProgram = require("lua.Shunting.ShuntingProgram")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when

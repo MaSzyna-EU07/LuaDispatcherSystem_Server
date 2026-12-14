@@ -499,7 +499,7 @@ end)
 
 T.test("a siding left through a switch zone without a semaphore starts its moves from the semaphore past the zone, whose switches are set first", function()
 	setUp(nil, true)
-	local ShuntingJob = require("lua.ShuntingJob")
+	local ShuntingJob = require("lua.Shunting.ShuntingJob")
 	local schematic = _Obj:assertGetSchematic("ST")
 	local exits = ShuntingJob.getZoneExits(schematic, "TY")
 	assert(#exits == 1 and exits[1].tile.semaphoreID == "S_X" and exits[1].via == "TZ", "TY: " .. #exits)

@@ -3,7 +3,7 @@
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 local TrainWays = require("lua.core.TrainWays")
 
 -- Station X with track 1 (st1), the way out to the exit E going through the exit semaphore X_E, onto the blockade B behind the exit.
@@ -72,7 +72,7 @@ T.routeSchematic(schematic)
 _Obj = {
 	trainTracker = T.simpleTrainTracker(),
 	isOnRoute = function(_, track) return track.reserved == true end,
-	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.Dispatcher.SetRoutes")(),
 	getSemaphore = function() return nil end,
 	getTrack = function(_, id) return ({lineW = lineTrack, otherE = otherTrack})[id] end,
 	lineTraffic = {

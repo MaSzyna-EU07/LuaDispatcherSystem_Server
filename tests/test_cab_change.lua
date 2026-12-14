@@ -2,7 +2,7 @@
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 -- Whether the next station has a place to wait on is tested in `test_waiting_room_ahead.lua`.
 ---@diagnostic disable-next-line: duplicate-set-field, invisible
 DispatcherTrain.findWaitingRoomAhead = function() return nil end
@@ -60,13 +60,13 @@ _Obj = {
 			head = {track = head.track, from = "after", dir = 2, tile = st1}
 		end,
 	},
-	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.SetRoutes")(),
+	getRunAround = function() return nil end, getTrainShunting = function() return nil end, holdsForTrainShunting = function() return false end, getParking = function() return nil end, getShuntingHold = function() return nil end, setRoutes = require("lua.Dispatcher.SetRoutes")(),
 	getSemaphore = function() return nil end,
 	assertGetTrack = function(_, id) return {id = id} end,
 }
 _Com = {notify = function() end}
 ---@diagnostic disable-next-line: duplicate-set-field
-require("lua.TrainCommands").send = function(track, str, n1, n2, timetableID)
+require("lua.Dispatcher.TrainCommands").send = function(track, str, n1, n2, timetableID)
 	table.insert(commands, string.format("%s:%s %d %d:%s", track.id, str, n1, n2, timetableID))
 	return true
 end

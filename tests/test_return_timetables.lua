@@ -26,7 +26,7 @@ _Com = setmetatable({
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local ReturnTimetables = require("lua.ReturnTimetables")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 
 -- R1: A (10:00, track 2) -> B (stop 1 min) -> C (pass) -> D (10:20, track 1), the speed 100 up to C and 60 from there, two tracks up to B
 -- and one from there.

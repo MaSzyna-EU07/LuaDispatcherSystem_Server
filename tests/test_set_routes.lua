@@ -1,7 +1,7 @@
 -- SetRoutes: the routes the dispatchers have set for their trains, until a new route is set from the semaphore or the train passes it.
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
-local SetRoutes = require("lua.SetRoutes")
+local SetRoutes = require("lua.Dispatcher.SetRoutes")
 
 local st1, st2 = {shortcut = "ST1"}, {shortcut = "ST2"}
 

@@ -12,9 +12,9 @@ local logged = {}
 _Log = {write = function(text) table.insert(logged, tostring(text)) end}
 _Com = T.noop()
 _API = setmetatable({eventExists = function() return true end}, {__index = function() return function() end end})
-local Switch = require("lua.Switch")
+local Switch = require("lua.Devices.Switch")
 local TileGrid = require("lua.core.TileGrid")
-local Semaphore = require("lua.Semaphore")
+local Semaphore = require("lua.Devices.Semaphore")
 local Schematic = require("lua.Schematic")
 
 local switches, semaphores = {}, {}

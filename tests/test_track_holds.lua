@@ -1,7 +1,7 @@
 -- The tracks the dispatcher holds without a route (`TrackHolds`): one holder at a time, released by it or by hand, and the client told each change.
 local T = dofile("tests/helper.lua")
 require("lua.main_utils")
-local TrackHolds = require("lua.TrackHolds")
+local TrackHolds = require("lua.Dispatcher.TrackHolds")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local TrackHold = require("lua.core.TrackHold")

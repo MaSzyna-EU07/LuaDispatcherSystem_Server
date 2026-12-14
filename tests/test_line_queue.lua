@@ -7,7 +7,7 @@ local Time = require("lua.core.Time")
 local Protocol = require("lua.core.Protocol")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 local LineWaitReason = require("lua.core.Enums.LineWaitReason")
-local LineTraffic = require("lua.LineTraffic")
+local LineTraffic = require("lua.Dispatcher.LineTraffic")
 _Log = {write = function() end}
 local FORWARD, BACKWARD, OFF = BlockadeDirection.FORWARD, BlockadeDirection.BACKWARD, BlockadeDirection.OFF
 

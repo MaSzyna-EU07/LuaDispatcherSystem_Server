@@ -5,8 +5,8 @@ local Time = require("lua.core.Time")
 
 _Com = T.noop()
 _API = setmetatable({}, {__index = function() return function() end end})
-local Track = require("lua.Track")
-local ServerTimetable = require("lua.ServerTimetable")
+local Track = require("lua.Devices.Track")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
 
 -- Station X on schematic ST: platform track pX, the switches sw and a siding sd. Line schematic LN: tracks l1 and l2,
 -- with two stops W1 (track w1) and W2 (track w2). Station Y on schematic SY: platform track pY.

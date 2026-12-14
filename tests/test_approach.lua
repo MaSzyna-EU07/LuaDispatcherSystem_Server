@@ -7,9 +7,9 @@ require("lua.main_utils")
 local Tile = require("lua.core.Tile")
 local Schematic = require("lua.Schematic")
 local SchematicIndex = require("lua.core.SchematicIndex")
-local Dispatcher = require("lua.Dispatcher")
+local Dispatcher = require("lua.Dispatcher.Dispatcher")
 local TrainTracker = require("lua.TrainTracker")
-local Track = require("lua.Track")
+local Track = require("lua.Devices.Track")
 _Utils = require("lua.core.utils")
 
 -- Station schematic ST: station track S (x = 1, 2), exit track X (x = 3, 4) with the exit E on x = 4.

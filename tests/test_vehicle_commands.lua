@@ -16,7 +16,7 @@ _Com = T.noop()
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 
 ---Loads a station with the track T1, and puts the given vehicles on it.
 local function setup(...)

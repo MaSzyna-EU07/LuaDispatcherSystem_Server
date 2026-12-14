@@ -8,9 +8,9 @@ local ShuntingProgramState = require("lua.core.Enums.ShuntingProgramState")
 local ShuntingWaitReason = require("lua.core.Enums.ShuntingWaitReason")
 local TimetableFile = require("lua.core.TimetableFile")
 local Utils = require("lua.core.utils")
-local TrainCommands = require("lua.TrainCommands")
-local ServerTimetable = require("lua.ServerTimetable")
-local TrackHolds = require("lua.TrackHolds")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
+local TrackHolds = require("lua.Dispatcher.TrackHolds")
 
 ---A shunting program of the file of the timetables (see `TimetableFile`): one shunting locomotive, found by its vehicle name in the scenery,
 ---which stands on its home track and does the tasks one after another, from the first one, each taking the cars from a track to another and

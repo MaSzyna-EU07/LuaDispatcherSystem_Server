@@ -15,8 +15,8 @@ local Time = require("lua.core.Time")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
-local DispatcherTrain = require("lua.DispatcherTrain")
-local EntrySchedule = require("lua.EntrySchedule")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
+local EntrySchedule = require("lua.Traffic.EntrySchedule")
 
 -- The simulator: the trainsets spawned, the timetables given, and the timetable name of the driver of each vehicle (a vehicle is its name here).
 local spawned, given, driverNames = {}, {}, {}

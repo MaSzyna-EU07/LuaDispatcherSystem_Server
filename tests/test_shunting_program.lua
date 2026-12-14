@@ -4,7 +4,7 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
-local ShuntingProgram = require("lua.ShuntingProgram")
+local ShuntingProgram = require("lua.Shunting.ShuntingProgram")
 local ShuntingProgramState = require("lua.core.Enums.ShuntingProgramState")
 local ShuntingWaitReason = require("lua.core.Enums.ShuntingWaitReason")
 

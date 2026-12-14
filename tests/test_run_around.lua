@@ -6,7 +6,7 @@ local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 _CurrentTime = Time.hm(10, 0)
 
 local commands, notifications = {}, {}
@@ -448,7 +448,7 @@ T.test("a run-around is told possible on a track ahead of the train, from where 
 	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = true, true, true
 	createStation(true)
 	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = nil, nil, nil
-	local RunAround = require("lua.RunAround")
+	local RunAround = require("lua.Shunting.RunAround")
 	local schematic = _Obj:assertGetSchematic("ST")
 	local fromWest = schematic:assertGetTile(1, 2)
 	assert(RunAround.isPossibleOn(schematic, fromWest, "T1", nil, true, false) == true, "on T1, with TX ahead and TA behind")
@@ -463,7 +463,7 @@ end)
 
 T.test("the locomotive couples to passenger cars with the air pipe and the heating, and to freight cars without", function()
 	createStation(true)
-	local RunAround = require("lua.RunAround")
+	local RunAround = require("lua.Shunting.RunAround")
 	local stations = {{name = "Start", stopTime = 1}, {name = "Station", travelTime = 10}}
 	_Obj:addTimetable("EIC1", {category = "EIC", stations = stations}, "10:00")
 	_Obj:addTimetable("ROJ1", {stations = stations}, "10:00")
@@ -483,7 +483,7 @@ end)
 T.test("a stopped run-around does nothing more, and the train is not dispatched during one", function()
 	setUp()
 	_Obj:startRunAround(track("T1"))
-	local DispatcherTrain = require("lua.DispatcherTrain")
+	local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 	local train = DispatcherTrain(_Obj:assertGetSchematic("ST"), {id = "TME1", stations = {}})
 	local stepped = false
 	train.dispatchStep = function() stepped = true end

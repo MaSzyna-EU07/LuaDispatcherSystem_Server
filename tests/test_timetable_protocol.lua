@@ -3,7 +3,7 @@ local T = dofile("tests/helper.lua")
 require("lua.main_utils")
 local Time = require("lua.core.Time")
 _Com = require("lua.Communication.Communication")()
-local Timetable = require("lua.ServerTimetable")
+local Timetable = require("lua.Traffic.ServerTimetable")
 
 local out = ""
 _Com.send = function(_, s) out = out .. s end

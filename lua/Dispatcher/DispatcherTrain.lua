@@ -1,18 +1,18 @@
 local Class = require("lua.core.class")
 local MapPathfinder = require("lua.core.Pathfinder.MapPathfinder")
-local StationTrackPicker = require("lua.StationTrackPicker")
-local Overtaking = require("lua.Overtaking")
+local StationTrackPicker = require("lua.Dispatcher.StationTrackPicker")
+local Overtaking = require("lua.Dispatcher.Overtaking")
 local TrainWays = require("lua.core.TrainWays")
-local ReturnTimetables = require("lua.ReturnTimetables")
-local ServerTimetable = require("lua.ServerTimetable")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
 local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
 local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
-local TrainCommands = require("lua.TrainCommands")
-local RunAround = require("lua.RunAround")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local RunAround = require("lua.Shunting.RunAround")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
@@ -2280,7 +2280,7 @@ function DispatcherTrain:examineSteps()
 end
 
 -- The methods kept in files of their own.
-for i, path in ipairs({"lua.DispatcherTrainLine", "lua.DispatcherTrainRouteEvents"}) do
+for i, path in ipairs({"lua.Dispatcher.DispatcherTrainLine", "lua.Dispatcher.DispatcherTrainRouteEvents"}) do
 	for name, method in pairs(require(path)) do
 		DispatcherTrain[name] = method
 	end

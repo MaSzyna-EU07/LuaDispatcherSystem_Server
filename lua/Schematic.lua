@@ -1,6 +1,6 @@
 local TileGrid = require("lua.core.TileGrid")
 local SchematicIndex = require("lua.core.SchematicIndex")
-local Dispatcher = require("lua.Dispatcher")
+local Dispatcher = require("lua.Dispatcher.Dispatcher")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local TrackFollowerSwitchPolicy = require("lua.core.Pathfinder.TrackFollowerSwitchPolicy")
 local Speed = require("lua.core.Enums.Speed")
@@ -10,7 +10,7 @@ local Protocol = require("lua.core.Protocol")
 local Message = require("lua.core.Message")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
-local TrackHolds = require("lua.TrackHolds")
+local TrackHolds = require("lua.Dispatcher.TrackHolds")
 
 ---Represents a station schematic, comprised of tiles (see `TileGrid`).
 ---@class Schematic : TileGrid

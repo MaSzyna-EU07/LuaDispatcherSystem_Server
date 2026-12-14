@@ -1,14 +1,14 @@
-local ShuntingJob = require("lua.ShuntingJob")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local TrackHold = require("lua.core.TrackHold")
-local ShuntingLength = require("lua.ShuntingLength")
-local ServerTimetable = require("lua.ServerTimetable")
-local DispatcherTrain = require("lua.DispatcherTrain")
-local TrainCommands = require("lua.TrainCommands")
+local ShuntingLength = require("lua.Shunting.ShuntingLength")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
-local TrackHolds = require("lua.TrackHolds")
+local TrackHolds = require("lua.Dispatcher.TrackHolds")
 
 ---A shunting locomotive takes the cars standing on one track to another one ("manewry"), and goes back to the track it has come from.
 ---

@@ -428,7 +428,7 @@ T.test("MapPathfinder: a direction change at the start costs 5 minutes, or 20 fo
 end)
 
 T.test("DispatcherTrain: the exit for a train standing at its first station is reachable from its track", function()
-	local DispatcherTrain = require("lua.DispatcherTrain")
+	local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 	_Obj = {trainTracker = {getHead = function() return nil end}, isTrainElectric = function() return nil end}
 	for _, exit in ipairs({"W", "E"}) do
 		local start, target, exits = mapSetup({[exit] = true})
@@ -439,7 +439,7 @@ T.test("DispatcherTrain: the exit for a train standing at its first station is r
 end)
 
 T.test("DispatcherTrain: the way leads to another track of the final station, or to its schematic, if its track cannot be reached", function()
-	local DispatcherTrain = require("lua.DispatcherTrain")
+	local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 	_Obj = {trainTracker = {getHead = function() return nil end}, isTrainElectric = function() return nil end}
 	-- The final station has tracks 1 and 2. `reachable` tells which tracks can be reached from which exit of the target schematic.
 	local function setup(reachable)

@@ -9,10 +9,10 @@ _Utils = require("lua.core.utils")
 local Time = require("lua.core.Time")
 _CurrentTime = Time.hm(10, 0)
 _Log = {write = function() end}
-local DispatcherTrain = require("lua.DispatcherTrain")
+local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 local TrainWays = require("lua.core.TrainWays")
-local LineTraffic = require("lua.LineTraffic")
-local ReturnTimetables = require("lua.ReturnTimetables")
+local LineTraffic = require("lua.Dispatcher.LineTraffic")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 local BlockadeDirection = require("lua.core.Enums.BlockadeDirection")
 
 ---Returns a stand-in route over the given tracks.

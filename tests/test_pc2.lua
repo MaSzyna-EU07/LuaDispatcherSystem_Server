@@ -20,7 +20,7 @@ function _CreateCallback() end
 local Objects = require("lua.Objects")
 local MapIndex = require("lua.core.MapIndex")
 local PathMode = require("lua.core.Enums.PathMode")
-local TrainLights = require("lua.TrainLights")
+local TrainLights = require("lua.Dispatcher.TrainLights")
 
 -- The trains go east, from station A onto the track of the opposite direction of the line LT, and into station B.
 -- A:  T0  S_G>  T1  S_A>  LT(W24)  [E]          S_G: a group semaphore of station A

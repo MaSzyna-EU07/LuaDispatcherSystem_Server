@@ -21,9 +21,9 @@ _API = {
 	vehicleGetSceneryName = function() return nil end,
 }
 _Obj = {getSemaphore = function() return nil end, getTimetable = function() return nil end, onSubstituteSignalGone = function() end, onTrackBusy = function() end, onTrackFree = function() end, trainTracker = {onVehicleEnter = function() end, onVehicleLeave = function() end, onTrackFreed = function() end}}
-local Track = require("lua.Track")
-local Semaphore = require("lua.Semaphore")
-local Blockade = require("lua.Blockade")
+local Track = require("lua.Devices.Track")
+local Semaphore = require("lua.Devices.Semaphore")
+local Blockade = require("lua.Devices.Blockade")
 local Objects = require("lua.Objects")
 
 -------------------------------------------------- Tracks

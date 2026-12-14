@@ -20,7 +20,7 @@ local function mock(kind, id)
 	end})
 end
 -- What the drivers are told goes through `TrainCommands`, recorded as the calls on the track.
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainCommands.send = function(track, ...) record("TrainCommands.send", track.id, ...) end
 ---@diagnostic disable-next-line: duplicate-set-field
@@ -28,7 +28,7 @@ TrainCommands.giveTimetable = function(track, ...) record("TrainCommands.giveTim
 local objects = {track = {T1 = mock("track", "T1")}, switch = {J1 = mock("switch", "J1")}, semaphore = {A = mock("semaphore", "A"), B = mock("semaphore", "B")}, schematic = {Sch = mock("schematic", "Sch")}, blockade = {Bl = mock("blockade", "Bl")}}
 local function getter(kind) return function(_, name) return assert(objects[kind][name], "Tried to access an invalid " .. kind .. ": " .. tostring(name)) end end
 _Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end, setBlockadeAdmitted = function(_, blockade, id, admitted) record("setBlockadeAdmitted", blockade, id, admitted) end,
-	entrySchedule = require("lua.EntrySchedule")(),
+	entrySchedule = require("lua.Traffic.EntrySchedule")(),
 	substituteWays = {cancel = function(_, id) record("substituteWays:cancel", id) end, getSwitchLock = function() return nil end}}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end

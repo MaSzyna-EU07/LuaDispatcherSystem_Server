@@ -5,7 +5,7 @@ local Severity = require("lua.core.Utils.LogSeverity")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
-local TrainCommands = require("lua.TrainCommands")
+local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
