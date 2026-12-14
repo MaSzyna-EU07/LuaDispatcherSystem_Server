@@ -22,6 +22,9 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---of the train: a train standing the wrong way, or which cannot be driven from its front end, e.g. a locomotive which has pushed its cars back,
 ---gets its locomotive run around it (see `DispatcherTrain.runAroundOn`).
 ---
+---The train of a circulation which has finished its last timetable is parked too (see `ReturnTimetables:parkAtEnd()`), and stays on its parking
+---track until the session ends, holding it: it gets no next timetable and does not go back (see `ParkingTimetable.final`).
+---
 ---TODO: The real model (see the memory of the project): the parking tracks of the carriers, a technical timetable to a parking station,
 ---and the locomotives going to their own tracks or being swapped.
 ---
@@ -34,6 +37,7 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 --- - `parked`: the train waits on its parking track to go back,
 --- - `back`: the train goes back to the platform,
 --- - `platform`: the train has not left the platform by the time it would have come back, and gets its next timetable there,
+--- - `stays`: the train has finished its circulation, and stays on its parking track until the session ends,
 --- - `done`: the train is back at the platform, or has stayed there, or the parking has been stopped.
 ---@class Parking : ShuntingJob
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string, plan: ParkingPlan, backAt: Time?, timetable: ParkingTimetable?): Parking
@@ -57,8 +61,9 @@ Parking.BACK_LEAD_RUN_AROUND = {min = 20, max = 30}
 
 ---The next timetable of a train parked from the platform, given to it on the parking track (see `ReturnTimetables:issue()`): its data, its start,
 ---the vehicle with the driver, as last found (see `Parking:findDriver()`), the ID of the finished timetable, which the train tracker knows the train by
----until then, the circulation, if any, and the carrier of the train, whose parking tracks it may take.
----@alias ParkingTimetable {data: table, start: Time, driver: TDynamicObject*, previousID: string, circulation: string?, carrier: string?}
+---until then, the circulation, if any, and the carrier of the train, whose parking tracks it may take. A train which has finished its circulation
+---(`final`) has no next timetable: no data and no start.
+---@alias ParkingTimetable {data: table?, start: Time?, driver: TDynamicObject*, previousID: string, circulation: string?, carrier: string?, final: boolean?}
 
 ---Returns whether the given parking track may take the given train: it is a parking track of nobody or of the carrier of the train,
 ---it is free and not held by the dispatcher (see `TrackHolds`), e.g. for another parking, it is long enough for the train, if both lengths
@@ -84,15 +89,17 @@ function Parking.canTake(schematic, trackID, carrier, length)
 	return schematic:getPathTarget(trackID, PathMode.SHUNT) ~= nil
 end
 
----Returns the plan of parking the given train standing on the given track: the first parking track it can go to and come back from,
----in the order of the IDs of the tracks, going on the way it stands if it can, and otherwise the other way. Returns `nil` if there is none.
+---Returns the plan of parking the given train standing on the given track: the first parking track it can go to and come back from
+---(only go to, for a train which has finished its circulation, as it does not come back), in the order of the IDs of the tracks, going on
+---the way it stands if it can, and otherwise the other way. Returns `nil` if there is none.
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track the train stands on.
 ---@param timetableID string The timetable ID of the train, as the train tracker knows it.
 ---@param carrier string? The carrier of the train.
 ---@param except table<string, true>? The parking tracks not to be taken.
+---@param final boolean? Whether the train has finished its circulation, so that it does not come back.
 ---@return ParkingPlan?
-function Parking.findPlan(schematic, trackID, timetableID, carrier, except)
+function Parking.findPlan(schematic, trackID, timetableID, carrier, except, final)
 	local head = _Obj.trainTracker:getHead(timetableID)
 	if not head or head.track ~= trackID or not head.tile or not schematic:getPathTarget(trackID, PathMode.SHUNT) then
 		return nil
@@ -106,7 +113,7 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except)
 			for j, start in ipairs(starts) do
 				local path = ShuntingJob.findPath(start.tile, target)
 				local arrival = path and ShuntingJob.getArrival(path, parkingTrack)
-				if arrival and ShuntingJob.findReturn(schematic, parkingTrack, arrival, trackID) then
+				if arrival and (final or ShuntingJob.findReturn(schematic, parkingTrack, arrival, trackID)) then
 					return {parkingTrack = parkingTrack, start = start.tile.semaphoreID, changeDirection = not start.ahead}
 				end
 			end
@@ -151,9 +158,11 @@ end
 ---Creates a parking of the train standing on the given track. Call `:start()` then.
 ---@param schematic Schematic The schematic the train is on.
 ---@param trackID string The track the train stands on, the platform it comes back to.
----@param timetableID string The timetable of the train: the next one, for a train with its timetable finished.
+---@param timetableID string The timetable of the train: the next one, for a train with its timetable finished, or the finished one, for a train
+---which has finished its circulation.
 ---@param plan ParkingPlan The plan, see `Parking.findPlan()`.
----@param backAt Time? When the train goes back. Not given for a train which already stands on its parking track, see `:startParked()`.
+---@param backAt Time? When the train goes back. Not given for a train which already stands on its parking track, see `:startParked()`,
+---nor for one which has finished its circulation, as it does not go back.
 ---@param timetable ParkingTimetable? The next timetable of the train, given to it on the parking track.
 function Parking:new(schematic, trackID, timetableID, plan, backAt, timetable)
 	ShuntingJob.new(self, schematic, trackID, timetableID)
@@ -173,7 +182,7 @@ function Parking:new(schematic, trackID, timetableID, plan, backAt, timetable)
 	---Whether the train stands on its parking track from the start of its circulation, see `:startParked()`.
 	self.fromStart = false
 	---See the class description.
-	---@type "planned"|"out"|"timetable"|"planning"|"parked"|"back"|"platform"|"done"
+	---@type "planned"|"out"|"timetable"|"planning"|"parked"|"back"|"platform"|"stays"|"done"
 	self.state = "planned"
 	---Where the train has arrived on the parking track, once it has.
 	---@type TrainHead?
@@ -213,13 +222,19 @@ end
 ---@param trackID string The track.
 function Parking:onHoldReleased(trackID)
 	local move = self.current
+	if self.state == "stays" then
+		-- The train stays where it is; the track is not kept for it any longer.
+		self:say(Message("parking.holdGone", {parking = trackID}), NotificationColor.ORANGE)
+		self.state = "done"
+		return
+	end
 	if self.state ~= "out" or not move or move.routeSet or not self.next then
 		self:say(Message("parking.holdGone", {parking = trackID}), NotificationColor.ORANGE)
 		return
 	end
 	self:stopWatching(move)
 	self.released[trackID] = true
-	local plan = Parking.findPlan(self.schematic, self.trackID, self:getTrainID(), self.next.carrier, self.released)
+	local plan = Parking.findPlan(self.schematic, self.trackID, self:getTrainID(), self.next.carrier, self.released, self.next.final)
 	if plan then
 		self.plan = plan
 		self:holdParkingTrack()
@@ -228,6 +243,10 @@ function Parking:onHoldReleased(trackID)
 		return
 	end
 	self:say(Message("parking.staysAtPlatform", {parking = trackID}), NotificationColor.ORANGE)
+	if self.next.final then
+		self.state = "done"
+		return
+	end
 	self.state = "platform"
 	self:giveTimetable(true)
 end
@@ -314,7 +333,11 @@ function Parking:start()
 		cabChange = told
 	end
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + cabChange
-	self:say(Message("parking.planned", {parking = self.plan.parkingTrack, time = assert(self.backAt):str()}), NotificationColor.GREEN)
+	if self.next and self.next.final then
+		self:say(Message("parking.plannedFinal", {parking = self.plan.parkingTrack}), NotificationColor.GREEN)
+	else
+		self:say(Message("parking.planned", {parking = self.plan.parkingTrack, time = assert(self.backAt):str()}), NotificationColor.GREEN)
+	end
 end
 
 ---Starts the parking of a train which already stands on its parking track (see `ParkingPlan`, without a move there), e.g. one of a circulation
@@ -344,7 +367,7 @@ function Parking:giveTimetable(onPlatform)
 	local driver = self:findDriver(track.id)
 	local given, reason = false, nil
 	if driver then
-		given, reason = TrainCommands.giveTimetable(track, self.timetableID, next.data, next.start, driver, not onPlatform)
+		given, reason = TrainCommands.giveTimetable(track, self.timetableID, assert(next.data), assert(next.start), driver, not onPlatform)
 	else
 		reason = Message("track.noDriverOf", {train = next.previousID, track = track.id})
 	end
@@ -356,7 +379,7 @@ function Parking:giveTimetable(onPlatform)
 		end
 		return
 	end
-	_Obj.returnTimetables:tellGiven(next.previousID, self.timetableID, next)
+	_Obj.returnTimetables:tellGiven(next.previousID, self.timetableID, {start = assert(next.start), circulation = next.circulation})
 	local from = previous and previous.track == track.id and previous.from or (not onPlatform and self:getArrivalFrom())
 	if from then
 		tracker:setHead(self.timetableID, track, from)
@@ -458,7 +481,7 @@ function Parking:update()
 			self:arriveBack()
 			return
 		end
-		if not move.routeSet and self.next and _CurrentTime and _CurrentTime:getInt() >= assert(self.backAt):getInt() then
+		if not move.routeSet and self.next and self.backAt and _CurrentTime and _CurrentTime:getInt() >= self.backAt:getInt() then
 			-- No way to the parking track all the time: the train departs from the platform.
 			self:say(Message("parking.notGone"), NotificationColor.ORANGE)
 			self:stopWatching(move)
@@ -478,7 +501,10 @@ function Parking:update()
 		end
 		self:stopWatching(move)
 		self:releaseTarget(move)
-		if self.state == "out" then
+		if self.state == "out" and self.next and self.next.final then
+			self.state = "stays"
+			self:say(Message("parking.parkedFinal", {parking = self.plan.parkingTrack}), NotificationColor.GREEN)
+		elseif self.state == "out" then
 			-- The way back is found once the train has its next timetable, see `:planBack()`.
 			self.state = "timetable"
 			self:giveTimetable()

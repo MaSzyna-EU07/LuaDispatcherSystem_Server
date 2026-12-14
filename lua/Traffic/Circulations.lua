@@ -241,6 +241,19 @@ function Circulations:getNext(timetableID)
 		parking = tonumber(circulation.parking), carrier = circulation.carrier}
 end
 
+---Returns the circulation which the given timetable is the last one of, with its parking (see `TimetableFile.PARKING_DEFAULT`) and its carrier,
+---if they are given, or `nil` if it is not the last one of a circulation.
+---@param timetableID string The number of the timetable.
+---@return {circulation: string, parking: number?, carrier: string?}?
+function Circulations:getEnd(timetableID)
+	local place = self.byTimetable[timetableID]
+	if not place or place.index ~= #_Utils.asTable(place.circulation.timetables) then
+		return nil
+	end
+	local circulation = place.circulation
+	return {circulation = tostring(circulation.id), parking = tonumber(circulation.parking), carrier = circulation.carrier}
+end
+
 ---Returns the timetable the given circulation starts with in the session: the first one not finished by now, and of them, for a train standing
 ---on a track, the first one starting at the station of that track (see `MapIndex:getStationForTrack()`). Returns `nil` if all are finished.
 ---@private

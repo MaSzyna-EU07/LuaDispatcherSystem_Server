@@ -13,6 +13,8 @@ local ISSUE_DELAY = 60
 ---locomotive runs around it.
 local TURNAROUND_CAB_CHANGE = 10
 local TURNAROUND_RUN_AROUND = 20
+---How many seconds to wait before trying again to park a train which has finished its circulation, when no parking track can take it.
+local PARKING_RETRY = 60
 
 ---The return timetables of the trains which finish their timetables on the map and turn around there: a timetable with the field `"return"`
 ---gets the next one when it is finished. It is the mirror of the finished timetable (see `ReturnTimetables.mirror()`), under the other number
@@ -20,7 +22,8 @@ local TURNAROUND_RUN_AROUND = 20
 ---The mirror stands in for the next timetable of the circulation of the train, as long as the timetables are not known ahead.
 ---A train whose locomotive has to run around it gets more time to turn around; the run-around itself is started by the dispatcher of the station,
 ---which finds the train standing the wrong way (see `DispatcherTrain.runAroundOn`). The return timetable has the field too, so that the train
----goes back and forth until the session ends.
+---goes back and forth until the session ends. The train of the last timetable of a circulation is parked when it has finished it
+---(see `:parkAtEnd()`), and stays on its parking track.
 ---`"return"` is `true` for the default time to turn around, the number of minutes, or `{turnaround: number?, number: string?}`, also giving
 ---the number of the return timetable.
 ---@class ReturnTimetables : Class
@@ -28,6 +31,7 @@ local TURNAROUND_RUN_AROUND = 20
 local ReturnTimetables = Class:derive("ReturnTimetables")
 
 ReturnTimetables.ISSUE_DELAY = ISSUE_DELAY
+ReturnTimetables.PARKING_RETRY = PARKING_RETRY
 
 ---Creates the register, with no timetable finished yet.
 function ReturnTimetables:new()
@@ -43,6 +47,12 @@ function ReturnTimetables:new()
 	---so its vehicle cannot be found by it afterwards.
 	---@type table<ServerTimetable, {driver: TDynamicObject*?, canReverse: boolean?}>
 	self.trains = setmetatable({}, {__mode = "k"})
+	---When the train of each timetable which has finished its circulation is tried to be parked again (see `:parkAtEnd()`), as `_Ticks`.
+	---@type table<ServerTimetable, integer>
+	self.retryAt = setmetatable({}, {__mode = "k"})
+	---The timetables which have finished their circulations whose trains the client has been told cannot be parked yet.
+	---@type table<ServerTimetable, true>
+	self.toldNotParked = setmetatable({}, {__mode = "k"})
 end
 
 ---Returns the time to turn around and the number given by the field `"return"` of the given timetable data, see `TimetableFile.readReturn()`.
@@ -230,22 +240,70 @@ function ReturnTimetables:issue(timetable)
 	end
 end
 
----Issues the next timetables of the timetables with one (see `ReturnTimetables.hasNext()`) which have been finished for `ISSUE_DELAY` seconds.
----Called every second.
+---Parks the train of the given timetable, which has finished it, the last one of its circulation, on a parking track of its station until
+---the session ends (see `Parking`), unless its circulation is not parked (`"parking"` 0). Returns whether it is done with: parked, or not to be.
+---A train which no parking track can take now, or whose driver is not found, is tried again later: the client is told once.
+---@private
+---@param timetable ServerTimetable The finished timetable.
+---@param ending {circulation: string, parking: number?, carrier: string?} Its circulation, see `Circulations:getEnd()`.
+---@return boolean
+function ReturnTimetables:parkAtEnd(timetable, ending)
+	local id = timetable.id
+	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+	if (ending.parking or TimetableFile.PARKING_DEFAULT) <= 0 or not track then
+		return true
+	end
+	local known = self.trains[timetable] or {}
+	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	local plan = driver and schematic and Parking.findPlan(schematic, track.id, id, ending.carrier, nil, true)
+	if not driver or not plan then
+		if not self.toldNotParked[timetable] then
+			self.toldNotParked[timetable] = true
+			local problem = Message(driver and "parking.noParkingTrack" or "return.noDriver")
+			local text = Message("parking.endNotParked", {problem = problem})
+			_Com:notify(Message("parking.message", {train = id, track = track.id, text = text}), NotificationColor.ORANGE)
+		end
+		return false
+	end
+	_Obj:startParking(track, id, plan, nil, {driver = driver, previousID = id, circulation = ending.circulation, carrier = ending.carrier, final = true})
+	return true
+end
+
+---Issues the next timetables of the timetables with one (see `ReturnTimetables.hasNext()`) which have been finished for `ISSUE_DELAY` seconds,
+---and parks the trains which have finished their circulations then, see `:parkAtEnd()`. Called every second.
 function ReturnTimetables:update()
+	local circulations = _Obj.circulations
 	for i, id in ipairs(_Obj:getTimetableList()) do
 		local timetable = _Obj:assertGetTimetable(id)
-		if not self.done[timetable] and timetable:isFinished() and ReturnTimetables.hasNext(timetable) then
+		local finished = not self.done[timetable] and timetable:isFinished()
+		local hasNext = finished and ReturnTimetables.hasNext(timetable)
+		local ending = nil
+		if finished and not hasNext and circulations then
+			ending = circulations:getEnd(id)
+		end
+		if hasNext or ending then
 			if not self.finishedFor[timetable] then
 				-- Before the driver drops the timetable name.
 				local tracker = _Obj.trainTracker
 				self.trains[timetable] = {driver = tracker:findDriverVehicle(id), canReverse = tracker:canReverse(id)}
 			end
 			self.finishedFor[timetable] = (self.finishedFor[timetable] or 0) + 1
-			if self.finishedFor[timetable] >= ISSUE_DELAY then
-				self.finishedFor[timetable] = nil
-				self.done[timetable] = true
-				self:issue(timetable)
+			local retryAt = self.retryAt[timetable]
+			if self.finishedFor[timetable] >= ISSUE_DELAY and (not retryAt or _Ticks >= retryAt) then
+				local done = true
+				if hasNext then
+					self.done[timetable] = true
+					self:issue(timetable)
+				else
+					done = self:parkAtEnd(timetable, assert(ending))
+				end
+				if done then
+					self.finishedFor[timetable] = nil
+					self.done[timetable] = true
+				else
+					self.retryAt[timetable] = _Ticks + PARKING_RETRY
+				end
 			end
 		end
 	end

@@ -7,6 +7,7 @@ _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
 local Parking = require("lua.Shunting.Parking")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 _Random = require("lua.core.Random")(1)
 _CurrentTime = Time.hm(10, 0)
 
@@ -353,7 +354,6 @@ end)
 
 T.test("the train of a circulation is parked when its layover is long enough, the parking of its circulation allows it, and it stays long enough", function()
 	setUp()
-	local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 	local returns = ReturnTimetables()
 	local timetable = _Obj:assertGetTimetable("TME1")
 	local function next(start, parking)
@@ -558,6 +558,101 @@ T.test("a parking track released by the dispatcher while the train goes there or
 	_Obj:releaseTrackByHand(track("TX"))
 	assert(parking.state == "out" and parking.plan.parkingTrack == "TX" and not _Obj:getTrackHold("TX"))
 	assert(notifications[#notifications]:find("jedzie albo stoi", 1, true) or notifications[#notifications]:find("going there", 1, true), notifications[#notifications])
+end)
+
+---Sets up the train standing on T1 having finished its timetable TME1 there, the last one of the circulation C1 with the given parking,
+---and returns the register of the return timetables, which parks it.
+---@param parking number? The parking of the circulation, in minutes.
+---@return ReturnTimetables
+local function finishCirculation(parking)
+	setUp()
+	_Obj.circulations:setData({timetables = {}, circulations = {{id = "C1", start = {track = "T1"}, timetables = {"TME1"}, parking = parking}}})
+	local timetable = _Obj:assertGetTimetable("TME1")
+	timetable.stations[#timetable.stations].arrivalAct = Time.hm(10, 20)
+	timetable.stationTrackID = "T1"
+	-- At the end of its route the driver drops the name of the timetable.
+	loco.timetable = nil
+	_Obj.trainTracker.findDriverVehicle = function() return loco end
+	_Obj.trainTracker.findNamelessDriver = function() return loco end
+	return _Obj.returnTimetables
+end
+
+---Runs the loop of the server for the given number of seconds: the return timetables and the parkings.
+---@param returns ReturnTimetables The register of the return timetables.
+local function waitFinished(returns, seconds)
+	for _ = 1, seconds do
+		_Ticks = _Ticks + 1
+		returns:update()
+		_Obj:updateParkings()
+	end
+end
+
+T.test("the train of a circulation which has finished its last timetable is parked, and stays on the parking track until the session ends", function()
+	local returns = finishCirculation()
+	waitFinished(returns, ReturnTimetables.ISSUE_DELAY - 1)
+	assert(_Obj:getParking("TME1") == nil and #commands == 0, "not before it has stopped")
+	waitFinished(returns, 1)
+	local parking = assert(_Obj:getParking("TME1"), "parked under its finished timetable")
+	assert(table.concat(commands, ",") == "loco:Shunt -2 0", table.concat(commands, ","))
+	assert(notifications[#notifications] == "Parking of TME1 from T1: end of its circulation, parked on TX", tostring(notifications[#notifications]))
+	waitFinished(returns, 20)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the shunting signal in front of the train")
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	commands = {}
+	waitFinished(returns, 1)
+	assert(parking.state == "stays" and #commands == 0, parking.state .. " " .. table.concat(commands, ","))
+	assert(notifications[#notifications] == "Parking of TME1 from T1: parked on TX until the session ends", tostring(notifications[#notifications]))
+	-- No timetable, no way back, the track kept for it: also hours later.
+	_CurrentTime = Time.hm(14, 0)
+	waitFinished(returns, 600)
+	assert(_Obj:getParking("TME1") == parking and parking.state == "stays" and #commands == 0)
+	assert(_Obj:getTrackHold("TX"), "held for the train")
+	-- Released by the dispatcher: the train stays where it is, the parking ends.
+	_Obj:releaseTrackByHand(track("TX"))
+	waitFinished(returns, 1)
+	assert(_Obj:getParking("TME1") == nil and #commands == 0)
+	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("a train which has finished its circulation stays at the platform if its circulation is not parked, and waits for a free parking track", function()
+	local returns = finishCirculation(0)
+	waitFinished(returns, ReturnTimetables.ISSUE_DELAY + 60)
+	assert(_Obj:getParking("TME1") == nil and #commands == 0 and #notifications == 0, "not parked in its circulation")
+	-- TX taken: the client is told once, and it is tried again every minute.
+	returns = finishCirculation()
+	enter("TX", {name = "other"})
+	waitFinished(returns, ReturnTimetables.ISSUE_DELAY)
+	assert(_Obj:getParking("TME1") == nil)
+	assert(notifications[#notifications] == "Parking of TME1 from T1: end of its circulation, but no parking track can take it; tried again", tostring(notifications[#notifications]))
+	local told = #notifications
+	waitFinished(returns, ReturnTimetables.PARKING_RETRY)
+	assert(_Obj:getParking("TME1") == nil and #notifications == told, "told once")
+	free("TX")
+	waitFinished(returns, ReturnTimetables.PARKING_RETRY)
+	assert(_Obj:getParking("TME1"), "parked once TX is free")
+end)
+
+T.test("a parking track without a way back takes only a train which has finished its circulation, as it does not come back", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	local ShuntingJob = require("lua.Shunting.ShuntingJob")
+	local findReturn = ShuntingJob.findReturn
+	ShuntingJob.findReturn = function() return nil end
+	local during, final = Parking.findPlan(schematic, "T1", "TME1", nil), Parking.findPlan(schematic, "T1", "TME1", nil, nil, true)
+	ShuntingJob.findReturn = findReturn
+	assert(during == nil and final and final.parkingTrack == "TX")
+end)
+
+T.test("a train of a circulation which has not finished it is not parked at its end", function()
+	setUp()
+	_Obj.circulations:setData({timetables = {}, circulations = {{id = "C1", start = {track = "T1"}, timetables = {"TME1", "TME2"}}}})
+	assert(_Obj.circulations:getEnd("TME1") == nil and _Obj.circulations:getEnd("TME3") == nil)
+	assert(_Obj.circulations:getEnd("TME2").circulation == "C1")
 end)
 
 T.finish()

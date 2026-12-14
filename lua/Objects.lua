@@ -785,9 +785,10 @@ end
 
 ---Starts parking the train standing on the given track with the given plan, see `Parking.findPlan()`.
 ---@param track Track The track the train stands on.
----@param timetableID string The timetable ID of the train: of its next timetable, given to it on the parking track.
+---@param timetableID string The timetable ID of the train: of its next timetable, given to it on the parking track, or the finished one
+---of a train which has finished its circulation.
 ---@param plan ParkingPlan The plan.
----@param backAt Time When the train goes back.
+---@param backAt Time? When the train goes back: not for a train which has finished its circulation, as it does not go back.
 ---@param timetable ParkingTimetable The next timetable of the train.
 function Objects:startParking(track, timetableID, plan, backAt, timetable)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
