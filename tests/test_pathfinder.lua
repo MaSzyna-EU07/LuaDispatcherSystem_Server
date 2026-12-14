@@ -164,6 +164,28 @@ T.test("a route does not go over a tile which needs the W24 sign under the signa
 	assert(route(true, true, true) == "S -> A -> B -> X -> T", "B shows W24: " .. tostring(route(true, true, true)))
 end)
 
+T.test("a shunting move ending in front of the back of a semaphore does not lead to it, but one facing the move does", function()
+	local PathMode = require("lua.core.Enums.PathMode")
+	local function tile(name, sem, semaphoreID)
+		local t = M(name, {sem = sem})
+		t.semaphoreID, t.trackID = semaphoreID, name
+		t.getSwitchStatesForDirections = function() return {} end
+		t.isBuffer = function() return false end
+		t.isSceneryEnd = function() return false end
+		return t
+	end
+	-- G4 faces the move going to the left (7); A at the end faces the other way (3), e.g. an entrance semaphore, whose previous one is on the line.
+	local G4, I, A = tile("G4", 7, "G4"), tile("I"), tile("A", 3, "A")
+	local pathfinder = Pathfinder(G4, I)
+	pathfinder:setMode(PathMode.SHUNT)
+	local itineraries = pathfinder:getItineraries({{tile = G4, dir2 = 7}, {tile = I, dir1 = 3, dir2 = 7}, {tile = A, dir1 = 3}})
+	assert(#itineraries == 1 and itineraries[1].next == 0, tostring(itineraries[1].next))
+	-- Facing the move: it leads to it.
+	A.sem = 7
+	itineraries = pathfinder:getItineraries({{tile = G4, dir2 = 7}, {tile = I, dir1 = 3, dir2 = 7}, {tile = A, dir1 = 3}})
+	assert(itineraries[1].next == "A", tostring(itineraries[1].next))
+end)
+
 T.test("MapPathfinder: corrupted entry cycle returns nil", function()
 	local A, B = {shortcut = "A"}, {shortcut = "B"}
 	local mp = MapPathfinder(A, B)
