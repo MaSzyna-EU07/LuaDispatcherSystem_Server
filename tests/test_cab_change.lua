@@ -161,4 +161,34 @@ T.test("a train pushed by its locomotive, whose way starts in front of it, has t
 	_Obj.startRunAround = nil
 end)
 
+T.test("a train which no cab leads the other way, whose way starts behind it, has its locomotive run around it instead of a cab change", function()
+	-- E.g. at the station where it has turned around to its next timetable: the dispatcher decides on the run-around, not the timetable.
+	local train = newTrain()
+	canReverse = false
+	local started = {}
+	_MapIndex.getStationForTrack = function(_, id) return id == "st1" and "X" or nil end
+	_Obj.startRunAround = function(_, track, quiet)
+		table.insert(started, string.format("%s %s", track.id, tostring(quiet)))
+		return true
+	end
+	local timetable = train.timetable
+	timetable.currentStation = 2
+	---@diagnostic disable-next-line: duplicate-set-field
+	timetable.hasStation = function(_, station) return station == "X" end
+	train:dispatch()
+	assert(train.runAroundOn == "st1" and #started == 1 and started[1] == "st1 false", table.concat(started, "; "))
+	assert(#commands == 0 and #routes == 0, "no cab change, no route: " .. table.concat(commands, ","))
+	-- Where it may not be run around, e.g. at a station of its timetable it has left, it waits, still with no cab change.
+	train = newTrain()
+	canReverse = false
+	started = {}
+	train.timetable.currentStation = 3
+	train.timetable.hasStation = function(_, station) return station == "X" end
+	train:dispatch()
+	assert(train.runAroundOn == nil and #started == 0 and #commands == 0 and #routes == 0, table.concat(commands, ","))
+	assert(train.status.reason == require("lua.core.Enums.TrainWaitReason").CAB_PROBLEM, "status " .. tostring(train.status.reason))
+	_MapIndex.getStationForTrack = nil
+	_Obj.startRunAround = nil
+end)
+
 T.finish()

@@ -72,17 +72,16 @@ local function enter(trackID, vehicle)
 end
 local function free(trackID) track(trackID):free() end
 
----Creates the station and the timetable of the train, which is at its second station, with or without a run-around there.
----@param runAround boolean Whether the timetable has a run-around at the station.
+---Creates the station and the timetable of the train, which is at its second station.
 ---@param stopTime number|false? The stopping time at the station in minutes, 20 by default, `false` for no stop.
-local function createStation(runAround, stopTime)
+local function createStation(stopTime)
 	timetableTakers = {}
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
 	_MapIndex:generate(_Obj:getSchematics())
 	local timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
-		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},
+		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime},
 		{name = "Start", travelTime = 10},
 	}}, "10:00")
 	timetable.currentStation = 2
@@ -93,10 +92,9 @@ local function createStation(runAround, stopTime)
 end
 
 ---Sets up the station with the train standing on T1, having arrived from the west: the locomotive is at its east end.
----@param runAround boolean? `false` if the timetable has no run-around at the station.
 ---@param stopTime number|false? See `createStation()`.
-local function setUp(runAround, stopTime)
-	createStation(runAround ~= false, stopTime)
+local function setUp(stopTime)
+	createStation(stopTime)
 	enter("TW1", loco)
 	enter("T1", loco)
 	free("TW1")
@@ -107,9 +105,8 @@ end
 ---Returns the next timetable TME2 of the train, which has finished TME1, departing at the given time: given to it on the parking track,
 ---see `Parking:giveTimetable()`. The track TX takes it as the simulator does: the driver takes its name.
 ---@param start Time? The departure, 10:45 by default.
----@param runAround boolean? Whether the timetable has the mark of the run-around at its first station.
 ---@return ParkingTimetable
-local function nextTimetable(start, runAround)
+local function nextTimetable(start)
 	timetableTakers.TX = function(_, number, data, startTime, driver, shunting)
 		assert(driver.timetable and shunting == true, "to the driver, shunting")
 		table.insert(commands, string.format("%s:timetable %s", driver.name, number))
@@ -117,7 +114,7 @@ local function nextTimetable(start, runAround)
 		driver.timetable = number
 		return true
 	end
-	local data = {category = "TME", stations = {{name = "Station", track = "1", runAround = runAround}, {name = "Start", travelTime = 10}}}
+	local data = {category = "TME", stations = {{name = "Station", track = "1"}, {name = "Start", travelTime = 10}}}
 	return {data = data, start = start or Time.hm(10, 45), driver = loco, previousID = "TME1", circulation = "C1"}
 end
 
@@ -252,10 +249,12 @@ T.test("the driver who has gone to the other end of the train to change the cab 
 	assert(parking.backAt == Time.hm(10, 30), "the time told before: " .. tostring(parking.backAt))
 end)
 
-T.test("a train whose timetable has the run-around at the platform gets it once back there, also with its locomotive leading it", function()
+T.test("a train back at the platform gets a new plan, so that its dispatcher turns it there, with no run-around started by the parking", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
-	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable(nil, true))
+	local removed = {}
+	schematic.dispatcher.removeTrain = function(_, id) table.insert(removed, id) end
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable())
 	local parking = assert(_Obj:getParking("TME2"))
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
@@ -280,11 +279,11 @@ T.test("a train whose timetable has the run-around at the platform gets it once 
 	wait(1)
 	_Obj.startRunAround = nil
 	_CurrentTime = Time.hm(10, 0)
-	-- The locomotive is uncoupled once the train stands there, see `RunAround`.
-	assert(_Obj:getParking("TME2") == nil and table.concat(runArounds, ",") == "T1", table.concat(runArounds, ","))
+	-- Its locomotive leads it there: the dispatcher finds it standing the wrong way, see `DispatcherTrain.runAroundOn`.
+	assert(_Obj:getParking("TME2") == nil and #runArounds == 0 and table.concat(removed, ",") == "TME2", table.concat(runArounds, ","))
 end)
 
-T.test("a train with the run-around at the platform, given its next timetable there, gets the run-around there at once", function()
+T.test("a train given its next timetable at the platform, as its way out is taken, ends its parking there, with no run-around started by it", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
 	local givenOn = {}
@@ -293,7 +292,7 @@ T.test("a train with the run-around at the platform, given its next timetable th
 		loco.timetable = number
 		return true
 	end
-	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 10), nextTimetable(nil, true))
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 10), nextTimetable())
 	local runArounds = {}
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.startRunAround = function(_, platform) table.insert(runArounds, platform.id) end
@@ -301,7 +300,7 @@ T.test("a train with the run-around at the platform, given its next timetable th
 	wait(60)
 	_CurrentTime = Time.hm(10, 10)
 	wait(1)
-	assert(table.concat(givenOn, ",") == "T1:TME2:false" and table.concat(runArounds, ",") == "T1", table.concat(givenOn, ",") .. " / " .. table.concat(runArounds, ","))
+	assert(table.concat(givenOn, ",") == "T1:TME2:false" and #runArounds == 0 and _Obj:getParking("TME2") == nil, table.concat(givenOn, ",") .. " / " .. table.concat(runArounds, ","))
 	_Obj.startRunAround = nil
 	timetableTakers.T1 = nil
 	_CurrentTime = Time.hm(10, 0)
@@ -407,7 +406,7 @@ end
 ---@param facingOut boolean Whether it faces west, towards the platform, from the end of the tracks, so that its front is not known.
 ---@return Parking
 local function setUpStart(facingOut)
-	createStation(false)
+	createStation()
 	_CurrentTime = Time.hm(10, 0)
 	if facingOut then
 		for _, vehicle in ipairs({car2, car1, loco}) do
@@ -484,7 +483,7 @@ T.test("a train which cannot be driven the other way after its cab change comes 
 end)
 
 T.test("the train of a circulation starting on a parking track goes to the track of its first station, or any one, and the client is told if there is none", function()
-	createStation(false)
+	createStation()
 	local function platformOf(station, stationTrack)
 		return Parking.findPlatform(_Obj:assertGetSchematic("ST"), station, stationTrack)
 	end

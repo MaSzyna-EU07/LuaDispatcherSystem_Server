@@ -1969,10 +1969,12 @@ end
 ---goes the other way: the driver gets `Change_direction`, and the route is not set until the driver has had the time to change the cab
 ---(see `TrainTracker:startCabChange()`), and only once the train has stood for `STAND_TIME` (see `TrainTracker:hasStood()`), as
 ---`waitsToStand` tells meanwhile. A cab change started before, e.g. for a train standing the wrong way (see `WrongWayTrains:update()`),
----is waited for too, so that the driver is not told to change the cab again.
----The way out is looked for as soon as the train stands
----on the track of the step, so that the cab is changed before the departure. Nothing is done if the cabs are not known
----(see `TrainTracker:canReverse()`). Returns whether the train may be dispatched on, and why not if it may not.
+---is waited for too, so that the driver is not told to change the cab again. A train which no driver's cab leads the other way
+---(see `TrainTracker:canReverse()`) gets its locomotive run around it instead, where it stops (see `:runAroundOnStep()`), as does one
+---whose way starts in front of it, pushed by its locomotive (see `TrainTracker:canLead()`): this is where the dispatcher decides
+---on a run-around, not the timetable. The way out is looked for as soon as the train stands on the track of the step, so that the cab
+---is changed before the departure. Nothing is done if the cabs are not known. Returns whether the train may be dispatched on, and why not
+---if it may not.
 ---@private
 ---@return boolean, string?
 function DispatcherTrain:changeCabIfNeeded()
@@ -1998,15 +2000,18 @@ function DispatcherTrain:changeCabIfNeeded()
 	end
 	if not self:startsBehind(best) then
 		-- Its way starts in front of it, but its locomotive pushes it, at its rear end: it is run around the train first, where it stops.
-		local tile = self.steps[self.step].tile
-		local stops = self.step == 1 or self.steps[self.step].entry ~= nil
-		if tracker:canLead(id) == false and stops and self:mayRunAroundOn(tile) then
-			_Log.write(string.format("Train %s is pushed by its locomotive on %s: its locomotive is to be run around it", id, tostring(tile.trackID)), Severity.INFO)
-			self.runAroundOn = tile.trackID
-			self:startRunAround()
+		if tracker:canLead(id) == false and self:runAroundOnStep("is pushed by its locomotive") then
 			return false, "its locomotive pushes it, and is to be run around it"
 		end
 		return true
+	end
+	if tracker:canReverse(id) == false then
+		-- Its way starts behind it, but no driver's cab leads it that way, e.g. at the station where it has turned around to its next
+		-- timetable: its locomotive is run around it first, where it stops.
+		if self:runAroundOnStep("goes back, and no driver's cab leads it that way") then
+			return false, "its way starts behind it, and its locomotive is to be run around it"
+		end
+		return false, "its way starts behind it, but no driver's cab leads it that way"
 	end
 	local head = assert(self:getHead())
 	if not tracker:hasStood(id, head.track, STAND_TIME) then
@@ -2020,6 +2025,23 @@ function DispatcherTrain:changeCabIfNeeded()
 	local delay = tracker:startCabChange(id)
 	_Log.write(string.format("Train %s changes its cab to go the other way, which takes %d s", id, delay), Severity.INFO)
 	return false, string.format("its driver is changing the cab, %d s left", delay)
+end
+
+---Has the locomotive of this train run around it on the track of the current step (see `:startRunAround()`), if the train stops there
+---and its locomotive may be run around it there (see `:mayRunAroundOn()`). Returns whether it is to be.
+---@private
+---@param why string Why, for the log, e.g. `"is pushed by its locomotive"`.
+---@return boolean
+function DispatcherTrain:runAroundOnStep(why)
+	local tile = self.steps[self.step].tile
+	local stops = self.step == 1 or self.steps[self.step].entry ~= nil
+	if not stops or not self:mayRunAroundOn(tile) then
+		return false
+	end
+	_Log.write(string.format("Train %s %s on %s: its locomotive is to be run around it", self.timetable.id, why, tostring(tile.trackID)), Severity.INFO)
+	self.runAroundOn = tile.trackID
+	self:startRunAround()
+	return true
 end
 
 ---Has the locomotive of this train, standing on the given track of the current step, where it changes its direction (see `TrainStep.reverses`,

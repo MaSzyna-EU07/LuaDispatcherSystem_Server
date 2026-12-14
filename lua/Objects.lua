@@ -815,8 +815,8 @@ function Objects:startParked(parkingTrack, timetableID, platformTrack, departure
 	return true
 end
 
----Advances the parkings in progress and forgets the finished ones: a train back at the platform whose timetable has the run-around there,
----or which cannot be driven from its front end, gets its locomotive run around it (see `Parking:arriveBack()`). Called every second.
+---Advances the parkings in progress and forgets the finished ones: the train gets a new plan, standing back at the platform, so that it is turned
+---there if it has to be, e.g. its locomotive run around it (see `DispatcherTrain.runAroundOn`). Called every second.
 function Objects:updateParkings()
 	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.parkings)) do
 		local parking = self.parkings[timetableID]
@@ -826,9 +826,6 @@ function Objects:updateParkings()
 			self:forgetJob(parking)
 			-- The plan of the train was made before: it is made again for the train standing back at the platform.
 			parking.schematic.dispatcher:removeTrain(timetableID)
-			if parking.runAroundNeeded then
-				self:startRunAround(self:assertGetTrack(parking.trackID))
-			end
 		end
 	end
 end

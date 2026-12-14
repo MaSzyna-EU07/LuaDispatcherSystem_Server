@@ -102,18 +102,18 @@ T.test("the timetable has no mark @ of the stations where the train changes its 
 	_API.canSetTimetableText = function() return true end
 	---@diagnostic disable-next-line: duplicate-set-field
 	_API.vehicleSetTimetable = function(_, vehicle, text, speed) table.insert(texts, text) return true end
-	-- The locomotive runs around the train at A first, and the train changes its direction at B.
+	-- The train changes its direction at B.
 	local TrainWays = require("lua.core.TrainWays")
 	local getReversalStops = TrainWays.getReversalStops
 	---@diagnostic disable-next-line: duplicate-set-field
 	TrainWays.getReversalStops = function() return {[2] = true} end
-	local data = {stations = {{name = "A", speed = 100, stopTime = 5, runAround = true}, {name = "B", travelTime = 10, stopTime = 10}, {name = "C", travelTime = 10}}}
+	local data = {stations = {{name = "A", speed = 100, stopTime = 5}, {name = "B", travelTime = 10, stopTime = 10}, {name = "C", travelTime = 10}}}
 	local track = setup(vehicle({name = "loco", timetable = "TME4"}), car)
 	local given = TrainCommands.giveTimetable(track, "TME4", data, "10:00")
 	TrainWays.getReversalStops = getReversalStops
 	_API.canSetTimetableText, _API.vehicleSetTimetable = nil, nil
 	local timetable = _Obj:assertGetTimetable("TME4") --[[@as ServerTimetable]]
-	assert(given and #texts == 1 and timetable:turnsAt(1) and not texts[1]:find("@", 1, true), texts[1])
+	assert(given and #texts == 1 and timetable:turnsAt(2) and not texts[1]:find("@", 1, true), texts[1])
 end)
 
 T.finish()

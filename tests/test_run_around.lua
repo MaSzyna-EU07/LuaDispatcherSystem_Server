@@ -66,16 +66,15 @@ local function holdOf(trackID)
 	return hold and string.format("%s:%s %s", hold.holder, hold.id, hold.reason) or "-"
 end
 
----Creates the station and the timetable of the train, which is at its second station, with or without a run-around there.
----@param runAround boolean Whether the timetable has a run-around at the station.
+---Creates the station and the timetable of the train, which is at its second station.
 ---@param stopTime number|false? The stopping time at the station in minutes, 20 by default, `false` for no stop.
-local function createStation(runAround, stopTime)
+local function createStation(stopTime)
 	_Obj = Objects()
 	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
 	_MapIndex:generate(_Obj:getSchematics())
 	local timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
-		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime, runAround = runAround},
+		{name = "Station", travelTime = 10, stopTime = stopTime == nil and 20 or stopTime},
 		{name = "Start", travelTime = 10},
 	}}, "10:00")
 	timetable.currentStation = 2
@@ -84,10 +83,9 @@ local function createStation(runAround, stopTime)
 end
 
 ---Sets up the station with the train standing on T1, having arrived from the west: the locomotive is at its east end.
----@param runAround boolean? `false` if the timetable has no run-around at the station.
 ---@param stopTime number|false? See `createStation()`.
-local function setUp(runAround, stopTime)
-	createStation(runAround ~= false, stopTime)
+local function setUp(stopTime)
+	createStation(stopTime)
 	enter("TW1", loco)
 	enter("T1", loco)
 	free("TW1")
@@ -272,7 +270,7 @@ T.test("the run-around is done once the locomotive has coupled to the cars and i
 end)
 
 T.test("a train which has arrived from the other side is run around the other way", function()
-	createStation(true)
+	createStation()
 	enter("TW2", loco)
 	enter("T1", loco)
 	free("TW2")
@@ -283,10 +281,9 @@ T.test("a train which has arrived from the other side is run around the other wa
 	assert(runAround.moves[1].start == "S_1W" and runAround.moves[2].start == "S_A" and runAround.moves[3].start == "S_X")
 end)
 
-T.test("a run-around at a station of the timetable without one, e.g. decided at run time, has the locomotive uncoupled by a command", function()
-	setUp(false)
+T.test("a run-around at a station of the timetable has the locomotive uncoupled by a command, and the station no mark @", function()
+	setUp()
 	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
-	assert(not timetable:turnsAt(2))
 	_Obj:startRunAround(track("T1"))
 	-- Told to shunt while standing at the W4 of the station, the driver no longer looks at it (MaSzyna `shuntAtStop`).
 	assert(_Obj:getRunAround("TME1"), notifications[1])
@@ -297,17 +294,17 @@ T.test("a run-around at a station of the timetable without one, e.g. decided at 
 end)
 
 T.test("no run-around if the train does not stop at the station, as its departure time would not be waited for", function()
-	setUp(true, false)
+	setUp(false)
 	_Obj:startRunAround(track("T1"))
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 	-- A stop without any stopping time is passed through as well.
-	setUp(true, 0)
+	setUp(0)
 	_Obj:startRunAround(track("T1"))
 	assert(_Obj:getRunAround("TME1") == nil and notifications[1]:find("no stop", 1, true), notifications[1])
 end)
 
 T.test("a run-around at a station which is not in the timetable has the locomotive uncoupled by a command as well", function()
-	createStation(false)
+	createStation()
 	-- The train goes from Start to Far, and waits at Station, e.g. as it cannot go on from there.
 	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
 	enter("TW1", loco)
@@ -322,7 +319,7 @@ T.test("a run-around at a station which is not in the timetable has the locomoti
 end)
 
 T.test("the commands go only to the locomotive of the train, not to another train on the same track, and the run-around stops without it", function()
-	createStation(false)
+	createStation()
 	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")
 	enter("TW1", loco)
 	enter("T1", loco)
@@ -351,13 +348,6 @@ T.test("no run-around if there is more than one train on the track", function()
 	_Obj:startRunAround(track("T1"))
 	assert(_Obj:getRunAround("TME1") == nil and _Obj:getRunAround("TMS2") == nil)
 	assert(notifications[1]:find("there are 2 trains on the track (TME1, TMS2)", 1, true), notifications[1])
-end)
-
-T.test("the station of the run-around has no mark @ in the timetable for the simulator, as the driver is told to uncouple there", function()
-	setUp()
-	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
-	local text = timetable:generateSimText()
-	assert(timetable:turnsAt(2) and text:find("Station", 1, true) and not text:find("@", 1, true), text)
 end)
 
 T.test("no run-around without a free way around the train", function()
@@ -414,7 +404,7 @@ end)
 T.test("a run-around is told possible on a track ahead of the train, from where it comes to it, regardless of the tracks occupied", function()
 	-- A train comes from TA onto the station tracks.
 	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = true, true, true
-	createStation(true)
+	createStation()
 	tiles["3,2"].semaphoreAllowTrain, tiles["8,2"].trainTarget, tiles["8,1"].trainTarget = nil, nil, nil
 	local RunAround = require("lua.Shunting.RunAround")
 	local schematic = _Obj:assertGetSchematic("ST")
@@ -430,7 +420,7 @@ T.test("a run-around is told possible on a track ahead of the train, from where 
 end)
 
 T.test("the locomotive couples to passenger cars with the air pipe and the heating, and to freight cars without", function()
-	createStation(true)
+	createStation()
 	local RunAround = require("lua.Shunting.RunAround")
 	local stations = {{name = "Start", stopTime = 1}, {name = "Station", travelTime = 10}}
 	_Obj:addTimetable("EIC1", {category = "EIC", stations = stations}, "10:00")

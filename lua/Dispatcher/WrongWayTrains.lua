@@ -30,7 +30,8 @@ end
 ---A dispatcher leads a train standing on its schematic itself, see `DispatcherTrain:changeCabIfNeeded()`. The driver gets `Change_direction`
 ---if a driver's cab leads the train the other way (see `TrainTracker:canReverse()`), and the train tracker turns the front of the train around
 ---when it sees the driver in the other cab, or once the driver has had the time (see `TrainTracker:getCabChangeLeft()`, also for the cab
----changes of the dispatchers, which end here too). Otherwise the client is told. Each train is checked once for each place of its front, and
+---changes of the dispatchers, which end here too). A train which no driver's cab leads the other way, standing on a track of a station,
+---gets its locomotive run around it by the dispatcher of the station once it leads the train. Otherwise the client is told. Each train is checked once for each place of its front, and
 ---not while its driver changes the cab. Done only if the simulator tells the cabs (see `API:canReadCabs()`). Called every second.
 function WrongWayTrains:update()
 	if not _API:canReadCabs() then
@@ -61,7 +62,12 @@ function WrongWayTrains:turnIfStandingTheWrongWay(timetable, head)
 	if TrainWays.leadsOnFrom(timetable, {tile = tile, dir = dir}) or not TrainWays.leadsOnFrom(timetable, {tile = tile, dir = _Dir.invertDir(dir)}) then
 		return
 	end
-	if _Obj.trainTracker:canReverse(timetable.id) ~= true then
+	local canReverse = _Obj.trainTracker:canReverse(timetable.id)
+	if canReverse == false and _MapIndex:getStationForTrack(head.track) then
+		-- The dispatcher of the station has its locomotive run around it, see `DispatcherTrain:changeCabIfNeeded()`.
+		return
+	end
+	if canReverse ~= true then
 		local message = Message("train.wrongWayNoCab", {train = timetable.id})
 		_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
 		return

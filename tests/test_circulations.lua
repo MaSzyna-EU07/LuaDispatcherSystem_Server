@@ -239,7 +239,7 @@ T.test("a timetable finished gets the next one of its circulation at its time in
 	assert(next.number == "R2" and next.start == Time.hm(10, 10) and next.circulation == "C1")
 	-- A run-around would take 20 minutes from the arrival at 10:00, but R2 starts at 10:10 as planned: a train not ready by then leaves late.
 	next = assert(ReturnTimetables.getNext(r1, true))
-	assert(next.start == Time.hm(10, 10) and next.data.stations[1].runAround == true and circulations.timetables.R2.stations[1].runAround == nil)
+	assert(next.start == Time.hm(10, 10) and next.data ~= circulations.timetables.R2, "a copy of the data, with its start as planned")
 	-- A layover of 3 minutes, e.g. of a metro.
 	circulations.timetables.R2.start = "10:03"
 	circulations.times = {}

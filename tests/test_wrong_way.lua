@@ -105,6 +105,20 @@ T.test("a train standing the wrong way without a cab to lead it the other way is
 	assert(notifications[#notifications]:find("no driver's cab leads it the other way", 1, true), notifications[#notifications])
 end)
 
+T.test("a train standing the wrong way without a cab to lead it the other way on a track of a station is left to the dispatcher there", function()
+	-- Its locomotive is run around it there, see `DispatcherTrain:changeCabIfNeeded()`.
+	_Obj.wrongWayTrains.checked["TMS1"] = nil
+	local count = #notifications
+	local canReverse, getStation = _Obj.trainTracker.canReverse, _MapIndex.getStationForTrack
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.canReverse = function() return false end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_MapIndex.getStationForTrack = function(_, id) return id == "L2" and "Station" or nil end
+	_Obj.wrongWayTrains:update()
+	_Obj.trainTracker.canReverse, _MapIndex.getStationForTrack = canReverse, getStation
+	assert(#commands == 1 and #notifications == count, tostring(notifications[#notifications]))
+end)
+
 T.test("a train is not checked while its driver changes the cab", function()
 	_Obj.wrongWayTrains.checked["TMS1"] = nil
 	_Obj.trainTracker:startCabChange("TMS1")

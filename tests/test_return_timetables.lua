@@ -46,7 +46,7 @@ local function withReturn(value)
 end
 
 T.test("the mirror goes back through the stations with their stops, travel times and kilometers, each section keeping its speed and tracks", function()
-	local back = ReturnTimetables.mirror(withReturn(15), "R1", "3", false)
+	local back = ReturnTimetables.mirror(withReturn(15), "R1", "3")
 	local names, travel, stop, speed, tracks, km = {}, {}, {}, {}, {}, {}
 	for i, station in ipairs(back.stations) do
 		names[i], travel[i], stop[i] = station.name, tostring(station.travelTime), tostring(station.stopTime)
@@ -63,20 +63,19 @@ T.test("the mirror goes back through the stations with their stops, travel times
 	assert(back.stations[1].track == "3" and back.stations[2].track == nil and back.stations[4].track == "2", "where it stands, and the first track")
 	assert(back["return"].turnaround == 15 and back["return"].number == "R1", "it comes back under its number now")
 	assert(back.category == "R" and back.name == "Test")
-	assert(ReturnTimetables.mirror(DATA, "R1", nil, true).stations[1].runAround == true)
 end)
 
 T.test("the way back of the way back is the timetable it has come from, with the tracks of the stations between", function()
 	local data = withReturn(true)
 	data.stations = {DATA.stations[1], {name = "B", track = "3", km = 5, travelTime = 6, stopTime = 1, tracks = 1}, DATA.stations[3], DATA.stations[4]}
-	local back = ReturnTimetables.mirror(data, "R1", "1", false)
+	local back = ReturnTimetables.mirror(data, "R1", "1")
 	assert(back.stations[3].name == "B" and back.stations[3].track == nil, "the trains of the other direction stop on other tracks")
-	local again = ReturnTimetables.mirror(back, "R0", "4", true)
+	local again = ReturnTimetables.mirror(back, "R0", "4")
 	assert(again.stations[2].name == "B" and again.stations[2].track == "3", "track 3 again")
-	assert(again.stations[1].track == "4" and again.stations[1].runAround == true, "where it stands, running around")
+	assert(again.stations[1].track == "4", "where it stands")
 	assert(again["return"] == true and again.category == "R", "under its own return again")
-	assert(data.stations[1].track == "2" and data.stations[1].runAround == nil, "the timetable it has come from stays")
-	assert(ReturnTimetables.mirror(again, "R1", "1", false).stations[3].track == nil, "and back the same way")
+	assert(data.stations[1].track == "2", "the timetable it has come from stays")
+	assert(ReturnTimetables.mirror(again, "R1", "1").stations[3].track == nil, "and back the same way")
 end)
 
 T.test("the number of the way back is the other one of its pair, unless one is given", function()
@@ -157,12 +156,12 @@ T.test("a train with a return gets its return timetable once it has stopped, and
 	assert(#given == 2 and _Obj:getTimetable("R1").stations[1].name == "A", "R1 again: " .. tostring(notifications[#notifications]))
 end)
 
-T.test("a locomotive which cannot go the other way runs around its train, which takes longer", function()
+T.test("a locomotive which cannot go the other way gets more time to turn around, its run-around left to the dispatcher of the station", function()
 	local _, runArounds = finish(true, false)
 	wait(ReturnTimetables.ISSUE_DELAY)
 	local back = assert(_Obj:getTimetable("R0"))
-	assert(back:turnsAt(1) and #runArounds == 1 and runArounds[1] == "T1", "the run-around is started: " .. tostring(runArounds[1]))
-	-- The driver gets no mark @ of any station: the locomotive is uncoupled by a command (see `RunAround`).
+	-- The dispatcher finds the train standing the wrong way, see `DispatcherTrain.runAroundOn`.
+	assert(#runArounds == 0, "started here: " .. tostring(runArounds[1]))
 	assert(#given == 1 and given[1]:find("| D %d") and not given[1]:find("@", 1, true), given[1])
 	assert(back.stations[1].departure:str() == "10:40", "20 minutes: " .. back.stations[1].departure:str())
 end)
@@ -179,7 +178,7 @@ end)
 T.test("the driver is found by the vehicle known when the train has finished, as it drops the timetable name at the end of its route", function()
 	finish(true, false)
 	local driver = _Obj.trainTracker:findDriverVehicle("R1")
-	-- The run-around is known now, and not later, as the consist is read by the driver too.
+	-- The run-around is known now, and not later, as the consist is read by the driver too: it takes 20 minutes.
 	---@type boolean?
 	local canReverse = false
 	---@diagnostic disable-next-line: duplicate-set-field
@@ -190,7 +189,8 @@ T.test("the driver is found by the vehicle known when the train has finished, as
 	_Obj.trainTracker.findDriverVehicle = function() return nil end
 	canReverse = nil
 	wait(ReturnTimetables.ISSUE_DELAY)
-	assert(driver and _Obj:getTimetable("R0") and _Obj:getTimetable("R0"):turnsAt(1), tostring(notifications[#notifications]))
+	local back = _Obj:getTimetable("R0")
+	assert(driver and back and back.stations[1].departure:str() == "10:40", tostring(notifications[#notifications]))
 end)
 
 T.test("a driver who has left the vehicle known since the end of the timetable is looked for on the tracks of the train", function()

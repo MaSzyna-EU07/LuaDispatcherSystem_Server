@@ -18,8 +18,9 @@ local TURNAROUND_RUN_AROUND = 20
 ---gets the next one when it is finished. It is the mirror of the finished timetable (see `ReturnTimetables.mirror()`), under the other number
 ---of its pair (see `ReturnTimetables.getNumber()`), departing once the train has turned around (see `ReturnTimetables.getStartTime()`).
 ---The mirror stands in for the next timetable of the circulation of the train, as long as the timetables are not known ahead.
----A train whose locomotive has to run around it starts doing so, if the station allows it. The return timetable has the field too,
----so that the train goes back and forth until the session ends.
+---A train whose locomotive has to run around it gets more time to turn around; the run-around itself is started by the dispatcher of the station,
+---which finds the train standing the wrong way (see `DispatcherTrain.runAroundOn`). The return timetable has the field too, so that the train
+---goes back and forth until the session ends.
 ---`"return"` is `true` for the default time to turn around, the number of minutes, or `{turnaround: number?, number: string?}`, also giving
 ---the number of the return timetable.
 ---@class ReturnTimetables : Class
@@ -100,17 +101,16 @@ end
 
 ---Returns the timetable the train of the given timetable gets once it has finished it: the next one of its circulation (see `Circulations:getNext()`),
 ---starting at its time in the file, however short the layover; or, for a timetable with the field `"return"`, its mirror (see `ReturnTimetables.mirror()`)
----under the other number of its pair, starting once the train has turned around (see `:getStartTime()`). Its first station has the run-around
----if so given.
+---under the other number of its pair, starting once the train has turned around (see `:getStartTime()`).
 ---Returns `nil` if the train gets none: its number, if one could be found, its data, its start, and its circulation, if it is of one.
 ---@param timetable ServerTimetable The timetable.
----@param runAround boolean Whether the locomotive runs around the train before it leaves.
+---@param runAround boolean Whether the locomotive runs around the train before it leaves, so that it takes longer to turn around.
 ---@return {number: string?, data: table, start: Time, circulation: string?, parking: number?, carrier: string?}?
 function ReturnTimetables.getNext(timetable, runAround)
 	local circulations = _Obj.circulations
 	local next = circulations and circulations:getNext(timetable.id)
 	if next then
-		local data = TimetableFile.copyData(next.data, nil, runAround)
+		local data = TimetableFile.copyData(next.data, nil)
 		-- The start of the file, whatever the layover: the author of the file has planned it, e.g. of a metro. A train not ready by then,
 		-- e.g. late, or still turning around, leaves once it is, late on its timetable, as the dispatchers wait for it.
 		return {number = next.number, data = data, start = next.start, circulation = next.circulation, parking = next.parking, carrier = next.carrier}
@@ -121,7 +121,7 @@ function ReturnTimetables.getNext(timetable, runAround)
 	local earliest = ReturnTimetables.getStartTime(timetable, ReturnTimetables.getTurnaround(timetable, runAround))
 	local _, given = readReturn(timetable.data)
 	local final = timetable.stations[#timetable.stations]
-	return {number = ReturnTimetables.getNumber(timetable.id, given), data = ReturnTimetables.mirror(timetable.data, timetable.id, final.track, runAround), start = earliest}
+	return {number = ReturnTimetables.getNumber(timetable.id, given), data = ReturnTimetables.mirror(timetable.data, timetable.id, final.track), start = earliest}
 end
 
 ---Returns whether the train of the given timetable gets another one once it has finished it, see `ReturnTimetables.getNext()`.
@@ -190,9 +190,10 @@ function ReturnTimetables:tellGiven(previousID, number, next)
 	_Obj.trainLights:forget(previousID)
 end
 
----Issues the return timetable of the given finished timetable to its train, standing at its final station (see `TrainCommands.giveTimetable()`), and starts
----the run-around of its locomotive if it cannot go the other way otherwise (see `TrainTracker:canReverse()`). A train parked during its layover
----gets it later, on its parking track (see `Parking`). The client is told what has been done, or why it could not be.
+---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `TrainCommands.giveTimetable()`).
+---The dispatcher of the station then turns the train: its driver changes the cab, or its locomotive runs around it if it cannot go the other way
+---otherwise (see `DispatcherTrain.runAroundOn`). A train parked during its layover gets it later, on its parking track (see `Parking`).
+---The client is told what has been done, or why it could not be.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
 function ReturnTimetables:issue(timetable)
@@ -226,9 +227,6 @@ function ReturnTimetables:issue(timetable)
 		_Com:notify(Message("return.notTaken", {train = id, reason = tostring(reason)}), NotificationColor.RED)
 	else
 		self:tellGiven(id, number, next)
-		if runAround then
-			_Obj:startRunAround(track)
-		end
 	end
 end
 

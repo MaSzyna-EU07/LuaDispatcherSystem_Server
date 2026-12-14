@@ -23,11 +23,6 @@ function ServerTimetable:new(id, data, startTime, technical)
 	self.stationTrackID = nil
 	---@type DepartureCandidate?
 	self.departureCandidate = nil
-	---The indices of the stations where the locomotive runs around its train (`"runAround": true` in the station data), see `:turnsAt()`.
-	---TODO: Whether a run-around happens at a station is not guaranteed (e.g. in emergencies), so it is to be decided at run time,
-	---as for a train standing the wrong way (see `DispatcherTrain.runAroundOn`), and not fixed in the timetable.
-	---@type table<integer, true>
-	self.runAroundStations = {}
 	---The indices of the stations where the way of the train through the map leads back, so that it changes its direction there
 	---(see `:markReversals()`).
 	---@type table<integer, true>
@@ -51,10 +46,6 @@ function ServerTimetable:new(id, data, startTime, technical)
 			arrival = times[i].arrival,
 			departure = times[i].departure,
 		}
-		if stationData.runAround then
-			self.runAroundStations[i] = true
-		end
-
 		self:setStop(i, station)
 	end
 
@@ -336,13 +327,14 @@ function ServerTimetable.getPendingEntry(timetable, name)
 	return nil
 end
 
----Returns whether the train changes its direction at the given station of this timetable: the locomotive runs around it there, as the station
----data says, or its way leads back from there (see `:markReversals()`). The dispatcher has the driver do it there once the train stands,
----by commands (see `DispatcherTrain:turnAtStation()`): the timetable for the simulator has no mark `@` of the station.
+---Returns whether the train changes its direction at the given station of this timetable: its way leads back from there (see `:markReversals()`).
+---The dispatcher has the driver do it there once the train stands, by commands (see `DispatcherTrain:turnAtStation()`): the timetable
+---for the simulator has no mark `@` of the station. Whether the locomotive runs around the train, there or at any other station, is decided
+---at run time by its train, standing there the wrong way or pushed by its locomotive (see `DispatcherTrain.runAroundOn`), not by the timetable.
 ---@param index integer The station index.
 ---@return boolean
 function ServerTimetable:turnsAt(index)
-	return self.runAroundStations[index] == true or self.reversalStations[index] == true
+	return self.reversalStations[index] == true
 end
 
 ---Finds the stations where the way of the train through the map leads back (see `TrainWays.getReversalStops()`), see `:turnsAt()`.
