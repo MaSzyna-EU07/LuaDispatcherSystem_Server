@@ -1365,7 +1365,8 @@ function TrainTracker:forgetTrain(timetableID)
 end
 
 ---Returns whether the given train has stood for the given number of seconds: the vehicle of its driver, on the given track or else where
----the train is known to be (see `:findDriverVehicle()`), has stood (see `API:vehicleIsStanding()`) each time it has been asked, the questions
+---the train is known to be (see `:findDriverVehicle()`), or the one without the timetable name, after the end of its timetable
+---(see `:findNamelessDriver()`), has stood (see `API:vehicleIsStanding()`) each time it has been asked, the questions
 ---being no more than `STANDING_ASKED_GAP` seconds apart, so that the driver is told to change the cab or to uncouple the locomotive only once
 ---the train has stopped, e.g. at the W4 of its station. Returns `true` if the simulator does not tell the speeds (see `API:canReadVelocity()`),
 ---and `false` if the driver is not found.
@@ -1384,7 +1385,7 @@ function TrainTracker:hasStood(timetableID, trackID, seconds)
 			driver = vehicle
 		end
 	end
-	driver = driver or self:findDriverVehicle(timetableID)
+	driver = driver or self:findDriverVehicle(timetableID) or self:findNamelessDriver(timetableID)
 	local standing = driver ~= nil and _API:vehicleIsStanding(driver)
 	if not standing then
 		self.standing[timetableID] = nil
