@@ -149,7 +149,7 @@ end
 ---have shunting targets on one schematic.
 ---@return Message[]
 function Circulations:check()
-	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations, shunting = self.shunting}, {
+	return TimetableFile.check({timetables = self.timetables, circulations = self.circulations, shunting = self.shunting, trainsets = self.trainsets}, {
 		mapIndex = _MapIndex,
 		getShuntingSchematic = function(trackID)
 			return _MapIndex:getShuntingSchematicForTrack(trackID)

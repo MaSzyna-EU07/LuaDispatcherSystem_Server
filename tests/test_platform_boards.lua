@@ -190,7 +190,8 @@ T.test("a train without stops between has no list of them", function()
 		{name = "Siedlce", travelTime = 60},
 	}}, "10:10")
 	local shown = update(10, 0)
-	assert(shown == "make:scripts/tablica_pti?peron=1&tor=2&do=Siedlce&godzina=10:11&numer=EIC_1050&nazwa=Korba", tostring(shown))
+	-- It departs at its start: the stopping time of the first station does not count.
+	assert(shown == "make:scripts/tablica_pti?peron=1&tor=2&do=Siedlce&godzina=10:10&numer=EIC_1050&nazwa=Korba", tostring(shown))
 end)
 
 T.test("the characters which would break the texture name are left out", function()

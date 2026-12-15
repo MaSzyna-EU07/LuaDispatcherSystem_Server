@@ -87,8 +87,9 @@ T.test("ServerTimetable builds the stops and inherits the core methods", functio
 	local st = ServerTimetable("ROJ1", {category = "ROJ", stations = {{name = "Siedlce", stopTime = 1}, {name = "Kotuń", travelTime = 5}}}, "10:30")
 	assert(getmetatable(ServerTimetable) == Timetable and st.getStopState == Timetable.getStopState)
 	assert(st:getFinalStationName() == "Kotuń" and st.category == "ROJ")
-	assert(st.stations[1].arrival == Time.hm(10, 30) and st.stations[1].departure == Time.hm(10, 31))
-	assert(st.stations[2].arrival == Time.hm(10, 36) and st.stations[2].departure == nil)
+	-- The stopping time of the first station does not count: the train departs at the start.
+	assert(st.stations[1].arrival == Time.hm(10, 30) and st.stations[1].departure == Time.hm(10, 30))
+	assert(st.stations[2].arrival == Time.hm(10, 35) and st.stations[2].departure == nil)
 	assert(st:generateSimText():find("Siedlce", 1, true))
 end)
 
@@ -110,7 +111,7 @@ T.test("timetable issued after midnight has its times on day 1", function()
 	_CurrentTime = Time.dhms(1, 0, 10, 0)
 	local st = ServerTimetable("ROJ2", {stations = {{name = "A", stopTime = 1}, {name = "B", travelTime = 5}}}, "00:40")
 	assert(st.stations[1].arrival.d == 1 and st.stations[1].arrival.h == 0 and st.stations[1].arrival.m == 40)
-	_CurrentTime = Time.dhms(1, 0, 46, 0)
+	_CurrentTime = Time.dhms(1, 0, 45, 0)
 	assert((_CurrentTime - st.stations[2].arrival):getInt() == 0, "arriving on time must give no delay")
 end)
 
