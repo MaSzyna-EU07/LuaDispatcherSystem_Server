@@ -658,10 +658,14 @@ T.test("a parking track without a way back takes only a train which has finished
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
 	local ShuntingJob = require("lua.Shunting.ShuntingJob")
-	local findReturn = ShuntingJob.findReturn
+	local findReturn, findReversal = ShuntingJob.findReturn, ShuntingJob.findReversal
 	ShuntingJob.findReturn = function() return nil end
+	-- Not through a track it changes its direction on either, but on the way there.
+	ShuntingJob.findReversal = function(s, start, onTrack, ...)
+		return onTrack == "T1" and findReversal(s, start, onTrack, ...) or nil
+	end
 	local during, final = Parking.findPlan(schematic, "T1", "TME1", nil), Parking.findPlan(schematic, "T1", "TME1", nil, nil, true)
-	ShuntingJob.findReturn = findReturn
+	ShuntingJob.findReturn, ShuntingJob.findReversal = findReturn, findReversal
 	assert(during == nil and final and final.parkingTrack == "TX")
 end)
 
@@ -670,6 +674,132 @@ T.test("a train of a circulation which has not finished it is not parked at its 
 	_Obj.circulations:setData({timetables = {}, circulations = {{id = "C1", start = {track = "T1"}, timetables = {"TME1", "TME2"}}}})
 	assert(_Obj.circulations:getEnd("TME1") == nil and _Obj.circulations:getEnd("TME3") == nil)
 	assert(_Obj.circulations:getEnd("TME2").circulation == "C1")
+end)
+
+
+---Makes T2 the only parking track, with the semaphores S_2W and S_2E at its ends, its curves behind them on the tracks of the switches:
+---a train goes there from T1 only through TA or TX, changing its direction there, as the switches lead to T2 only from TA and TX.
+---Undone by `restoreT2()`.
+---@param noTurnTracks boolean? Whether TA and TX are no shunting targets either, so that no way leads from T2 to T1 at all.
+local function makeT2Parking(noTurnTracks)
+	tiles["5,1"].trackID, tiles["10,1"].trackID = "TW1", "TW2"
+	tiles["6,1"] = {id = "semaphore7", trackID = "T2", semaphoreID = "S_2W", semaphoreAllowShunt = true}
+	tiles["9,1"] = {id = "semaphore3", trackID = "T2", semaphoreID = "S_2E", semaphoreAllowShunt = true}
+	tiles["7,1"].shuntTarget, tiles["7,1"].parkingTrack = true, true
+	tiles["14,2"].parkingTrack = nil
+	if noTurnTracks then
+		tiles["2,2"].shuntTarget, tiles["14,2"].shuntTarget = nil, nil
+	end
+end
+
+local function restoreT2()
+	tiles["5,1"].trackID, tiles["10,1"].trackID = "T2", "T2"
+	tiles["6,1"] = {id = "track-", trackID = "T2"}
+	tiles["9,1"] = {id = "track-", trackID = "T2"}
+	tiles["7,1"].shuntTarget, tiles["7,1"].parkingTrack = nil, nil
+	tiles["14,2"].parkingTrack = true
+	tiles["2,2"].shuntTarget, tiles["14,2"].shuntTarget = true, true
+end
+
+T.test("a train goes to a parking track it cannot go to straight through a track it changes its direction on, and back the same way", function()
+	makeT2Parking()
+	setUp()
+	restoreT2()
+	local schematic = _Obj:assertGetSchematic("ST")
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
+	assert(plan.parkingTrack == "T2" and plan.start == "S_1E" and not plan.changeDirection, plan.parkingTrack)
+	assert(plan.turn and plan.turn.via == "TX" and plan.turn.start == "S_X", "through TX")
+	-- Too long for TX: through TA, behind it, changing the direction first.
+	local getLength, getTrackLength = _Obj.trainTracker.getLength, _MapIndex.getTrackLength
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getLength = function() return 100 end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_MapIndex.getTrackLength = function(_, trackID) return trackID == "TX" and 50 or nil end
+	local other = assert(Parking.findPlan(schematic, "T1", "TME1", nil), "not through a track shorter than the train")
+	assert(other.start == "S_1W" and other.changeDirection and other.turn and other.turn.via == "TA" and other.turn.start == "S_A")
+	_Obj.trainTracker.getLength, _MapIndex.getTrackLength = getLength, getTrackLength
+	local next = nextTimetable()
+	timetableTakers.T2 = timetableTakers.TX
+	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 30), next)
+	local parking = assert(_Obj:getParking("TME2"))
+	wait(20)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the shunting signal to TX")
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	commands = {}
+	wait(1)
+	-- On TX, the driver changes the cab, and the train goes on to T2.
+	assert(parking.state == "out" and parking.turned and commands[1] == "loco:Change_direction 0 0", table.concat(commands, ","))
+	assert(parking.current.start == "S_X" and parking.current.target == "T2")
+	-- Not given its next timetable at the platform, as it has left it, even when it would go back by now.
+	_CurrentTime = Time.hm(10, 30)
+	wait(180 + 19)
+	assert(parking.state == "out" and _Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "too early")
+	_CurrentTime = Time.hm(10, 0)
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2, "the shunting signal to T2")
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T2", vehicle)
+	end
+	free("TX")
+	free("TW2")
+	commands = {}
+	wait(1)
+	assert(table.concat(commands, ",") == "loco:timetable TME2", table.concat(commands, ","))
+	wait(1)
+	assert(parking.state == "parked", parking.state)
+	-- Back to T1: on the way it faces, to TA, its direction changed there.
+	_CurrentTime = Time.hm(10, 30)
+	commands = {}
+	wait(1)
+	assert(parking.state == "back" and parking.afterTurn and parking.afterTurn.target == "T1", parking.state)
+	assert(parking.current.start == "S_2W" and parking.current.target == "TA" and #commands == 0, table.concat(commands, ","))
+	wait(20)
+	assert(_Obj:assertGetSemaphore("S_2W").speed == Speed.MS2, "the shunting signal to TA")
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW1", vehicle)
+		enter("TA", vehicle)
+	end
+	free("T2")
+	free("TW1")
+	wait(1)
+	assert(commands[1] == "loco:Change_direction 0 0" and parking.current.start == "S_A" and parking.current.target == "T1", table.concat(commands, ","))
+	wait(180 + 20)
+	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.MS2, "the shunting signal to T1")
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW1", vehicle)
+		enter("T1", vehicle)
+	end
+	free("TA")
+	free("TW1")
+	wait(1)
+	assert(_Obj:getParking("TME2") == nil, "back at the platform")
+	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("a train on a parking track no way leads from at all is told so once, in red, and not as a way which is taken", function()
+	makeT2Parking(true)
+	createStation()
+	restoreT2()
+	_CurrentTime = Time.hm(10, 0)
+	enter("TW2", loco)
+	enter("T2", loco)
+	free("TW2")
+	local given, shunting = startCirculation("T2", START_DATA)
+	assert(given and shunting, "to go to track 1 first")
+	local parking = assert(_Obj:getParking("TME1"))
+	wait(1)
+	_CurrentTime = assert(parking.backAt)
+	notifications = {}
+	wait(100)
+	assert(parking.state == "parked" and #notifications == 1, table.concat(notifications, "|"))
+	assert(notifications[1]:find("no shunting way from T2 to T1", 1, true), notifications[1])
+	_CurrentTime = Time.hm(10, 0)
 end)
 
 T.finish()

@@ -60,10 +60,6 @@ LocoChange.PASSENGER_COUPLERS = 99
 ---The next timetable of the locomotive: its number, its data, when it starts, and whether it has cars (see `Circulations:hasCars()`).
 ---@alias LocoChangeNext {number: string, data: table, start: Time, cars: boolean}
 
----A way of the locomotive through a track it changes its direction on (see `LocoChange.findReversal()`): that track, and the semaphore
----it goes on from there.
----@alias LocoChangeTurn {via: string, start: string}
-
 ---Returns the data of the technical timetable of the given locomotive on the given schematic: two stations named after the schematic, which are
 ---not in the scenery, so that the driver never reaches their W4, and stays shunting.
 ---@param schematic Schematic The schematic.
@@ -93,70 +89,17 @@ function LocoChange.canTake(schematic, trackID, carrier, anyLoco)
 		and schematic:getPathTarget(trackID, PathMode.SHUNT) ~= nil
 end
 
----Returns the way of the locomotive alone from the given semaphore to the given track through a track it changes its direction on, as it cannot
----go there straight: that track and the semaphore it goes on from, or `nil` if there is none. The tracks changed the direction on are the free
----ones with a shunting target (see `ShuntingJob.getShuntingTracks()`), but the one the locomotive stands on and the one it goes to, in their
----order, and not one held for others. With a track given to go through, the way from the track changed the direction on goes through it,
----e.g. the end of the cars their next timetable leaves through (see `LocoChange.findLeavingEnd()`). The way on is free but for the track
----it goes to, e.g. the one of the cars it couples to, and the track the locomotive stands on, if it leaves nothing there, as it has left
----it by then.
----@param schematic Schematic The schematic.
----@param start Tile The semaphore the locomotive starts from.
----@param onTrack string The track it stands on.
----@param trackID string The track it goes to.
----@param holderID string The ID of the locomotive, as the holder of the tracks.
----@param through string? The track the way to the given one goes through, if any.
----@param leavesTrack boolean Whether the locomotive leaves the track it stands on free, e.g. having come alone, not leaving cars there.
----@return LocoChangeTurn?
-function LocoChange.findReversal(schematic, start, onTrack, trackID, holderID, through, leavesTrack)
-	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
-	if not target then
-		return nil
-	end
-	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
-		local viaTrack = _Obj:getTrack(via)
-		local arrival = nil
-		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, TrackHoldHolder.SHUNTING, holderID) then
-			local _, found = ShuntingJob.findMove(schematic, start, via, false)
-			arrival = found
-		end
-		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-			local path = not turn.ahead and ShuntingJob.findPath(turn.tile, target, true)
-			if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and LocoChange.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
-				return {via = via, start = assert(turn.tile.semaphoreID)}
-			end
-		end
-	end
-	return nil
-end
-
----Returns whether no track of the given path is occupied, but the given ones.
----@param path table The path, see `Pathfinder:findPath()`.
----@param target string The track the path goes to, which may be occupied.
----@param except string? Another track which may be occupied, if any.
----@return boolean
-function LocoChange.isPathFree(path, target, except)
-	for i, node in ipairs(path) do
-		local trackID = node.tile.trackID
-		local track = trackID and trackID ~= target and trackID ~= except and _Obj:getTrack(trackID)
-		if track and track.occupied then
-			return false
-		end
-	end
-	return true
-end
-
 ---Returns the first locomotive track of the given schematic, in the order of the IDs of the tracks, which can take a locomotive of the given
 ---carrier (see `LocoChange.canTake()`) and which a shunting move from the given semaphore leads to, or `nil` if there is none. A track
 ---the locomotive goes to straight is taken first; otherwise one it goes to through a track it changes its direction on, which is returned too
----(see `LocoChange.findReversal()`).
+---(see `ShuntingJob.findReversal()`).
 ---@param schematic Schematic The schematic.
 ---@param start Tile The semaphore the locomotive starts from.
 ---@param carrier string? The carrier of the locomotive.
 ---@param onTrack string The track the locomotive stands on.
 ---@param holderID string The ID of the locomotive, as the holder of the tracks.
----@param leavesTrack boolean Whether the locomotive leaves the track it stands on free, see `LocoChange.findReversal()`.
----@return string?, LocoChangeTurn?
+---@param leavesTrack boolean Whether the locomotive leaves the track it stands on free, see `ShuntingJob.findReversal()`.
+---@return string?, ShuntingTurn?
 function LocoChange.findLocoTrack(schematic, start, carrier, onTrack, holderID, leavesTrack)
 	local anyLoco = false
 	for trackID, data in pairs(schematic.index.tracks) do
@@ -173,7 +116,7 @@ function LocoChange.findLocoTrack(schematic, start, carrier, onTrack, holderID, 
 		end
 	end
 	for i, trackID in ipairs(candidates) do
-		local turn = LocoChange.findReversal(schematic, start, onTrack, trackID, holderID, nil, leavesTrack)
+		local turn = ShuntingJob.findReversal(schematic, start, onTrack, trackID, TrackHoldHolder.SHUNTING, holderID, nil, leavesTrack)
 		if turn then
 			return trackID, turn
 		end
@@ -250,11 +193,8 @@ function LocoChange:new(schematic, trackID, locomotive, driver, circulation, nex
 	self.train = nil
 	---The semaphore of the move to the locomotive track, the track, and the track it changes its direction on, if any, while it is uncoupled;
 	---`nil` for a locomotive which leaves from where it stands, see `LocoChange.canLeaveFrom()`.
-	---@type {start: string, target: string, turn: LocoChangeTurn?}?
+	---@type {start: string, target: string, turn: ShuntingTurn?}?
 	self.outPlan = nil
-	---The rest of the current move, after the track the locomotive changes its direction on, while it goes there, see `:startMove()`.
-	---@type {turn: LocoChangeTurn, target: string}?
-	self.afterTurn = nil
 	---When the driver is told to uncouple the locomotive, as `_Ticks`, and whether they have been.
 	---@type integer?
 	self.uncoupleAt = nil
@@ -455,22 +395,6 @@ function LocoChange:isUncoupled()
 	return #consist < self.consistLength
 end
 
----Starts the move from the given semaphore to the given track, through the given track the locomotive changes its direction on, if any:
----it goes there first, and on from there once it has arrived, see `:updateMove()`.
----@private
----@param start string The semaphore.
----@param target string The track.
----@param turn LocoChangeTurn? The way through a track it changes its direction on.
-function LocoChange:startMove(start, target, turn)
-	if turn then
-		self.current = ShuntingJob.newMove(start, turn.via)
-		self.afterTurn = {turn = turn, target = target}
-	else
-		self.current = ShuntingJob.newMove(start, target)
-		self.afterTurn = nil
-	end
-end
-
 ---Advances the move to the locomotive track or to the cars: its route is set once it is allowed, and once the locomotive has cleared it,
 ---it waits on the locomotive track, see `:arrive()`, or couples to the cars, see `:updateCoupling()`. Arrived at a track it changes
 ---its direction on, the driver changes it, and the move goes on from there.
@@ -489,16 +413,13 @@ function LocoChange:updateMove()
 	end
 	self:stopWatching(move)
 	self:releaseTarget(move)
-	local afterTurn = self.afterTurn
-	if afterTurn then
-		self.afterTurn = nil
+	if self.afterTurn then
 		self.trackID = move.target
 		local delay = _Obj.trainTracker:startCabChange(self.timetableID)
 		if not self:sendCommand(self.trackID, "Change_direction", 0, 0) then
 			return
 		end
-		self.current = ShuntingJob.newMove(afterTurn.turn.start, afterTurn.target)
-		self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + (delay or 0)
+		self:startMoveOn(delay or 0)
 		return
 	end
 	if self.state == "out" then
@@ -605,14 +526,14 @@ function LocoChange:updateWaiting()
 end
 
 ---Returns the semaphore the locomotive goes to the cars on the given track from, whether it changes its direction first, and the track it changes
----its direction on, on the way, if it cannot go there straight (see `LocoChange.findReversal()`), or `nil` if there is no free way, or its
+---its direction on, on the way, if it cannot go there straight (see `ShuntingJob.findReversal()`), or `nil` if there is no free way, or its
 ---direction is not known yet, which is told then. A way coming through the end the next timetable leaves through is taken first: straight,
 ---the way the locomotive faces before the other way, then through a track it changes its direction on; any way if there is none, or that end
 ---is not known.
 ---@private
 ---@param carsTrack string The track of the cars.
 ---@param next LocoChangeNext The next timetable.
----@return Tile?, boolean, Message?, LocoChangeTurn?
+---@return Tile?, boolean, Message?, ShuntingTurn?
 function LocoChange:findWayToCars(carsTrack, next)
 	local target = self.schematic:getPathTarget(carsTrack, PathMode.SHUNT)
 	local starts = self:getStarts(carsTrack)
@@ -635,7 +556,7 @@ function LocoChange:findWayToCars(carsTrack, next)
 	-- Through a track it changes its direction on: through the leaving end, and else any way, if there is no straight one either.
 	local function findReversal(via)
 		for i, start in ipairs(starts) do
-			local turn = LocoChange.findReversal(self.schematic, start.tile, self.trackID, carsTrack, self.timetableID, via, true)
+			local turn = ShuntingJob.findReversal(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, via, true)
 			if turn then
 				return start, turn
 			end

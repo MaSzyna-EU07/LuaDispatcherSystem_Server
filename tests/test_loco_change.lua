@@ -30,6 +30,7 @@ _MapIndex = require("lua.core.MapIndex")()
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local LocoChange = require("lua.Shunting.LocoChange")
 local ShuntingJob = require("lua.Shunting.ShuntingJob")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainCommands.sendTimetable = function(track, driver, timetable, speed)
 	table.insert(commands, string.format("%s:timetable %s %s", driver.name, timetable.id, speed))
@@ -378,9 +379,9 @@ T.test("a locomotive come alone to cars which wait already goes to them at once,
 	_Obj.circulations:setCarsWaiting("B", "TA")
 	local schematic = _Obj:assertGetSchematic("ST")
 	-- Through TX, back to TA, over T1, which it has left by then, to the cars on TA.
-	local turn = LocoChange.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", "loco", nil, true)
+	local turn = ShuntingJob.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, true)
 	assert(turn and turn.via == "TX" and turn.start == "S_X", "the cars do not block their own track")
-	assert(LocoChange.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", "loco", nil, false) == nil,
+	assert(ShuntingJob.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, false) == nil,
 		"not over its own track, if it leaves cars there")
 	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A"))))
 	local change = assert(_Obj.locoChanges.loco)

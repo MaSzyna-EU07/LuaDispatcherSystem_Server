@@ -62,6 +62,10 @@ ShuntingJob.WAY_SPEED = 20
 ---(`via`).
 ---@alias ShuntingStart {tile: Tile, ahead: boolean, via: string?}
 
+---A way of a train through a track it changes its direction on (see `ShuntingJob.findReversal()`): that track, and the semaphore it goes on
+---from there.
+---@alias ShuntingTurn {via: string, start: string}
+
 ---How many tiles the way through a switch zone can have at most, see `ShuntingJob.getZoneExits()`.
 local ZONE_LIMIT = 200
 
@@ -87,6 +91,11 @@ function ShuntingJob:new(schematic, trackID, timetableID)
 	---Why the moves have stopped before they have finished, e.g. a command not sent, if they have, see `:fail()`.
 	---@type Message?
 	self.problem = nil
+	---The rest of the current move, after the track the train changes its direction on, while it goes there, see `:startMove()`.
+	---@type {turn: ShuntingTurn, target: string}?
+	self.afterTurn = nil
+	---Whether the train stands on the track it changes its direction on, going on from there by the current move, see `:startMove()`.
+	self.turned = false
 end
 
 ---Returns a new move from the given semaphore, or the given way without a semaphore, to the given track.
@@ -201,6 +210,62 @@ function ShuntingJob.findMove(schematic, start, trackID, ignoreOccupied)
 	if arrival then
 		return path, arrival
 	end
+end
+
+---Returns the way of a train from the given semaphore to the given track through a track it changes its direction on, as it cannot go there
+---straight: that track and the semaphore it goes on from, or `nil` if there is none. The tracks changed the direction on are the free ones
+---with a shunting target (see `ShuntingJob.getShuntingTracks()`), but the one the train stands on and the one it goes to, in their order,
+---not one held for others, and not one too short for the train, if both lengths are known. With a track given to go through, the way
+---from the track changed the direction on goes through it, e.g. the end of the cars their next timetable leaves through
+---(see `LocoChange.findLeavingEnd()`). The way on is free but for the track it goes to, e.g. the one of the cars a locomotive couples to,
+---and the track the train stands on, if it leaves nothing there, as it has left it by then.
+---@param schematic Schematic The schematic.
+---@param start Tile The semaphore the train starts from.
+---@param onTrack string The track it stands on.
+---@param trackID string The track it goes to.
+---@param holder TrackHoldHolder Who the tracks are held for by the train, see `TrackHolds`.
+---@param holderID string The ID of the train, as the holder of the tracks.
+---@param through string? The track the way to the given one goes through, if any.
+---@param leavesTrack boolean Whether the train leaves the track it stands on free, e.g. a locomotive come alone, not leaving cars there.
+---@param length number? The length of the train, in meters, if known.
+---@return ShuntingTurn?
+function ShuntingJob.findReversal(schematic, start, onTrack, trackID, holder, holderID, through, leavesTrack, length)
+	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
+	if not target then
+		return nil
+	end
+	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
+		local viaTrack = _Obj:getTrack(via)
+		local viaLength = _MapIndex:getTrackLength(via)
+		local arrival = nil
+		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
+			local _, found = ShuntingJob.findMove(schematic, start, via, false)
+			arrival = found
+		end
+		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
+			local path = not turn.ahead and ShuntingJob.findPath(turn.tile, target, true)
+			if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
+				return {via = via, start = assert(turn.tile.semaphoreID)}
+			end
+		end
+	end
+	return nil
+end
+
+---Returns whether no track of the given path is occupied, but the given ones.
+---@param path table The path, see `Pathfinder:findPath()`.
+---@param target string The track the path goes to, which may be occupied.
+---@param except string? Another track which may be occupied, if any.
+---@return boolean
+function ShuntingJob.isPathFree(path, target, except)
+	for i, node in ipairs(path) do
+		local trackID = node.tile.trackID
+		local track = trackID and trackID ~= target and trackID ~= except and _Obj:getTrack(trackID)
+		if track and track.occupied then
+			return false
+		end
+	end
+	return true
 end
 
 ---Returns the first track of the given path other than the given track, or `nil` if there is none.
@@ -499,6 +564,35 @@ function ShuntingJob.findSignallessWay(schematic, trackID, head, targetID)
 		end
 	end
 	return nil
+end
+
+---Starts the move from the given semaphore to the given track, through the given track the train changes its direction on, if any:
+---it goes there first, and on from there once it has arrived (see `:startMoveOn()`).
+---@protected
+---@param start string The semaphore.
+---@param target string The track.
+---@param turn ShuntingTurn? The way through a track the train changes its direction on.
+function ShuntingJob:startMove(start, target, turn)
+	self.turned = false
+	if turn then
+		self.current = ShuntingJob.newMove(start, turn.via)
+		self.afterTurn = {turn = turn, target = target}
+	else
+		self.current = ShuntingJob.newMove(start, target)
+		self.afterTurn = nil
+	end
+end
+
+---Starts the rest of the move of `:startMove()` from the track the train has changed its direction on, its route allowed after the given
+---number of seconds, e.g. the time of the cab change.
+---@protected
+---@param delay integer The seconds.
+function ShuntingJob:startMoveOn(delay)
+	local afterTurn = assert(self.afterTurn)
+	self.afterTurn = nil
+	self.turned = true
+	self.current = ShuntingJob.newMove(afterTurn.turn.start, afterTurn.target)
+	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + delay
 end
 
 ---Returns whether the moves have finished, or have been stopped.
