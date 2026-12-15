@@ -155,6 +155,26 @@ function Parking.findPlatform(schematic, station, stationTrack)
 	return nil
 end
 
+---Returns whether a train standing on the given track of the given schematic departs from there as the train of a timetable with the given
+---first station, without going to another track first: the track is one of that station, and the timetable gives no track there, or that one,
+---e.g. track 3 of a freight train, which is a parking track too.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param first table The first station of the timetable data.
+---@return boolean
+function Parking.departsFrom(schematic, trackID, first)
+	local trackInfo = schematic.index:getTrack(trackID)
+	if not trackInfo or trackInfo.stationID ~= first.name then
+		return false
+	end
+	if not first.track then
+		return true
+	end
+	local stationData = schematic.index.stations[first.name]
+	local given = stationData and stationData.tracks[tostring(first.track)]
+	return given ~= nil and given.trackID == trackID
+end
+
 ---Creates a parking of the train standing on the given track. Call `:start()` then.
 ---@param schematic Schematic The schematic the train is on.
 ---@param trackID string The track the train stands on, the platform it comes back to.

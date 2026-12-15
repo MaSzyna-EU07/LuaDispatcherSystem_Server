@@ -11,6 +11,7 @@ local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.Shunting.RunAround")
 local Parking = require("lua.Shunting.Parking")
 local ShuntingTask = require("lua.Shunting.ShuntingTask")
+local LocoChange = require("lua.Shunting.LocoChange")
 local TrainShunting = require("lua.Shunting.TrainShunting")
 local LineTraffic = require("lua.Dispatcher.LineTraffic")
 local Circulations = require("lua.Traffic.Circulations")
@@ -52,6 +53,9 @@ function Objects:new()
 	---The shunting in progress, keyed by the names of the locomotives in the scenery, see `ShuntingTask`.
 	---@type table<string, ShuntingTask>
 	self.shuntingTasks = {}
+	---The locomotives of circulations of their own between their trains, keyed by their names in the scenery, see `LocoChange`.
+	---@type table<string, LocoChange>
+	self.locoChanges = {}
 	---The shunting of the trains with their own locomotives at their stops, keyed by their timetable IDs, see `TrainShunting`, and the station
 	---of each train whose shunting has been done or skipped last.
 	---@type table<string, TrainShunting>
@@ -656,7 +660,7 @@ function Objects:releaseTrackByHand(track)
 	_Com:notify(Message("trackHold.released", {track = track.id, holder = TrackHold.describe(hold)}), NotificationColor.ORANGE)
 	if hold.holder == TrackHoldHolder.SHUNTING then
 		local trainShunting = self.trainShuntings[hold.id]
-		local task = self.shuntingTasks[hold.id] or (trainShunting and trainShunting.task)
+		local task = self.shuntingTasks[hold.id] or (trainShunting and trainShunting.task) or self.locoChanges[hold.id]
 		if task then
 			task:onHoldReleased(track.id)
 		end
@@ -683,6 +687,87 @@ function Objects:updateShuntingTasks()
 		if task:isDone() then
 			self.shuntingTasks[locomotive] = nil
 			self:forgetJob(task)
+		end
+	end
+end
+
+---Starts changing the locomotive of the train of the given finished timetable standing on the given track (see `LocoChange:startFromTrain()`):
+---it leaves the cars for its next timetable, or to stay on a locomotive track. Returns whether it has started, and why not.
+---@param track Track The track the train stands on.
+---@param driver TDynamicObject* The vehicle with the driver of the train.
+---@param previousID string The finished timetable.
+---@param exchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?} How the train is split, see `Circulations:getExchange()`.
+---@return boolean, Message?
+function Objects:startLocoChange(track, driver, previousID, exchange)
+	local change, problem = self:createLocoChange(track, driver, exchange.circulation, exchange.next, exchange.carrier)
+	if not change then
+		return false, problem
+	end
+	local started
+	started, problem = change:startFromTrain(previousID, exchange.carsNext, exchange.alone == true)
+	if started then
+		self.locoChanges[change.timetableID] = change
+	end
+	return started, problem
+end
+
+---Has the locomotive standing on the given track wait there for its next timetable, see `LocoChange:startWaiting()`, e.g. at the start
+---of its circulation. Returns whether it waits, and why not.
+---@param track Track The track the locomotive stands on.
+---@param driver TDynamicObject* The vehicle with its driver.
+---@param circulation string The ID of its circulation.
+---@param next LocoChangeNext Its next timetable.
+---@param carrier string? The carrier of its circulation.
+---@return boolean, Message?
+function Objects:startLocoWaiting(track, driver, circulation, next, carrier)
+	local change, problem = self:createLocoChange(track, driver, circulation, next, carrier)
+	if not change then
+		return false, problem
+	end
+	local started
+	started, problem = change:startWaiting()
+	if started then
+		self.locoChanges[change.timetableID] = change
+	end
+	return started, problem
+end
+
+---Creates the locomotive of a circulation of its own between its trains on the given track, see `LocoChange`, or returns `nil` and why
+---if it cannot be: the track is on no shunting schematic, the vehicle has no name in the scenery, or that locomotive is already between
+---its trains. The locomotive is known by its name in the scenery.
+---@private
+---@param track Track The track the locomotive stands on.
+---@param driver TDynamicObject* The vehicle with its driver.
+---@param circulation string The ID of its circulation.
+---@param next LocoChangeNext? Its next timetable.
+---@param carrier string? The carrier of its circulation.
+---@return LocoChange?, Message?
+function Objects:createLocoChange(track, driver, circulation, next, carrier)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	if not schematic then
+		return nil, Message("runAround.noShuntTarget")
+	end
+	local sceneryName = _API:vehicleGetSceneryName(driver)
+	if not sceneryName then
+		return nil, Message("locoChange.noName")
+	end
+	-- The name of its technical timetable: only the characters a timetable name surely takes, e.g. `754_028-9_17` for `754_028-9'17`.
+	local name = (sceneryName:gsub("[^%w%-_]", "_"))
+	local existing = self.locoChanges[name]
+	if existing and not existing:isDone() then
+		return nil, Message("locoChange.inProgress", {locomotive = name})
+	end
+	return LocoChange(schematic, track.id, name, driver, circulation, next, carrier)
+end
+
+---Advances the locomotives between their trains, and forgets the ones which have their next timetables. Called every second.
+function Objects:updateLocoChanges()
+	for i, name in ipairs(_Utils.tableGetSortedKeys(self.locoChanges)) do
+		local change = self.locoChanges[name]
+		change:update()
+		if change:isDone() then
+			self.locoChanges[name] = nil
+			self:forgetJob(change)
 		end
 	end
 end
@@ -757,7 +842,7 @@ function Objects:updateTrainShuntings()
 	end
 end
 
----Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the trains standing the wrong way (see `WrongWayTrains`),
+---Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the locomotives between their trains, the trains standing the wrong way (see `WrongWayTrains`),
 ---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
 ---(see `ReturnTimetables:update()`) and the platform boards (see `PlatformBoards:update()`). Called every second.
@@ -765,6 +850,7 @@ function Objects:update()
 	self:updateRunArounds()
 	self:updateParkings()
 	self:updateShuntingTasks()
+	self:updateLocoChanges()
 	self:updateTrainShuntings()
 	self.wrongWayTrains:update()
 	self.lineTraffic:update()

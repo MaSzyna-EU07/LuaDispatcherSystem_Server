@@ -15,6 +15,10 @@ local TURNAROUND_CAB_CHANGE = 10
 local TURNAROUND_RUN_AROUND = 20
 ---How many seconds to wait before trying again to park a train which has finished its circulation, when no parking track can take it.
 local PARKING_RETRY = 60
+---How many seconds the train of a finished timetable must have stood before its locomotive is changed (see `TrainTracker:hasStood()`):
+---its arrival counted as soon as it has entered a track of the station, it may still go on to its stop, and the shunting programs note
+---where it stands after `ShuntingProgram.ARRIVAL_STAND_TIME`, before the train is known by its locomotive alone.
+local LOCO_CHANGE_STAND_TIME = 10
 
 ---The return timetables of the trains which finish their timetables on the map and turn around there: a timetable with the field `"return"`
 ---gets the next one when it is finished. It is the mirror of the finished timetable (see `ReturnTimetables.mirror()`), under the other number
@@ -23,7 +27,8 @@ local PARKING_RETRY = 60
 ---A train whose locomotive has to run around it gets more time to turn around; the run-around itself is started by the dispatcher of the station,
 ---which finds the train standing the wrong way (see `DispatcherTrain.runAroundOn`). The return timetable has the field too, so that the train
 ---goes back and forth until the session ends. The train of the last timetable of a circulation is parked when it has finished it
----(see `:parkAtEnd()`), and stays on its parking track.
+---(see `:parkAtEnd()`), and stays on its parking track. A train whose locomotive and cars go on to different timetables, or one of them
+---to none, has its locomotive changed instead (see `Circulations:getExchange()`, `LocoChange`): the cars wait for their next locomotive.
 ---`"return"` is `true` for the default time to turn around, the number of minutes, or `{turnaround: number?, number: string?}`, also giving
 ---the number of the return timetable.
 ---@class ReturnTimetables : Class
@@ -53,6 +58,9 @@ function ReturnTimetables:new()
 	---The timetables which have finished their circulations whose trains the client has been told cannot be parked yet.
 	---@type table<ServerTimetable, true>
 	self.toldNotParked = setmetatable({}, {__mode = "k"})
+	---The finished timetables whose trains the client has been told cannot have their locomotives changed yet, with the text told, in English.
+	---@type table<ServerTimetable, string>
+	self.toldNotChanged = setmetatable({}, {__mode = "k"})
 end
 
 ---Returns the time to turn around and the number given by the field `"return"` of the given timetable data, see `TimetableFile.readReturn()`.
@@ -134,11 +142,15 @@ function ReturnTimetables.getNext(timetable, runAround)
 	return {number = ReturnTimetables.getNumber(timetable.id, given), data = ReturnTimetables.mirror(timetable.data, timetable.id, final.track), start = earliest}
 end
 
----Returns whether the train of the given timetable gets another one once it has finished it, see `ReturnTimetables.getNext()`.
+---Returns whether the train of the given timetable gets another one once it has finished it, see `ReturnTimetables.getNext()`: not a train
+---whose locomotive is changed then (see `Circulations:getExchange()`), as it does not go on as a whole.
 ---@param timetable ServerTimetable The timetable.
 ---@return boolean
 function ReturnTimetables.hasNext(timetable)
 	local circulations = _Obj.circulations
+	if circulations and circulations:getExchange(timetable.id) then
+		return false
+	end
 	return circulations ~= nil and circulations:getNext(timetable.id) ~= nil or ReturnTimetables.hasReturn(timetable.data)
 end
 
@@ -270,19 +282,52 @@ function ReturnTimetables:parkAtEnd(timetable, ending)
 	return true
 end
 
+---Starts changing the locomotive of the train of the given finished timetable, see `Objects:startLocoChange()`. Returns whether it has started:
+---if it has not, e.g. as no locomotive track can take the locomotive now, it is tried again later, and the client is told once.
+---@private
+---@param timetable ServerTimetable The finished timetable.
+---@param exchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?} How the train is split, see `Circulations:getExchange()`.
+---@return boolean
+function ReturnTimetables:changeLocomotive(timetable, exchange)
+	local id = timetable.id
+	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+	local known = self.trains[timetable] or {}
+	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
+	local started, problem = false, nil
+	if not track then
+		problem = Message("return.noTrack")
+	elseif not driver then
+		problem = Message("return.noDriver")
+	else
+		started, problem = _Obj:startLocoChange(track, driver, id, exchange)
+	end
+	-- Told again when the problem changes, e.g. the train has stopped on its track, but no locomotive track can take the locomotive.
+	local message = Message("locoChange.notStarted", {train = id, problem = problem or Message("return.noDriver")})
+	if not started and self.toldNotChanged[timetable] ~= tostring(message) then
+		self.toldNotChanged[timetable] = tostring(message)
+		_Com:notify(message, NotificationColor.ORANGE)
+	end
+	return started
+end
+
 ---Issues the next timetables of the timetables with one (see `ReturnTimetables.hasNext()`) which have been finished for `ISSUE_DELAY` seconds,
----and parks the trains which have finished their circulations then, see `:parkAtEnd()`. Called every second.
+---and parks the trains which have finished their circulations then, see `:parkAtEnd()`, or changes their locomotives, see `:changeLocomotive()`,
+---once the trains have stood for `LOCO_CHANGE_STAND_TIME` too. Called every second.
 function ReturnTimetables:update()
 	local circulations = _Obj.circulations
 	for i, id in ipairs(_Obj:getTimetableList()) do
 		local timetable = _Obj:assertGetTimetable(id)
 		local finished = not self.done[timetable] and timetable:isFinished()
-		local hasNext = finished and ReturnTimetables.hasNext(timetable)
+		local exchange = nil
+		if finished and circulations then
+			exchange = circulations:getExchange(id)
+		end
+		local hasNext = finished and not exchange and ReturnTimetables.hasNext(timetable)
 		local ending = nil
-		if finished and not hasNext and circulations then
+		if finished and not hasNext and not exchange and circulations then
 			ending = circulations:getEnd(id)
 		end
-		if hasNext or ending then
+		if hasNext or ending or exchange then
 			if not self.finishedFor[timetable] then
 				-- Before the driver drops the timetable name.
 				local tracker = _Obj.trainTracker
@@ -290,9 +335,13 @@ function ReturnTimetables:update()
 			end
 			self.finishedFor[timetable] = (self.finishedFor[timetable] or 0) + 1
 			local retryAt = self.retryAt[timetable]
-			if self.finishedFor[timetable] >= ISSUE_DELAY and (not retryAt or _Ticks >= retryAt) then
+			-- Asked every second, so that the standing is counted on.
+			local stood = not exchange or _Obj.trainTracker:hasStood(id, timetable.stationTrackID, LOCO_CHANGE_STAND_TIME)
+			if stood and self.finishedFor[timetable] >= ISSUE_DELAY and (not retryAt or _Ticks >= retryAt) then
 				local done = true
-				if hasNext then
+				if exchange then
+					done = self:changeLocomotive(timetable, exchange)
+				elseif hasNext then
 					self.done[timetable] = true
 					self:issue(timetable)
 				else

@@ -505,6 +505,23 @@ T.test("the train of a circulation starting on a parking track goes to the track
 	assert(given and _Obj:getParking("TME1") == nil and not shunting)
 end)
 
+T.test("a train starting on a parking track of its first station departs from there, unless its timetable gives another track", function()
+	-- T2: track 2 of the station, a parking track too, which shunting moves go to.
+	local function startOnT2(data)
+		tiles["7,1"].shuntTarget, tiles["7,1"].parkingTrack = true, true
+		createStation()
+		tiles["7,1"].shuntTarget, tiles["7,1"].parkingTrack = nil, nil
+		enter("T2", loco)
+		return startCirculation("T2", data)
+	end
+	local given, shunting = startOnT2({category = "TME", stations = {{name = "Station"}, {name = "Start", travelTime = 10}}})
+	assert(given and _Obj:getParking("TME1") == nil and not shunting, "no track given: from where it stands")
+	given, shunting = startOnT2({category = "TME", stations = {{name = "Station", track = "2"}, {name = "Start", travelTime = 10}}})
+	assert(given and _Obj:getParking("TME1") == nil and not shunting, "its own track given")
+	given, shunting = startOnT2(START_DATA)
+	assert(given and _Obj:getParking("TME1") ~= nil and shunting, "track 1 given: it goes there first")
+end)
+
 T.test("a train which has come back to the platform before its route has been set is back, and is dispatched from there", function()
 	local parking = setUpStart(false)
 	wait(1)

@@ -23,6 +23,9 @@ local ShuntingProgram = require("lua.Shunting.ShuntingProgram")
 ---then, or an end of the scenery it comes in through, `{"sceneryEnd": "Nmo E_N", "trainset": ...}` (see `EntrySchedule`).
 ---The file may also have `"trainsets"`: the trainsets of no circulation, e.g. of a shunting locomotive, put on the tracks when the session starts,
 ---and `"shunting"`: the shunting programs (see `ShuntingProgram`).
+---A circulation may be of a locomotive or of a group of cars only (`"part"`, see `TimetableFile.PARTS`): a timetable whose cars go on to another
+---timetable than its locomotive has the locomotive changed after it (see `:getExchange()`, `LocoChange`). The cars of a circulation starting
+---on a track, and the ones left by their locomotive, wait there for the locomotive of their next timetable (see `:getWaitingCars()`).
 ---@class Circulations : Class
 ---@overload fun(): Circulations
 local Circulations = Class:derive("Circulations")
@@ -31,7 +34,7 @@ local Circulations = Class:derive("Circulations")
 local START_WAIT_LIMIT = 2 * 60
 
 ---@alias CirculationStart {track: string?, sceneryEnd: string?, trainset: string?}
----@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?}
+---@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?, part: string?}
 ---@alias CirculationTimes {start: Time, arrival: Time}[]
 
 ---Creates the register, with no timetables.
@@ -42,9 +45,17 @@ function Circulations:new()
 	---The circulations of the file which are not disabled, in its order.
 	---@type Circulation[]
 	self.circulations = {}
-	---The circulation of each timetable and its place there, keyed by the number of the timetable.
+	---The circulation of each timetable and its place there, keyed by the number of the timetable: of the whole train, or of its locomotive,
+	---whose driver drives the train.
 	---@type table<string, {circulation: Circulation, index: integer}>
 	self.byTimetable = {}
+	---The circulation of the cars of each timetable which has one (see `TimetableFile.PARTS`), and its place there, keyed by the number
+	---of the timetable.
+	---@type table<string, {circulation: Circulation, index: integer}>
+	self.carsByTimetable = {}
+	---The tracks the cars wait on for the locomotive of their next timetable, keyed by its number, see `:getWaitingCars()`.
+	---@type table<string, string>
+	self.waitingCars = {}
 	---The times of the timetables of each circulation, keyed by its ID, once found, see `:getTimes()`.
 	---@type table<string, CirculationTimes>
 	self.times = {}
@@ -122,10 +133,11 @@ function Circulations:setData(data)
 		created:sendTasks()
 		table.insert(self.shuntingPrograms, created)
 	end
-	self.byTimetable = {}
+	self.byTimetable, self.carsByTimetable = {}, {}
 	for i, circulation in ipairs(self.circulations) do
+		local places = TimetableFile.getPart(circulation) == "cars" and self.carsByTimetable or self.byTimetable
 		for j, number in ipairs(_Utils.asTable(circulation.timetables)) do
-			self.byTimetable[number] = self.byTimetable[number] or {circulation = circulation, index = j}
+			places[number] = places[number] or {circulation = circulation, index = j}
 		end
 	end
 end
@@ -252,6 +264,85 @@ function Circulations:getEnd(timetableID)
 	end
 	local circulation = place.circulation
 	return {circulation = tostring(circulation.id), parking = tonumber(circulation.parking), carrier = circulation.carrier}
+end
+
+---Returns whether the given timetable has a circulation of its cars (see `TimetableFile.PARTS`): its train is made of them and of a locomotive
+---of another circulation.
+---@param timetableID string The number of the timetable.
+---@return boolean
+function Circulations:hasCars(timetableID)
+	return self.carsByTimetable[timetableID] ~= nil
+end
+
+---Returns how the train of the given timetable is split once it has finished it: its locomotive goes on to another timetable than its cars,
+---or one of them has none (see `LocoChange`). Returns the next timetable of the locomotive, if it has one (see `:getNext()`), with whether
+---it has cars (see `:hasCars()`), the next timetable of the cars, if they have one, and the circulation of the locomotive. A locomotive
+---which has come alone (`alone`), with no circulation of cars, is changed too when its next timetable has cars: it goes to them.
+---Returns `nil` if the train is not split: it has no circulation of its locomotive, the two go on to the same timetable, or both end there,
+---so that the whole train is parked (see `:getEnd()`), or a locomotive alone goes on alone.
+---@param timetableID string The number of the timetable.
+---@return {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?}?
+function Circulations:getExchange(timetableID)
+	local cars = self.carsByTimetable[timetableID]
+	local place = self.byTimetable[timetableID]
+	if not place or TimetableFile.getPart(place.circulation) ~= "locomotive" then
+		return nil
+	end
+	local next = self:getNext(timetableID)
+	if not cars then
+		if not next or not self:hasCars(next.number) then
+			return nil
+		end
+		local locoNext = {number = next.number, data = next.data, start = next.start, cars = true}
+		return {next = locoNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier, alone = true}
+	end
+	local carsNext = cars.circulation.timetables[cars.index + 1]
+	if (next and next.number == carsNext) or (not next and not carsNext) then
+		return nil
+	end
+	local locoNext = next and {number = next.number, data = next.data, start = next.start, cars = self:hasCars(next.number)} or nil
+	return {next = locoNext, carsNext = carsNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier}
+end
+
+---Returns the circulation of the other part of the trains (see `TimetableFile.PARTS`) which starts together with the given one, with the given
+---timetable, on the same track: the locomotive coupled to the cars there, as one trainset, which needs no locomotive change to start.
+---Returns `nil` if there is none, e.g. for a circulation of the whole train.
+---@param circulation Circulation The circulation.
+---@param number string The number of the timetable it starts with.
+---@return Circulation?
+function Circulations:getStartPartner(circulation, number)
+	local part = TimetableFile.getPart(circulation)
+	local places = (part == "locomotive" and self.carsByTimetable) or (part == "cars" and self.byTimetable) or nil
+	local place = places and places[number]
+	local other = place and place.circulation
+	if not other or other == circulation or not TimetableFile.getPart(other) then
+		return nil
+	end
+	local track = _Utils.asTable(circulation.start).track
+	if not track or _Utils.asTable(other.start).track ~= track then
+		return nil
+	end
+	return other
+end
+
+---Notes that the cars of the given timetable wait on the given track for its locomotive, see `LocoChange`.
+---@param timetableID string The number of the timetable.
+---@param trackID string The track.
+function Circulations:setCarsWaiting(timetableID, trackID)
+	self.waitingCars[timetableID] = trackID
+end
+
+---Returns the track the cars of the given timetable wait on for its locomotive, or `nil` if they do not wait yet.
+---@param timetableID string The number of the timetable.
+---@return string?
+function Circulations:getWaitingCars(timetableID)
+	return self.waitingCars[timetableID]
+end
+
+---Notes that the locomotive of the given timetable has taken its cars.
+---@param timetableID string The number of the timetable.
+function Circulations:takeCars(timetableID)
+	self.waitingCars[timetableID] = nil
 end
 
 ---Returns the timetable the given circulation starts with in the session: the first one not finished by now, and of them, for a train standing
@@ -439,6 +530,16 @@ function Circulations:startCirculation(circulation, state, times)
 		_API:spawnTrainset(circulation.start.trainset)
 		return
 	end
+	local part = TimetableFile.getPart(circulation)
+	if part == "cars" then
+		-- No driver: the cars wait there for the locomotive of their timetable, unless it starts coupled to them, see `:getStartPartner()`.
+		state.done = true
+		if not self:getStartPartner(circulation, number) then
+			self:setCarsWaiting(number, circulation.start.track)
+			_Com:notify(Message("circulations.carsWait", {circulation = id, train = number, track = tostring(circulation.start.track)}), NotificationColor.GREEN)
+		end
+		return
+	end
 	local track = _Obj:getTrack(circulation.start.track)
 	local driver = track and TrainCommands.findDriver(track)
 	if not track or not driver then
@@ -450,6 +551,16 @@ function Circulations:startCirculation(circulation, state, times)
 		return
 	end
 	state.done = true
+	-- A locomotive starting coupled to its cars (see `:getStartPartner()`) gets its timetable as the train of a whole circulation does.
+	if part == "locomotive" and self:hasCars(number) and not self:getStartPartner(circulation, number) then
+		-- It comes to the cars of its timetable before its start, see `LocoChange`.
+		local next = {number = number, data = data, start = start, cars = true}
+		local started, problem = _Obj:startLocoWaiting(track, driver, id, next, circulation.carrier)
+		local message = started and Message("circulations.started", {circulation = id, train = number, time = start:str()})
+			or Message("circulations.problem", {circulation = id, problem = problem or Message("runAround.noShuntTarget")})
+		_Com:notify(message, started and NotificationColor.GREEN or NotificationColor.RED)
+		return
+	end
 	-- A train standing on a parking track is taken for parked there: its driver goes shunting, and keeps to the shunting signals,
 	-- until the train is back at the platform.
 	local platform = self:getStartPlatform(id, track, data)
@@ -467,8 +578,10 @@ function Circulations:startCirculation(circulation, state, times)
 end
 
 ---Returns the track a train of the given circulation starting on the given track goes to before it departs, if it starts on a parking track
----(see `Tile.parkingTrack`), see `Objects:startParked()`: the track of its first station of its timetable, or else any one of that station,
----see `Parking.findPlatform()`. Returns `nil` for another track, and if there is none, which the client is told.
+---(see `Tile.parkingTrack`), or on a locomotive track (see `Tile.locoTrack`), e.g. a locomotive going alone, see `Objects:startParked()`:
+---the track of its first station of its timetable, or else any one of that station, see `Parking.findPlatform()`. Returns `nil` for another
+---track, for one of the first station which the timetable does not tell to leave, e.g. track 3 of a freight train departing from there,
+---as it departs from where it stands, and if there is none, which the client is told.
 ---@private
 ---@param id string The ID of the circulation.
 ---@param track Track The track of its start.
@@ -477,10 +590,13 @@ end
 function Circulations:getStartPlatform(id, track, data)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	local trackInfo = schematic and schematic.index:getTrack(track.id)
-	if not schematic or not trackInfo or not trackInfo.parking then
+	if not schematic or not trackInfo or not (trackInfo.parking or trackInfo.loco) then
 		return nil
 	end
 	local first = data.stations[1]
+	if Parking.departsFrom(schematic, track.id, first) then
+		return nil
+	end
 	local platform = Parking.findPlatform(schematic, first.name, first.track)
 	if not platform then
 		_Com:notify(Message("circulations.problem", {circulation = id, problem = Message("circulations.noPlatform", {track = track.id, station = first.name})}), NotificationColor.RED)
