@@ -30,6 +30,7 @@ local function getter(kind) return function(_, name) return assert(objects[kind]
 _Obj = {assertGetTrack = getter("track"), assertGetSwitch = getter("switch"), assertGetSemaphore = getter("semaphore"), assertGetSchematic = getter("schematic"), assertGetBlockade = getter("blockade"), startRunAround = function(_, track) record("startRunAround", track) end, stopRunAround = function(_, track) record("stopRunAround", track) end, setBlockadeClosed = function(_, blockade, closed) record("setBlockadeClosed", blockade, closed) end, setBlockadeAdmitted = function(_, blockade, id, admitted) record("setBlockadeAdmitted", blockade, id, admitted) end,
 	entrySchedule = require("lua.Traffic.EntrySchedule")(),
 	substituteWays = {cancel = function(_, id) record("substituteWays:cancel", id) end, getSwitchLock = function() return nil end}}
+_MapIndex = {getSwitchTrack = function() return nil end}
 _API = {eventDispatch = function(_, e) record("eventDispatch", e) end, spawnTrainset = function(_, t) record("spawnTrainset", t) end}
 _LoadSchematics = function(id) record("loadSchematics", id) end
 _SetRandomSeed = function(seed) record("setRandomSeed", seed) end

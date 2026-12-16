@@ -32,6 +32,7 @@ T.test("the `j` command reports a forced switch", function()
 	local com = require("lua.Communication.Communication")()
 	local switch = Switch("J2")
 	_Obj = {assertGetSwitch = function() return switch end, entrySchedule = require("lua.Traffic.EntrySchedule")(), substituteWays = {getSwitchLock = function() return nil end}}
+	_MapIndex = {getSwitchTrack = function() return nil end}
 	local notified
 	local notify = com.notify
 	-- Catches the notification, and is put back below.
@@ -43,6 +44,55 @@ T.test("the `j` command reports a forced switch", function()
 	com:doCommand("j J2 -")
 	com.notify = notify
 	assert(switch.state == true and notified and notified:find("ju J2", 1, true), tostring(notified))
+end)
+
+-------------------------------------------------- Switch locks
+T.test("the `j` command does not throw a switch whose track is reserved, occupied or held for a move, but held by hand", function()
+	local com = require("lua.Communication.Communication")()
+	local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
+	local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
+	local switch = Switch("J3")
+	-- J3 lies on T3.
+	_MapIndex = {getSwitchTrack = function(_, id) return id == "J3" and "T3" or nil end}
+	local track = {id = "T3", reserved = false, occupied = false, semaphore = nil}
+	local hold, train, szLock = nil, nil, nil
+	_Obj = {
+		assertGetSwitch = function() return switch end,
+		entrySchedule = require("lua.Traffic.EntrySchedule")(),
+		substituteWays = {getSwitchLock = function() return szLock end},
+		getTrack = function(_, id) return id == "T3" and track or nil end,
+		getTrackHold = function() return hold end,
+		getTrackTrain = function() return train end,
+	}
+	---@type string?
+	local notified = nil
+	local notify = com.notify
+	local function told(text) return notified ~= nil and notified:find(text, 1, true) ~= nil end
+	rawset(com, "notify", function(_, message) notified = tostring(message) end)
+	local function throw(state)
+		notified = nil
+		com:doCommand("j J3 " .. (state and "+" or "-"))
+		return switch.state == state
+	end
+	assert(throw(false) and notified == nil, "a free switch is thrown")
+	track.reserved, track.semaphore = true, {id = "A"}
+	assert(not throw(true) and told("A") and told("su A"), "the route of A: " .. tostring(notified))
+	track.semaphore = nil
+	assert(not throw(true) and told("T3"), "reserved without a semaphore: " .. tostring(notified))
+	track.reserved, track.occupied = false, true
+	assert(not throw(true) and told("T3"), "occupied: " .. tostring(notified))
+	train = "R1"
+	assert(not throw(true) and told("R1"), "occupied by a train: " .. tostring(notified))
+	track.occupied = false
+	hold = {holder = TrackHoldHolder.SHUNTING, id = "SM42", reason = TrackHoldReason.SHUNTING_HEAD}
+	assert(not throw(true) and told("SM42"), "held for a shunting: " .. tostring(notified))
+	hold = {holder = TrackHoldHolder.DISPATCHER, id = "dispatcher", reason = TrackHoldReason.DISPATCHER}
+	assert(throw(true) and notified == nil, "a track held by hand does not lock its switches: " .. tostring(notified))
+	szLock = "B"
+	assert(not throw(false) and told("su B"), "the way past Sz: " .. tostring(notified))
+	-- Setting a locked switch to the position it is in tells nothing.
+	assert(throw(true) and notified == nil)
+	rawset(com, "notify", notify)
 end)
 
 -------------------------------------------------- Itinerary

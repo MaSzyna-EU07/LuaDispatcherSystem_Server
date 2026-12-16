@@ -13,6 +13,7 @@ local Message = require("lua.core.Message")
 local LogFileWriter = require("lua.Communication.LogFileWriter")
 local CommandFileReader = require("lua.Communication.CommandFileReader")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local SwitchLocks = require("lua.Dispatcher.SwitchLocks")
 local TimetableFile = require("lua.core.TimetableFile")
 
 ---The communication with the client: the log file of the session, which the client reads (see `Protocol`), with the outputs of the server
@@ -94,7 +95,7 @@ local COM_COMMANDS = {
 		end
 	},
 	j = {
-		description = "Sets a switch.",
+		description = "Sets a switch, unless it is locked: its track is reserved for a route, occupied, or held for a move (but by hand), see `SwitchLocks`.",
 		parameters = {
 			{name = "switch", type = "switch"},
 			{name = "+|-", type = "switchState"}
@@ -102,10 +103,10 @@ local COM_COMMANDS = {
 		---@param switch Switch The switch to be set.
 		---@param state boolean `true` for `+`, `false` for `-`.
 		execute = function(com, switch, state)
-			-- A switch on the way past a substitute signal stays as it is, as no route protects that way.
-			local lock = switch.state ~= state and _Obj.substituteWays:getSwitchLock(switch.id)
+			-- A switch locked by a route, a vehicle or a move stays as it is (see `SwitchLocks`).
+			local lock = switch.state ~= state and SwitchLocks.getLock(switch.id)
 			if lock then
-				com:notify(Message("command.switchLocked", {switch = switch.id, semaphore = lock}), NotificationColor.ORANGE)
+				com:notify(lock, NotificationColor.ORANGE)
 				return
 			end
 			local success = switch:setState(state)
