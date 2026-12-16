@@ -305,6 +305,24 @@ T.test("the cars of a train are looked for on the track it stops on, not on a tr
 	assert(#started == 2 and started[2].from == "T", tostring(started[2] and started[2].from))
 end)
 
+T.test("a task after the arrival of a late train waits until the train stands on its track, not taking the track it goes through", function()
+	local program = setUp({{train = "R1", at = "arrival", to = "B", trainLocomotive = "leaves"}})
+	-- Long after its time: its front enters T2, counted as its arrival, and it goes on to T.
+	_CurrentTime = Time.hm(11, 0)
+	arrive()
+	vehicles.T2, vehicles.T, head, moving = vehicles.T, nil, {track = "T2", from = "X"}, true
+	wait(program, 3)
+	assert(#started == 0 and program.state ~= "paused", "not while it goes through T2: " .. program.state)
+	vehicles.T, vehicles.T2, head = vehicles.T2, nil, {track = "T", from = "T2"}
+	wait(program, 2)
+	moving = false
+	wait(program, 1)
+	head = nil
+	table.remove(vehicles.T, 1)
+	wait(program, 2)
+	assert(#started == 1 and started[1].from == "T" and started[1].to == "B", tostring(started[1] and started[1].from))
+end)
+
 T.test("a task tied to a train pauses the program if no station of the program is known", function()
 	local program = setUp({{train = "R1", at = "arrival"}})
 	wait(program, 1)

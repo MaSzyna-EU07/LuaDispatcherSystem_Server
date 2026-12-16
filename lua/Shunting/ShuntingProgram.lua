@@ -249,6 +249,10 @@ function ShuntingProgram:checkTrain(task)
 		self:waitForTrain(trainID, time)
 		self.wait = {reason = ShuntingWaitReason.TRAIN, by = trainID, time = time}
 		return nil
+	elseif task.at == "arrival" then
+		-- Not stood on its track yet (see `:noteArrival()`): its arrival counts once its front enters the station, e.g. late, after the time of the task.
+		self.wait = {reason = ShuntingWaitReason.TRAIN, by = trainID, time = time}
+		return nil
 	end
 	self.trainTrack = trackID
 	if not time or _CurrentTime:getInt() < time then
@@ -527,7 +531,7 @@ function ShuntingProgram:waitForTrack(wait)
 	if not self.trackWaitTold and _Ticks - self.trackWaitSince >= TrackHolds.WAIT_LIMIT then
 		self.trackWaitTold = true
 		local minutes = math.floor((_Ticks - self.trackWaitSince) / 60)
-		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHold.describe(wait.hold), minutes = minutes}), NotificationColor.ORANGE)
+		self:say(Message("shunting.waitsForTrack", {track = wait.track, holder = TrackHolds.describeWait(wait), minutes = minutes}), NotificationColor.ORANGE)
 	end
 end
 

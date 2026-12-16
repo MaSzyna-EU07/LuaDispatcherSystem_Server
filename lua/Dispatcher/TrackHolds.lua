@@ -14,7 +14,9 @@ local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHolds = Class:derive("TrackHolds")
 
 ---A track held for someone else, which a move waits for (see `ShuntingWaitReason.TRACK_HELD`), and its hold.
----@alias TrackHoldWait {track: string, hold: TrackHold}
+---A track a move waits for: held for someone else (see `TrackHolds:findOthers()`), or taken by a train (see `Objects:findTrainWait()`),
+---with its route set over it (`route`), or standing on it.
+---@alias TrackHoldWait {track: string, hold: {holder: TrackHoldHolder, id: string}, route: boolean?}
 
 ---How many seconds a move waits for a track held for another one before the client is told, e.g. a shunting (see `ShuntingProgram`).
 TrackHolds.WAIT_LIMIT = 10 * 60
@@ -32,7 +34,17 @@ end
 ---@param wait TrackHoldWait The wait.
 ---@return string
 function TrackHolds.getWaitText(wait)
-	return string.format("%s (%s)", wait.track, Message.toText(TrackHold.describe(wait.hold), "pl"))
+	return string.format("%s (%s)", wait.track, Message.toText(TrackHolds.describeWait(wait), "pl"))
+end
+
+---Returns the message telling who the given wait waits for, e.g. "manewry SM42-550", or "przebieg pociągu R1" for a route set over the track.
+---@param wait TrackHoldWait The wait.
+---@return Message
+function TrackHolds.describeWait(wait)
+	if wait.route then
+		return Message("trackHold.route", {id = wait.hold.id})
+	end
+	return TrackHold.describe(wait.hold)
 end
 
 ---Returns the first of the given tracks held for someone else than the given holder, and its hold, or `nil` if none is.

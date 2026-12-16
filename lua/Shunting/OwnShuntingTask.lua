@@ -9,7 +9,10 @@ local Message = require("lua.core.Message")
 ---dropping the given number of the cars nearest to the locomotive on a track (`drop`, `to`), coupled to the cars standing there if told so
 ---(`couple`), picking up the cars standing on a track (`pickup`), all of them or the given number of the ones at its end (`count`), or leaving
 ---the given number of the cars at the end of the train, or all of them with `true`, on the track it stands on (`leave`, see `LeaveCarsTask`).
----@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?}
+---Taking the cars waiting for the train at the station (`join`, see `Circulations:getJoin()`) picks up all of them from the track they wait on,
+---known once they wait there. A pickup knows the track next to the track of the cars at the end the train leaves it through (`through`),
+---if it can be told, for a locomotive without cars, which comes to them from there (see `OwnShuntingTask`).
+---@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?, join: {train: string, station: string}?, through: string?}
 
 ---One action of the shunting of a train with its own locomotive at its stop (see `TrainShunting`), done the way a shunting locomotive takes
 ---the cars (see `ShuntingTask`). The locomotive is at the front of its train, and it is there again once the action has been done:
@@ -17,9 +20,13 @@ local Message = require("lua.core.Message")
 ---  pulls them out the way it faces, takes them to the target track, as a shunting locomotive takes the cars (see `ShuntingTask:findTransfer()`),
 ---  leaves them there, coupled to the cars standing there if told so, and goes back to the front of its train;
 ---- picking up: the locomotive is uncoupled from its train (`Shunt 0 0`), goes to the cars, couples to them, and brings them to the front
----  of the train, so that they are between it and the rest of the train.
+---  of the train, so that they are between it and the rest of the train. A locomotive without cars (see `alone`) only goes to them,
+---  coming through the end the train leaves their track through (see `through`), so that it leads them, and the train goes on from there.
 ---The last move comes to the front of the train (see `frontArrival`), and its driver is told to couple to the cars standing there, change
----the direction away from them and wait as a train (`Shunt -3 -<couplers>`), as after a run-around (see `RunAround`).
+---the direction away from them and wait as a train (`Shunt -3 -<couplers>`), as after a run-around (see `RunAround`). With the cars picked up
+---brought to the front, the driver is told instead to couple and go on (`Shunt -1 <couplers>`), pushing the whole train on into its track
+---up to the signal at its other end, as the cars and the locomotive would stand out of it, past its signal; once the train has stood,
+---the driver changes the direction (`Change_direction`) and waits as a train (`Shunt -3 0`), see `:updatePushing()`.
 ---
 ---The moves are planned while the locomotive is still coupled to its train, and nothing is done to the train before they have been,
 ---so a shunting which cannot be planned can be tried again (see `touched`). Its tracks are held for the train, as for a shunting
@@ -34,6 +41,10 @@ local COUPLING_LIMIT = 300
 local BLIND_COUPLING_TIME = 30
 ---How many seconds the driver has to change the cab after coupling to the train, as the coupling command tells them, see `RunAround`.
 local CAB_CHANGE_DELAY = 15
+---How many seconds after coupling the train pushed on into its track is looked at to stand at the earliest, see `:updatePushing()`.
+local PUSH_MIN_TIME = 10
+---How many seconds the train pushed on into its track must have stood for the push to be over, see `:updatePushing()`.
+local PUSH_STAND_TIME = 5
 
 ---Creates one action of the shunting of the given train with its own locomotive. Call `:begin()`.
 ---@param schematic Schematic The schematic the moves are planned on.
@@ -64,6 +75,18 @@ function OwnShuntingTask:new(schematic, trackID, timetableID, action, couplers)
 	self.touched = false
 	---Whether the last move, to the front of the train, is being coupled to it.
 	self.final = false
+	---Whether the last move pushes the whole train on into its track after coupling, see `:updatePushing()`.
+	self.pushing = false
+	---When the driver has been told to change the direction after the push, if they have.
+	---@type integer?
+	self.turnedAt = nil
+	---The track next to the track of the cars picked up at the end the train leaves it through, if it is known.
+	self.through = action.through
+	---Whether the locomotive is the whole train, and picks up the cars without coming back (see `:planAlone()`).
+	self.alone = false
+	---How many vehicles the consist of the train has, if known (see `:countLocomotive()`).
+	---@type integer?
+	self.consistCount = nil
 end
 
 ---Starts the shunting, telling the given message about it to the log, and to the client if told so.
@@ -133,10 +156,10 @@ function OwnShuntingTask.countLocomotiveOf(timetableID)
 end
 
 ---Finds the locomotive of the train, see `.countLocomotiveOf()`. Sets how many vehicles it has (see `locomotiveCount`) and their length
----(see `locomotiveLength`), if known.
+---(see `locomotiveLength`), and how many the consist has (see `consistCount`), if known.
 ---@private
 function OwnShuntingTask:countLocomotive()
-	self.locomotiveCount, self.locomotiveLength = OwnShuntingTask.countLocomotiveOf(self.timetableID)
+	self.locomotiveCount, self.locomotiveLength, self.consistCount = OwnShuntingTask.countLocomotiveOf(self.timetableID)
 end
 
 ---Checks whether the cars fit on the free part of the target track: the cars dropped with the locomotive, or the cars picked up, as the locomotive
@@ -174,6 +197,9 @@ function OwnShuntingTask:plan()
 		return nil, Message("shunting.trainDirectionUnknown", {train = self.timetableID})
 	end
 	self:countLocomotive()
+	if not self.drop and self.locomotiveCount and self.consistCount == self.locomotiveCount then
+		return self:planAlone()
+	end
 	local lengthProblem = self:checkLengths()
 	if lengthProblem then
 		return false, lengthProblem
@@ -208,6 +234,50 @@ function OwnShuntingTask:plan()
 	end
 	return false, self.lengthProblem or Message("trainShunting.noWayPickup", {from = self.from, track = self.trackID})
 end
+
+---Plans the moves of a locomotive without cars picking them up (see `alone`): to the cars, coming through the end the train leaves their track
+---through (see `through`), if it is known, straight first, then through a track it changes its direction on (see `ShuntingTask:findFetches()`),
+---either way it faces. The last move couples to them, as to the train (see `:onRouteSet()`). Returns `false` and why if there is no way.
+---@private
+---@return boolean?, Message?
+function OwnShuntingTask:planAlone()
+	local starts = self:getStarts()
+	if not starts then
+		return nil, Message("shunting.directionUnknown")
+	end
+	for pass = 1, 2 do
+		for i, start in ipairs(starts) do
+			for j, fetch in ipairs(self:findFetches(start, pass == 2, self.trackID)) do
+				if not self.through or self:arrivesThrough(fetch.steps[#fetch.steps], self.through) then
+					self.steps, self.fetchVia, self.alone = fetch.steps, fetch.via, true
+					return true
+				end
+			end
+		end
+	end
+	if self.through then
+		return false, Message("locoChange.leavingEndBlocked", {train = self.timetableID, track = self.from, through = self.through})
+	end
+	return false, Message("trainShunting.noWayPickup", {from = self.from, track = self.trackID})
+end
+
+---Returns whether the given step comes to its target track through the given track next to it (see `ShuntingJob.pathGoesThrough()`).
+---@private
+---@param step ShuntingStep The step.
+---@param through string The track.
+---@return boolean
+function OwnShuntingTask:arrivesThrough(step, through)
+	local move = step.move
+	local path = nil
+	if move.way then
+		path = move.way.path
+	else
+		local start = move.start and self.schematic.index:getSemaphore(move.start)
+		path = start and ShuntingJob.findMove(self.schematic, start, move.target, true) or nil
+	end
+	return path ~= nil and ShuntingJob.pathGoesThrough(path, through)
+end
+
 ---Returns the steps of the locomotive back to its train from the target track of the cars dropped, see `ShuntingTask:findBack()`.
 ---None for the cars picked up: the locomotive brings them to the train, and stays with them.
 ---@protected
@@ -252,6 +322,10 @@ function OwnShuntingTask:updatePlanning()
 	self.touched = true
 	-- Its own vehicles: the cars are counted from them on, see `ShuntingTask.consistLength`.
 	self.consistLength = self.locomotiveCount
+	if self.alone then
+		-- Nothing to uncouple: it goes to the cars at once.
+		return
+	end
 	self.step = 0
 	if self.drop then
 		self.state, self.cutSent, self.cutAt = "cutting", false, nil
@@ -271,7 +345,14 @@ function OwnShuntingTask:onRouteSet(move)
 	end
 	local consist = _Obj.trainTracker:getConsist(self.timetableID)
 	self.final, self.joining, self.joinLength = true, true, consist and #consist or nil
-	local sent = self:sendCommand(nil, "Shunt", -3, -self.couplers)
+	-- Without the consists known, the coupling is not seen, nor how the push goes.
+	self.pushing = not self.drop and not self.alone and self.joinLength ~= nil
+	local sent
+	if self.pushing then
+		sent = self:sendCommand(nil, "Shunt", -1, self.couplers)
+	else
+		sent = self:sendCommand(nil, "Shunt", -3, -self.couplers)
+	end
 	if not sent then
 		return
 	end
@@ -306,13 +387,46 @@ function OwnShuntingTask:updateCoupling()
 		self.coupledAt = _Ticks
 		self:say(Message("trainShunting.rejoined"))
 	end
+	if self.pushing then
+		self:updatePushing()
+		return
+	end
 	if _Ticks < self.coupledAt + CAB_CHANGE_DELAY then
 		return
 	end
 	local tracker = _Obj.trainTracker
-	if not tracker:findDirectionByCab(self.timetableID) and self.frontFrom then
+	-- A locomotive without cars stands at the cars, at the end it leads them from.
+	if not tracker:findDirectionByCab(self.timetableID) and self.frontFrom and not self.alone then
 		tracker:setHead(self.timetableID, _Obj:assertGetTrack(self.trackID), self.frontFrom)
 	end
+	self.state, self.succeeded = "done", true
+end
+
+---Waits until the train, coupled to the cars brought to its front, has been pushed on into its track and has stood, at least `PUSH_MIN_TIME`
+---after coupling, so that the driver has gone on (see `OwnShuntingTask`); then tells the driver to change the direction, and once they have had
+---`CAB_CHANGE_DELAY` to change the cab, to wait as a train. The direction of the train is then found by the cab of the driver.
+---@private
+function OwnShuntingTask:updatePushing()
+	local tracker = _Obj.trainTracker
+	if not self.turnedAt then
+		if _Ticks < assert(self.coupledAt) + PUSH_MIN_TIME or not tracker:hasStood(self.timetableID, nil, PUSH_STAND_TIME) then
+			return
+		end
+		tracker:startCabChange(self.timetableID)
+		if not self:sendCommand(nil, "Change_direction", 0, 0) then
+			return
+		end
+		self.turnedAt = _Ticks
+		self:say(Message("trainShunting.pushed"))
+		return
+	end
+	if _Ticks < self.turnedAt + CAB_CHANGE_DELAY then
+		return
+	end
+	if not self:sendCommand(nil, "Shunt", -3, 0) then
+		return
+	end
+	tracker:findDirectionByCab(self.timetableID)
 	self.state, self.succeeded = "done", true
 end
 

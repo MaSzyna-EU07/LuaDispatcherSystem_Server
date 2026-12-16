@@ -532,13 +532,7 @@ end
 ---@param carsTrack string The track of the cars.
 ---@return string?
 function LocoChange:findTrainWithCars(carsTrack)
-	local track = _Obj:getTrack(carsTrack)
-	for i, name in ipairs(track and track:getTimetables() or {}) do
-		if name ~= self.timetableID then
-			return name
-		end
-	end
-	return nil
+	return Circulations.findTrainOn(carsTrack, self.timetableID)
 end
 
 ---Returns the semaphore the locomotive goes to the cars on the given track from, whether it changes its direction first, and the track it changes

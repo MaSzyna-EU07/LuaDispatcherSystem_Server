@@ -500,6 +500,27 @@ function Objects:startShunting(track, from, to, passenger, count, options)
 	end
 end
 
+---Returns the first of the given tracks taken by a train other than the given one, as a wait for it: with the route of the train set over it
+---(see `SetRoutes:getTrain()`), or with a named train standing on it (see `Circulations.findTrainOn()`). Cars standing there have no name.
+---@param trackIDs string[] The tracks.
+---@param except string? The train which does not count, if any, e.g. the one a shunting is tied to.
+---@return TrackHoldWait?
+function Objects:findTrainWait(trackIDs, except)
+	for i, trackID in ipairs(trackIDs) do
+		local track = self:getTrack(trackID)
+		local routeTrain = track and track.semaphore and self.setRoutes:getTrain(track.semaphore.id)
+		local routeID = routeTrain and routeTrain.timetable.id
+		if routeID and routeID ~= except then
+			return {track = trackID, hold = {holder = TrackHoldHolder.TRAIN, id = routeID}, route = true}
+		end
+		local standing = Circulations.findTrainOn(trackID, except)
+		if standing then
+			return {track = trackID, hold = {holder = TrackHoldHolder.TRAIN, id = standing}}
+		end
+	end
+	return nil
+end
+
 ---Starts the shunting of the locomotive standing on the given track, see `:startShunting()`, and returns it, or `nil` and why it has not started,
 ---which the client is not told: e.g. for a task of a shunting program (see `ShuntingProgram`), which tells it itself.
 ---@param track Track The track the locomotive stands on, and goes back to.
@@ -509,8 +530,8 @@ end
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones on the target track, if there are any; `true` by default.
 ---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
----If the track of the cars or the target track is held for another move (see `TrackHolds`), it does not start, and that is returned too,
----so that a program waits for it. Both tracks are held for the shunting once it has started: the target track until it has finished,
+---If the track of the cars or the target track is held for another move (see `TrackHolds`), or taken by another train than the given one
+---(see `:findTrainWait()`), it does not start, and that is returned too, so that a program waits for it. Both tracks are held for the shunting once it has started: the target track until it has finished,
 ---the track of the cars until it is not needed any more (see `ShuntingTask:releaseUnneeded()`).
 ---@param options ShuntingTaskOptions? Whether it takes as many cars as fit, and whether it may take them in pieces.
 ---@return ShuntingTask?, Message?, TrackHoldWait?
@@ -520,9 +541,10 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 		return nil, problem
 	end
 	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
-	local held = self.trackHolds:findOthers({from, to}, TrackHoldHolder.SHUNTING, start.locomotive)
+	-- A train goes first: it may be on its way there, with its route set, before the shunting would be ready to go.
+	local held = self.trackHolds:findOthers({from, to}, TrackHoldHolder.SHUNTING, start.locomotive) or self:findTrainWait({from, to}, train)
 	if held then
-		return nil, Message("shunting.trackHeld", {track = held.track, holder = TrackHold.describe(held.hold)}), held
+		return nil, Message("shunting.trackHeld", {track = held.track, holder = TrackHolds.describeWait(held)}), held
 	end
 	local task = ShuntingTask(start.schematic, track.id, start.locomotive, from, to, couplers, count, couple, train, options)
 	local started, reason = task:start(start.driver)

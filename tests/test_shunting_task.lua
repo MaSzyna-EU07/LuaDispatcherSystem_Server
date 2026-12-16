@@ -487,7 +487,7 @@ end)
 T.test("the shunting tied to a train waits for the direction of the train, and stops if it is not known", function()
 	setUp()
 	free("TA")
-	enter("T1", {timetable = "R1"})
+	enter("T1", {timetable = "R9"})
 	local task = assert(_Obj:createShuntingTask(track("TX"), "TA", "T1", false, nil, true, "R9"))
 	wait(30)
 	assert(task.state == "planning" and #task.steps == 0)
@@ -885,6 +885,23 @@ T.test("a track held by the dispatcher by hand is not the target of a shunting, 
 	notifications = {}
 	_Obj:releaseTrackByHand(track("T2"))
 	assert(notifications[1]:find("nie jest", 1, true) or notifications[1]:find("not held", 1, true), notifications[1])
+end)
+
+T.test("a shunting does not start while another train than the one it is tied to has its route set to one of its tracks, or stands there", function()
+	setUp()
+	track("T1"):reserve(_Obj:assertGetSemaphore("S_A"))
+	rawset(_Obj.setRoutes, "getTrain", function(_, semaphoreID) return semaphoreID == "S_A" and {timetable = {id = "R5"}} or nil end)
+	local task, problem, held = _Obj:createShuntingTask(track("TX"), "TA", "T1", false)
+	assert(not task and held and held.track == "T1" and held.route and held.hold.id == "R5", tostring(problem))
+	assert(tostring(problem):find("R5", 1, true), tostring(problem))
+	-- The train has come, and stands there.
+	track("T1"):unreserve()
+	enter("T1", {timetable = "R5"})
+	task, problem, held = _Obj:createShuntingTask(track("TX"), "TA", "T1", false)
+	assert(not task and held and held.track == "T1" and not held.route and held.hold.id == "R5", tostring(problem))
+	-- It has gone.
+	free("T1")
+	assert(_Obj:createShuntingTask(track("TX"), "TA", "T1", false), "starts once the track is free")
 end)
 
 T.test("a second locomotive does not take the cars from, or bring them to, a track held for the shunting of the first one", function()

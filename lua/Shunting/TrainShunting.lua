@@ -1,4 +1,5 @@
 local LeaveCarsTask = require("lua.Shunting.LeaveCarsTask")
+local LocoChange = require("lua.Shunting.LocoChange")
 local OwnShuntingTask = require("lua.Shunting.OwnShuntingTask")
 local Severity = require("lua.core.Utils.LogSeverity")
 local ShuntingTask = require("lua.Shunting.ShuntingTask")
@@ -32,8 +33,9 @@ local STAND_TIME = 10
 TrainShunting.RETRY = 30
 
 ---Returns the actions of the shunting at the given station of the given timetable, or `nil` if there are none: the ones of the station,
----and then the one leaving the groups of cars which go on to another timetable from there (`split`, see `Circulations:getSplitOnTheWay()`),
----all the cars but the ones of the groups going on in the train, which the locomotive keeps.
+---then the one leaving the groups of cars which go on to another timetable from there (`split`, see `Circulations:getSplitOnTheWay()`),
+---all the cars but the ones of the groups going on in the train, which the locomotive keeps, and then the one taking the groups waiting
+---there for the train (`join`, see `Circulations:getJoin()`), which come between the locomotive and the rest of the train.
 ---@param timetable Timetable The timetable.
 ---@param index integer The index of the station.
 ---@return TrainShuntingAction[]?
@@ -48,6 +50,10 @@ function TrainShunting.getActions(timetable, index)
 	local split = _Obj.circulations and _Obj.circulations:getSplitOnTheWay(timetable.id, index)
 	if split then
 		table.insert(list, {leave = true, split = split})
+	end
+	local join = _Obj.circulations and _Obj.circulations:getJoin(timetable.id, index)
+	if join then
+		table.insert(list, {join = {train = timetable.id, station = join}})
 	end
 	if #list == 0 then
 		return nil
@@ -185,6 +191,9 @@ end
 function TrainShunting:getActionMessage()
 	local action = self.actions[self.action]
 	local values = {action = self.action, actions = #self.actions, count = action.drop or action.count, to = action.to, from = action.pickup}
+	if action.join then
+		return Message("trainShunting.join", {train = action.join.train, track = tostring(action.pickup)})
+	end
 	local split = action.split
 	if split then
 		local vehicles = split.vehicles and table.concat(split.vehicles, ", ") or "?"
@@ -230,6 +239,20 @@ function TrainShunting:startAction()
 		self:startLeaving(action)
 		return
 	end
+	local join = action.join
+	if join then
+		-- The cars waiting for the train: on a track known once they wait there, which the train they have come by has left.
+		local cars = _Obj.circulations:getWaitingCars(join.train, join.station)
+		local other = cars and _Obj.circulations.findTrainOn(cars, self.timetableID)
+		if not cars then
+			self:onFailed(Message("trainShunting.joinWaiting", {train = join.train, station = join.station}), false)
+			return
+		elseif other then
+			self:onFailed(Message("trainShunting.joinTrainWithCars", {train = join.train, track = cars, other = other}), false)
+			return
+		end
+		action.pickup = cars
+	end
 	-- One of them, see `TimetableFile.checkShuntingAction()`.
 	local other = assert(action.drop and action.to or action.pickup)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(self.trackID)
@@ -254,12 +277,38 @@ function TrainShunting:startAction()
 		return
 	end
 	self.started = true
+	if not action.drop then
+		action.through = self:findLeavingEnd(assert(schematic), other)
+	end
 	local task = OwnShuntingTask(assert(schematic), self.trackID, self.timetableID, action, self:getCouplers())
 	-- Tried again quietly, see `:onFailed()`.
 	task:begin(self:getActionMessage(), not self.told)
 	holds:hold(self.trackID, TrackHoldHolder.SHUNTING, self.timetableID, action.drop and TrackHoldReason.SHUNTING_CARS or TrackHoldReason.SHUNTING_TARGET)
 	holds:hold(other, TrackHoldHolder.SHUNTING, self.timetableID, action.drop and TrackHoldReason.SHUNTING_TARGET or TrackHoldReason.SHUNTING_CARS)
 	self.task, self.state = task, "running"
+end
+
+---Returns the track next to the given one at the end the train leaves it through, going on from this station, see `LocoChange.findLeavingEnd()`,
+---or `nil` if it cannot be told, e.g. for a timetable of no circulation, whose data is not known.
+---@private
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@return string?
+function TrainShunting:findLeavingEnd(schematic, trackID)
+	local data = _Obj.circulations.timetables[self.timetableID]
+	if type(data) ~= "table" or type(data.stations) ~= "table" then
+		return nil
+	end
+	-- From this station on.
+	local rest = {}
+	for key, value in pairs(data) do
+		rest[key] = value
+	end
+	rest.stations = {}
+	for i = self.stationIndex, #data.stations do
+		table.insert(rest.stations, data.stations[i])
+	end
+	return LocoChange.findLeavingEnd(schematic, trackID, self.timetableID, rest)
 end
 
 ---Starts the given action leaving the last cars of the train on the track it stands on (see `LeaveCarsTask`).
@@ -285,6 +334,16 @@ function TrainShunting:updateTask()
 	if not task.succeeded then
 		self:onFailed(task.problem or Message("shunting.stopped", {locomotive = self.timetableID}), task.touched)
 		return
+	end
+	if task.alone then
+		-- The locomotive has come to the cars: the train stands there now.
+		self.trackID = tostring(self.actions[self.action].pickup)
+	end
+	local join = self.actions[self.action].join
+	if join then
+		local cars = self.actions[self.action].pickup
+		_Obj.circulations:takeCars(join.train, join.station)
+		self:say(Message("join.done", {train = join.train, track = tostring(cars)}), NotificationColor.GREEN)
 	end
 	if self.action < #self.actions then
 		self.action = self.action + 1

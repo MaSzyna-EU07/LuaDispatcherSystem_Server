@@ -256,11 +256,16 @@ T.test("the locomotive picks the cars up and brings them to the front of the tra
 	go(task.steps[3].move, "TW2")
 	commands = {}
 	assert(untilRoute("S_X"), "move 4: pushing the cars to the train")
-	assert(commands[#commands] == "Shunt -3 -3", table.concat(commands, ","))
+	-- Coupling and going on: the whole train is pushed on into its track, as the cars and the locomotive stand out of it.
+	assert(commands[#commands] == "Shunt -1 3", table.concat(commands, ","))
 	free("TX")
 	go(task.steps[4].move, "TW2")
 	consist = {loco, car3, car1, car2}
+	commands = {}
 	wait(20)
+	assert(_Obj.trainShuntings.TME1 ~= nil and commands[1] == "Change_direction 0 0" and #commands == 1, "turned once it stands: " .. table.concat(commands, ","))
+	wait(20)
+	assert(commands[2] == "Shunt -3 0", "waits as a train: " .. table.concat(commands, ","))
 	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
 end)
 
@@ -384,6 +389,102 @@ T.test("a train leaving a group of its cars on its way keeps the groups going on
 	timetable.data.stations[2].track = "1"
 	setSplit("2")
 	assert(not _Obj:holdsForTrainShunting(timetable))
+end)
+
+T.test("a train takes the group of cars waiting for it at a station on its way, where the timetable of the group before ends, once it waits there", function()
+	setUp(nil)
+	-- G3 comes to the station by P1, and waits on TA for TME1, which takes it there.
+	_Obj.circulations:setData({
+		timetables = {
+			TME1 = timetable.data,
+			P1 = {start = "09:30", category = "TME", stations = {{name = "Start"}, {name = "Station", travelTime = 10, track = "A"}}},
+		},
+		circulations = {
+			{id = "L1", part = "locomotive", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "G1", part = "cars", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "LP", part = "locomotive", start = {track = "TX"}, timetables = {"P1"}},
+			{id = "G3", part = "cars", start = {track = "TX"}, timetables = {"P1", "TME1"}},
+		},
+	})
+	assert(_Obj.circulations:getJoin("TME1", 2) == "Station" and _Obj.circulations:getJoin("TME1", 1) == nil)
+	assert(_Obj.circulations:hasCars("TME1"), "G1 from the start")
+	assert(_Obj:holdsForTrainShunting(timetable), "the train does not leave without the group")
+	-- Not there yet: tried again, told once.
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(#commands == 0 and notifications[#notifications]:find("the cars for TME1 do not wait at Station yet", 1, true), tostring(notifications[#notifications]))
+	local told = #notifications
+	wait(31)
+	assert(#notifications == told and #commands == 0)
+	-- Left on TA by P1, still standing there.
+	---@type any
+	local p1 = {name = "p1", timetable = "P1", length = 20, engine = "ElectricSeriesMotor"}
+	enter("TA", car3)
+	enter("TA", p1)
+	_Obj.circulations:setCarsWaiting("TME1", "TA")
+	wait(31)
+	assert(#commands == 0 and assert(_Obj:getTrainShunting("TME1")).task == nil, "not while P1 still stands with the cars")
+	track("TA"):removeVehicle(p1)
+	wait(31)
+	local task = assert(_Obj:getTrainShunting("TME1")).task
+	assert(task and describeSteps(task) == "S_1E>TX S_X>TA< S_A>TX< S_X>T1<", tostring(task and describeSteps(task)))
+	wait(1)
+	assert(commands[1] == "Shunt 0 0", table.concat(commands, ","))
+	consist = {loco}
+	assert(untilRoute("S_1E"), "move 1: to TX")
+	go(task.steps[1].move, "TW2")
+	assert(untilRoute("S_X"), "move 2: to the cars")
+	go(task.steps[2].move, "TW1")
+	consist = {loco, car3}
+	assert(untilRoute("S_A"), "move 3: with the cars to TX")
+	free("TA")
+	go(task.steps[3].move, "TW2")
+	assert(untilRoute("S_X"), "move 4: pushing the cars to the train")
+	free("TX")
+	go(task.steps[4].move, "TW2")
+	consist = {loco, car3, car1, car2}
+	wait(40)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+	assert(_Obj.circulations:getWaitingCars("TME1", "Station") == nil, "taken")
+	local texts = table.concat(notifications, "|")
+	assert(texts:find("Taking the cars for TME1 on TA: done", 1, true), texts)
+end)
+
+T.test("a locomotive without cars takes the group waiting for it on its way by going to it, and the train goes on from the track of the group", function()
+	setUp(nil)
+	track("T1"):removeVehicle(car1)
+	track("T1"):removeVehicle(car2)
+	consist = {loco}
+	_Obj.circulations:setData({
+		timetables = {
+			TME1 = timetable.data,
+			P1 = {start = "09:30", category = "TME", stations = {{name = "Start"}, {name = "Station", travelTime = 10, track = "A"}}},
+		},
+		circulations = {
+			{id = "L1", part = "locomotive", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "LP", part = "locomotive", start = {track = "TX"}, timetables = {"P1"}},
+			{id = "G3", part = "cars", start = {track = "TX"}, timetables = {"P1", "TME1"}},
+		},
+	})
+	assert(not _Obj.circulations:hasCars("TME1") and _Obj:holdsForTrainShunting(timetable), "alone until it takes the group")
+	enter("TA", car3)
+	_Obj.circulations:setCarsWaiting("TME1", "TA")
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	-- Straight to the cars, behind it: nothing to uncouple, and nothing to bring back.
+	assert(describeSteps(task) == "S_1W>TA<", describeSteps(task))
+	assert(untilRoute("S_1W"), "the move to the cars")
+	local commandText = table.concat(commands, ",")
+	assert(not commandText:find("Shunt 0 0", 1, true) and commandText:find("Shunt -3 ", 1, true), commandText)
+	go(task.steps[1].move, "TW1")
+	free("T1")
+	consist = {loco, car3}
+	wait(20)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+	assert(_Obj.circulations:getWaitingCars("TME1", "Station") == nil, "taken")
+	local texts = table.concat(notifications, "|")
+	assert(texts:find("Taking the cars for TME1 on TA: done", 1, true), texts)
 end)
 
 T.test("a train whose groups going on do not stand next to its locomotive is not split on its way, and goes on whole", function()
