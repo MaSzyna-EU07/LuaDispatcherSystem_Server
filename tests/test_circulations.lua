@@ -230,6 +230,30 @@ T.test("a circulation starting when the session runs starts from the timetable g
 	assert(not _Obj.trainTracker:isPrepared("R2"), "a train the server has not placed: its crew may have to go to the other cab")
 end)
 
+T.test("a group of cars left on the way at the station of its track starts in the train it is left from, coupled to its locomotive", function()
+	-- R4 A-B-D at 09:40 stops at B from 09:50 to 10:30: the group G2 is left there for R5, B-D at 11:00. The train stands at B on TB.
+	local r4 = timetable("09:40")
+	r4.stations = {{name = "A", track = "1", speed = 100}, {name = "B", track = "3", travelTime = 10, stopTime = 40}, {name = "D", track = "2", travelTime = 10}}
+	local r5 = {start = "11:00", category = "R", stations = {{name = "B", track = "3", speed = 100}, {name = "D", track = "2", travelTime = 10}}}
+	local data = {version = 1, timetables = {R4 = r4, R5 = r5}, circulations = {
+		{id = "L", part = "locomotive", start = {track = "TB", trainset = "trainset x y 0 0 endtrainset"}, timetables = {"R4"}},
+		{id = "G2", part = "cars", vehicles = {"b"}, start = {track = "TB"}, timetables = {"R4", "R5"}},
+	}}
+	local getStation = _MapIndex.getStationForTrack
+	---@diagnostic disable-next-line: duplicate-set-field
+	_MapIndex.getStationForTrack = function(_, trackID) return trackID == "TB" and "B" or getStation(_, trackID) end
+	local circulations = load(data)
+	_CurrentTime = Time.hm(10, 5)
+	local times = assert(circulations:findTimes(data.circulations[2], _CurrentTime))
+	assert(times[1].arrival:str() == "09:50" and times[1].departure:str() == "10:30", times[1].arrival:str())
+	assert(circulations:pickStart(data.circulations[2], times) == 1, "in R4, not R5, starting at B")
+	assert(circulations:getStartPartner(data.circulations[2], "R4") == data.circulations[1])
+	-- Once the train has left B: R5.
+	_CurrentTime = Time.hm(10, 35)
+	assert(circulations:pickStart(data.circulations[2], assert(circulations:findTimes(data.circulations[2], _CurrentTime))) == 2)
+	_MapIndex.getStationForTrack = getStation
+end)
+
 T.test("a circulation starting through an end of the scenery is planned to come in there", function()
 	local data = file()
 	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset none X 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}

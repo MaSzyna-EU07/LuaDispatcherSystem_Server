@@ -9,7 +9,7 @@ local Message = require("lua.core.Message")
 ---dropping the given number of the cars nearest to the locomotive on a track (`drop`, `to`), coupled to the cars standing there if told so
 ---(`couple`), picking up the cars standing on a track (`pickup`), all of them or the given number of the ones at its end (`count`), or leaving
 ---the given number of the cars at the end of the train, or all of them with `true`, on the track it stands on (`leave`, see `LeaveCarsTask`).
----@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?}
+---@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?}
 
 ---One action of the shunting of a train with its own locomotive at its stop (see `TrainShunting`), done the way a shunting locomotive takes
 ---the cars (see `ShuntingTask`). The locomotive is at the front of its train, and it is there again once the action has been done:

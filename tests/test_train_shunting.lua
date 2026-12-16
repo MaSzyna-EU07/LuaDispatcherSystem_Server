@@ -15,6 +15,7 @@ _API = setmetatable({
 	dynobjCommand = function(_, vehicle, values) table.insert(commands, string.format("%s %s %s", values.str, values.num1, values.num2)) end,
 	-- The locomotive has a drive, the cars have none.
 	vehicleGetData = function(_, vehicle) return vehicle.length, vehicle.engine end,
+	vehicleGetSceneryName = function(_, vehicle) return vehicle.name end,
 }, {__index = function() return function() end end})
 _Com = setmetatable({notify = function(_, text, color) table.insert(notifications, tostring(text)) end}, {__index = function() return function() end end})
 function _CreateLoopEvent() end
@@ -347,6 +348,70 @@ T.test("a train without shunting at its stop, or not standing there, does not wa
 	assert(not _Obj:holdsForTrainShunting(timetable), "not arrived yet")
 	wait(200)
 	assert(_Obj.trainShuntings.TME1 == nil)
+end)
+
+---Makes the circulations of TME1 split it at the station on its way: its locomotive (L1) goes on with the group of car1 (G1), and the group of car2 (G2)
+---is left there for the timetable TME2, starting from track 1 of the station, or from the given track.
+local function setSplit(track)
+	_Obj.circulations:setData({
+		timetables = {
+			TME1 = timetable.data,
+			TME2 = {start = "11:00", category = "TME", stations = {{name = "Station", track = track or "1"}, {name = "Start", travelTime = 10}}},
+		},
+		circulations = {
+			{id = "L1", part = "locomotive", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "G1", part = "cars", vehicles = {"car1"}, start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "G2", part = "cars", vehicles = {"car2"}, start = {track = "TA"}, timetables = {"TME1", "TME2"}},
+		},
+	})
+end
+
+T.test("a train leaving a group of its cars on its way keeps the groups going on, and the group left waits there for its next timetable", function()
+	setUp(nil)
+	setSplit()
+	assert(_Obj:holdsForTrainShunting(timetable), "the train does not leave before it has been split")
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(table.concat(commands, ",") == "Shunt 1 0", table.concat(commands, ","))
+	assert(notifications[1]:find("the locomotive keeps the groups going on (car1), the others wait for TME2", 1, true), notifications[1])
+	consist = {loco, car1}
+	wait(11)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
+	assert(_Obj.circulations:getWaitingCars("TME2") == "T1", "car2 waits for TME2")
+	assert(notifications[#notifications - 1] == "Splitting TME1 on T1: split: the other cars wait on T1 for the locomotive of TME2", notifications[#notifications - 1])
+	-- The next timetable starting from another track than the train stops at: not left there.
+	setUp(nil)
+	timetable.data.stations[2].track = "1"
+	setSplit("2")
+	assert(not _Obj:holdsForTrainShunting(timetable))
+end)
+
+T.test("a train whose groups going on do not stand next to its locomotive is not split on its way, and goes on whole", function()
+	setUp(nil)
+	setSplit()
+	consist = {loco, car2, car1}
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(#commands == 0, table.concat(commands, ","))
+	assert(notifications[#notifications] == "Splitting TME1 on T1 is not possible: not only the groups going on (car1) stand next to the locomotive, but car2; the train goes on whole",
+		notifications[#notifications])
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "the train may leave")
+	assert(_Obj.circulations:getWaitingCars("TME2") == nil)
+end)
+
+T.test("a train given its timetable standing at a later station of it than the first one has arrived there, and is split there", function()
+	-- Put on T1 before it has had the timetable, e.g. at the start of its circulation: its front has not been counted entering T1.
+	setUp(nil)
+	timetable.currentStation, timetable.stations[2].arrivalAct, timetable.stationTrackID = 1, nil, nil
+	assert(not _Obj:holdsForTrainShunting(timetable))
+	timetable:placeOn("TA")
+	assert(timetable.currentStation == 1, "on a track of no station of it: nothing changes")
+	timetable:placeOn("T1")
+	assert(timetable.currentStation == 2 and timetable.stations[2].arrivalAct == _CurrentTime and timetable.stationTrackID == "T1")
+	setSplit()
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(table.concat(commands, ",") == "Shunt 1 0", table.concat(commands, ","))
 end)
 
 T.finish()

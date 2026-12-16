@@ -103,7 +103,8 @@ end
 ---Returns whether it has been sent, and the reason if not. Without a driver the timetable is not created, so that no train is left
 ---with a timetable it has not got: also when the vehicle given has no driver any longer, e.g. as the driver of a multiple unit has gone
 ---to its other end to change the cab. The timetable has no mark `@` of any station: the dispatcher tells the driver what to do at a station
----where the train changes its direction (see `ServerTimetable:turnsAt()`).
+---where the train changes its direction (see `ServerTimetable:turnsAt()`). A train standing at a later station of the timetable than its first one
+---is taken to have arrived there (see `ServerTimetable:placeOn()`).
 ---@param track Track The track.
 ---@param number string The full train number, e.g. `"ROJ55101"`.
 ---@param data table The timetable data.
@@ -123,6 +124,7 @@ function TrainCommands.giveTimetable(track, number, data, startTime, driver, shu
 		return false, problem
 	end
 	local timetable = _Obj:addTimetable(number, data, startTime)
+	timetable:placeOn(track.id)
 	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, shunting and TrainCommands.SHUNTING_START_SPEED or 0)
 	if given and shunting then
 		local wait = TrainCommands.SHUNTING_WAIT

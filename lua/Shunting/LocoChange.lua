@@ -5,8 +5,6 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Severity = require("lua.core.Utils.LogSeverity")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
-local TrainWays = require("lua.core.TrainWays")
-local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
 local ServerTimetable = require("lua.Traffic.ServerTimetable")
 local Circulations = require("lua.Traffic.Circulations")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
@@ -125,29 +123,24 @@ function LocoChange.findLocoTrack(schematic, start, carrier, onTrack, holderID, 
 end
 
 ---Returns the track next to the given one of the given schematic at the end the train of the given timetable, standing there, leaves through
----(see `TrainWays.getMapPath()`), or `nil` if it cannot be told.
+---(see `Circulations.findExitFrom()`), or `nil` if it cannot be told.
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track the train stands on.
 ---@param number string The number of the timetable.
 ---@param data table The timetable data.
 ---@return string?
 function LocoChange.findLeavingEnd(schematic, trackID, number, data)
-	local path = TrainWays.getMapPath(Circulations.preview(number, data), schematic, nil)
-	local exitTile = path and path[1] and path[1].exitOut and schematic.index:getExit(path[1].exitOut)
-	local way = exitTile and exitTile.trackID and schematic:pathfind(trackID, exitTile.trackID, PathMode.TRAIN, true)
-	for i, itinerary in ipairs(way and way.itineraries or {}) do
-		for j, id in ipairs(itinerary.trackList) do
-			if id ~= trackID then
-				return id
-			end
-		end
+	local exitTile = Circulations.findExitFrom(schematic, trackID, number, data)
+	local off = exitTile and Circulations.findWayOut(schematic, trackID, exitTile)
+	if off == trackID then
+		return nil
 	end
-	return nil
+	return off
 end
 
 ---Returns whether the locomotive standing on the given track of the given schematic, in front of the given semaphore, may leave from there
 ---as the train of the given next timetable, without its cars: the timetable starts there, on that track or on none given, and its way out
----of the scenery goes on from that semaphore (see `TrainWays.getMapPath()`), so that the locomotive does not go back into the cars.
+---of the scenery goes on from that semaphore (see `Circulations.leavesThrough()`), so that the locomotive does not go back into the cars.
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track the locomotive stands on.
 ---@param start Tile The semaphore in front of it.
@@ -160,15 +153,7 @@ function LocoChange.canLeaveFrom(schematic, trackID, start, next)
 	if not Parking.departsFrom(schematic, trackID, next.data.stations[1]) then
 		return false
 	end
-	local path = TrainWays.getMapPath(Circulations.preview(next.number, next.data), schematic, nil)
-	local exitTile = path and path[1] and path[1].exitOut and schematic.index:getExit(path[1].exitOut)
-	if not exitTile then
-		return false
-	end
-	local pathfinder = Pathfinder(start, exitTile)
-	pathfinder:setMode(PathMode.TRAIN)
-	pathfinder:setIgnoreOccupied(true)
-	return pathfinder:findPath() ~= nil
+	return Circulations.leavesThrough(schematic, trackID, start, next.number, next.data)
 end
 
 ---Creates the locomotive between its trains. Call `:startFromTrain()` or `:startWaiting()` then.
@@ -218,6 +203,9 @@ function LocoChange:new(schematic, trackID, locomotive, driver, circulation, nex
 	self.toldNoWay = false
 	self.toldNotCoupled = false
 	self.toldNotTaken = false
+	---The train standing with the cars the client has been told the locomotive waits for, see `:findTrainWithCars()`.
+	---@type string?
+	self.toldTrainWithCars = nil
 end
 
 ---Returns the message about this locomotive which tells the given one.
@@ -411,6 +399,9 @@ function LocoChange:updateMove()
 		self:checkSetOff(move)
 		return
 	end
+	if self.afterTurn and not self:hasStoodToTurn(move, self.timetableID) then
+		return
+	end
 	self:stopWatching(move)
 	self:releaseTarget(move)
 	if self.afterTurn then
@@ -487,7 +478,8 @@ function LocoChange:arrive(now)
 	self:say(Message("locoChange.waits", {track = self.trackID, train = next.number, time = self.comeAt:str()}))
 end
 
----Starts the move to the cars of the next timetable, once it is time and they wait on their track (see `Circulations:getWaitingCars()`).
+---Starts the move to the cars of the next timetable, once it is time, they wait on their track (see `Circulations:getWaitingCars()`) and no train
+---stands there with them any more, e.g. the one which has left them there, standing in front of them till it leaves.
 ---The way comes to the cars through the end the next timetable leaves through (see `LocoChange.findLeavingEnd()`), so that the locomotive
 ---leads the train, going the way the locomotive faces if it can. A way which is not free is looked for again after `RETRY_DELAY`, and the client
 ---is told once.
@@ -499,6 +491,15 @@ function LocoChange:updateWaiting()
 	end
 	local carsTrack = _Obj.circulations:getWaitingCars(next.number)
 	if not carsTrack then
+		return
+	end
+	local other = self:findTrainWithCars(carsTrack)
+	if other then
+		self.routeAllowedAt = _Ticks + LocoChange.RETRY_DELAY
+		if self.toldTrainWithCars ~= other then
+			self.toldTrainWithCars = other
+			self:say(Message("locoChange.trainWithCars", {train = next.number, track = carsTrack, other = other}))
+		end
 		return
 	end
 	local start, changeDirection, problem, turn = self:findWayToCars(carsTrack, next)
@@ -525,11 +526,28 @@ function LocoChange:updateWaiting()
 	self:say(Message("locoChange.comes", {train = next.number, track = carsTrack}), NotificationColor.GREEN)
 end
 
+---Returns the name of a train standing on the given track of the cars, other than the locomotive, or `nil` if there is none: the cars
+---themselves have no driver, and so no name.
+---@private
+---@param carsTrack string The track of the cars.
+---@return string?
+function LocoChange:findTrainWithCars(carsTrack)
+	local track = _Obj:getTrack(carsTrack)
+	for i, name in ipairs(track and track:getTimetables() or {}) do
+		if name ~= self.timetableID then
+			return name
+		end
+	end
+	return nil
+end
+
 ---Returns the semaphore the locomotive goes to the cars on the given track from, whether it changes its direction first, and the track it changes
 ---its direction on, on the way, if it cannot go there straight (see `ShuntingJob.findReversal()`), or `nil` if there is no free way, or its
----direction is not known yet, which is told then. A way coming through the end the next timetable leaves through is taken first: straight,
----the way the locomotive faces before the other way, then through a track it changes its direction on; any way if there is none, or that end
----is not known.
+---direction is not known yet, which is told then. The way comes through the end the next timetable leaves through: straight, the way
+---the locomotive faces before the other way, then through a track it changes its direction on, then through two of them (see
+---`ShuntingJob.findTwoReversals()`), e.g. from a dead-end locomotive track to the far end of the cars. While there is no free one, e.g. as the train
+---the cars have been left by still stands in front of them, the locomotive waits, as coupled at the other end it would push the train;
+---any way is taken only if that end is not known.
 ---@private
 ---@param carsTrack string The track of the cars.
 ---@param next LocoChangeNext The next timetable.
@@ -543,36 +561,27 @@ function LocoChange:findWayToCars(carsTrack, next)
 		return nil, false, nil, nil
 	end
 	local through = LocoChange.findLeavingEnd(self.schematic, carsTrack, next.number, next.data)
-	local fallback = nil
 	for i, start in ipairs(starts) do
 		local path = ShuntingJob.findPath(start.tile, target)
-		if path then
-			if not through or ShuntingJob.pathGoesThrough(path, through) then
-				return start.tile, not start.ahead, nil, nil
-			end
-			fallback = fallback or start
+		if path and (not through or ShuntingJob.pathGoesThrough(path, through)) then
+			return start.tile, not start.ahead, nil, nil
 		end
 	end
-	-- Through a track it changes its direction on: through the leaving end, and else any way, if there is no straight one either.
-	local function findReversal(via)
-		for i, start in ipairs(starts) do
-			local turn = ShuntingJob.findReversal(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, via, true)
-			if turn then
-				return start, turn
-			end
+	-- Through a track it changes its direction on, and then through two of them.
+	for i, start in ipairs(starts) do
+		local turn = ShuntingJob.findReversal(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through, true)
+		if turn then
+			return start.tile, not start.ahead, nil, turn
 		end
-		return nil, nil
 	end
-	local reversalStart, turn = findReversal(through)
-	if not reversalStart and through and not fallback then
-		reversalStart, turn = findReversal(nil)
+	for i, start in ipairs(starts) do
+		local turn = ShuntingJob.findTwoReversals(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through)
+		if turn then
+			return start.tile, not start.ahead, nil, turn
+		end
 	end
-	if reversalStart then
-		return reversalStart.tile, not reversalStart.ahead, nil, turn
-	end
-	if fallback then
-		_Log.write(string.format("Locomotive %s comes to the cars on %s from the end away from %s, as there is no way through it", self.timetableID, carsTrack, tostring(through)), Severity.WARNING)
-		return fallback.tile, not fallback.ahead, nil, nil
+	if through then
+		return nil, false, Message("locoChange.leavingEndBlocked", {train = next.number, track = carsTrack, through = through}), nil
 	end
 	return nil, false, nil, nil
 end

@@ -18,7 +18,7 @@ _API = setmetatable({
 	trainGetName = function(_, vehicle) return vehicle.driver and "none" or nil end,
 }, {__index = function() return function() end end})
 -- No station is on a schematic, so no way through the map is looked for (see `ServerTimetable:markReversals()`).
-_MapIndex = {getSchematicForStation = function() return nil end}
+_MapIndex = {getSchematicForStation = function() return nil end, getStationForTrack = function() return nil end}
 _Com = setmetatable({
 	notify = function(_, text) table.insert(notifications, tostring(text)) end,
 	setTrainConsist = function(_, timetableID, vehicles) consists[timetableID] = #vehicles end,

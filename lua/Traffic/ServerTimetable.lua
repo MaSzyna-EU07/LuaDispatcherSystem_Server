@@ -128,6 +128,23 @@ function ServerTimetable:onFrontEntered(trackID)
 	self:sendProgressChanges(snapshot)
 end
 
+---Notes that the train stands on the given track as it gets this timetable: on a track of a later station than its first one, e.g. a train put
+---on the tracks at a station on its way, its first stations being beyond the scenery, it has arrived there now, so that it departs from there
+---(and is shunted there, see `TrainShunting`). Its vehicles have entered the track before it has had the timetable, so the front has not been
+---counted entering it (see `:onFrontEntered()`). At its first station, or on a track of none of its stations, nothing changes.
+---@param trackID string The track ID.
+function ServerTimetable:placeOn(trackID)
+	local index = self:getStationIndexForTrack(trackID)
+	if not index or index == 1 then
+		return
+	end
+	local snapshot = self:getProgressSnapshot()
+	self.currentStation, self.stationTrackID = index, trackID
+	self.stations[index].arrivalAct = _CurrentTime
+	self:say(string.format("Stands at %s on %s as it gets the timetable", self.stations[index].name, trackID), Severity.INFO)
+	self:sendProgressChanges(snapshot)
+end
+
 ---Returns the index of the first station from the current one onwards which the given track belongs to, or `nil` if there is none.
 ---@private
 ---@param trackID string The track ID.

@@ -696,7 +696,7 @@ end
 ---@param track Track The track the train stands on.
 ---@param driver TDynamicObject* The vehicle with the driver of the train.
 ---@param previousID string The finished timetable.
----@param exchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?} How the train is split, see `Circulations:getExchange()`.
+---@param exchange CirculationExchange How the train is split, see `Circulations:getExchange()`.
 ---@return boolean, Message?
 function Objects:startLocoChange(track, driver, previousID, exchange)
 	local change, problem = self:createLocoChange(track, driver, exchange.circulation, exchange.next, exchange.carrier)

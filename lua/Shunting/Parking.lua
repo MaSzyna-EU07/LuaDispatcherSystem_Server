@@ -597,6 +597,9 @@ function Parking:update()
 			self:checkSetOff(move)
 			return
 		end
+		if self.afterTurn and not self:hasStoodToTurn(move, self:getTrainID()) then
+			return
+		end
 		self:stopWatching(move)
 		self:releaseTarget(move)
 		if self.afterTurn then

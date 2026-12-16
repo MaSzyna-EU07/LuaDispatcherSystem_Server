@@ -9,6 +9,8 @@ local Parking = require("lua.Shunting.Parking")
 local EntrySchedule = require("lua.Traffic.EntrySchedule")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local ShuntingProgram = require("lua.Shunting.ShuntingProgram")
+local Pathfinder = require("lua.core.Pathfinder.Pathfinder")
+local PathMode = require("lua.core.Enums.PathMode")
 
 ---The timetables of the project and the circulations of the trains, known ahead, from the file next to the project, e.g.
 ---`lk2dev_timetables.json`: each train goes through the timetables of its circulation one after another. A circulation starts when
@@ -24,8 +26,11 @@ local ShuntingProgram = require("lua.Shunting.ShuntingProgram")
 ---The file may also have `"trainsets"`: the trainsets of no circulation, e.g. of a shunting locomotive, put on the tracks when the session starts,
 ---and `"shunting"`: the shunting programs (see `ShuntingProgram`).
 ---A circulation may be of a locomotive or of a group of cars only (`"part"`, see `TimetableFile.PARTS`): a timetable whose cars go on to another
----timetable than its locomotive has the locomotive changed after it (see `:getExchange()`, `LocoChange`). The cars of a circulation starting
----on a track, and the ones left by their locomotive, wait there for the locomotive of their next timetable (see `:getWaitingCars()`).
+---timetable than its locomotive has the locomotive changed after it (see `:getExchange()`, `LocoChange`). A timetable may have several circulations
+---of cars, each of a group: where some go on with the locomotive and the others do not, the train is split (see `ReturnTimetables:splitCars()`),
+---also at a station on its way, where the next timetable of a group starts (see `:getSplitOnTheWay()`, `TrainShunting`).
+---The cars of a circulation starting on a track, and the ones left by their locomotive, wait there for the locomotive of their next timetable
+---(see `:getWaitingCars()`).
 ---@class Circulations : Class
 ---@overload fun(): Circulations
 local Circulations = Class:derive("Circulations")
@@ -34,8 +39,10 @@ local Circulations = Class:derive("Circulations")
 local START_WAIT_LIMIT = 2 * 60
 
 ---@alias CirculationStart {track: string?, sceneryEnd: string?, trainset: string?}
----@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?, part: string?}
----@alias CirculationTimes {start: Time, arrival: Time}[]
+---@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?, part: string?, vehicles: string[]?}
+---@alias CirculationTimes {start: Time, arrival: Time, departure: Time?}[]
+---How the train of a timetable is split once it has finished it, see `Circulations:getExchange()`.
+---@alias CirculationExchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?, split: {vehicles: string[]?}?}
 
 ---Creates the register, with no timetables.
 function Circulations:new()
@@ -49,9 +56,9 @@ function Circulations:new()
 	---whose driver drives the train.
 	---@type table<string, {circulation: Circulation, index: integer}>
 	self.byTimetable = {}
-	---The circulation of the cars of each timetable which has one (see `TimetableFile.PARTS`), and its place there, keyed by the number
+	---The circulations of the groups of cars of each timetable which has them (see `TimetableFile.PARTS`), and their places there, keyed by the number
 	---of the timetable.
-	---@type table<string, {circulation: Circulation, index: integer}>
+	---@type table<string, {circulation: Circulation, index: integer}[]>
 	self.carsByTimetable = {}
 	---The tracks the cars wait on for the locomotive of their next timetable, keyed by its number, see `:getWaitingCars()`.
 	---@type table<string, string>
@@ -135,15 +142,21 @@ function Circulations:setData(data)
 	end
 	self.byTimetable, self.carsByTimetable = {}, {}
 	for i, circulation in ipairs(self.circulations) do
-		local places = TimetableFile.getPart(circulation) == "cars" and self.carsByTimetable or self.byTimetable
+		local cars = TimetableFile.getPart(circulation) == "cars"
 		for j, number in ipairs(_Utils.asTable(circulation.timetables)) do
-			places[number] = places[number] or {circulation = circulation, index = j}
+			if cars then
+				self.carsByTimetable[number] = self.carsByTimetable[number] or {}
+				table.insert(self.carsByTimetable[number], {circulation = circulation, index = j})
+			else
+				self.byTimetable[number] = self.byTimetable[number] or {circulation = circulation, index = j}
+			end
 		end
 	end
 end
 
 ---Returns what is wrong with the timetables, the circulations and the shunting programs, see `TimetableFile.check()`, and on the map: the final
----station of each timetable or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), no timetable leaves out a station
+---station of each timetable or an end of the scenery towards it is on the map (see `TrainWays.getTarget()`), with a way there through the map
+---(see `Circulations.checkMapWay()`), no timetable leaves out a station
 ---of the map its train passes (see `TimetableFile.findMissingStations()`), the start of each circulation is a track
 ---which exists, or an end of the scenery letting the trains in, with the track behind it, and the tracks of each task of a shunting program
 ---have shunting targets on one schematic.
@@ -161,6 +174,7 @@ function Circulations:check()
 			if not TrainWays.getTarget(Circulations.preview(number, data)) then
 				return Message("circulations.notOnMap", {train = number, station = tostring(data.stations[#data.stations].name)})
 			end
+			return Circulations.checkMapWay(number, data)
 		end,
 		checkStart = function(start, problem)
 			self:checkStart(start, problem)
@@ -202,6 +216,25 @@ function Circulations.getSceneryEnd(text)
 		return nil
 	end
 	return schematic, exitID
+end
+
+---Returns what is wrong with the way of the given timetable through the map, whose target is on it (see `TrainWays.getTarget()`): there is
+---none from its first station on the map (see `TrainWays.getMapPath()`), e.g. as an exit on the way has no track ID, so that its train would
+---stay there. Returns `nil` if there is a way, or no station of the timetable is on the map, so that where it comes in is not known.
+---@param number string The number of the timetable.
+---@param data table The timetable data.
+---@return Message?
+function Circulations.checkMapWay(number, data)
+	for i, station in ipairs(data.stations or {}) do
+		local schematic = _MapIndex:getSchematicForStation(station.name)
+		if schematic then
+			if not TrainWays.getMapPath(Circulations.preview(number, data), schematic, nil) then
+				return Message("circulations.noMapWay", {train = number, station = tostring(station.name)})
+			end
+			return nil
+		end
+	end
+	return nil
 end
 
 ---Returns the given timetable of the file as a timetable of CORE, not issued, for planning: e.g. its way (see `TrainWays.getTarget()`).
@@ -275,33 +308,183 @@ function Circulations:hasCars(timetableID)
 end
 
 ---Returns how the train of the given timetable is split once it has finished it: its locomotive goes on to another timetable than its cars,
----or one of them has none (see `LocoChange`). Returns the next timetable of the locomotive, if it has one (see `:getNext()`), with whether
----it has cars (see `:hasCars()`), the next timetable of the cars, if they have one, and the circulation of the locomotive. A locomotive
----which has come alone (`alone`), with no circulation of cars, is changed too when its next timetable has cars: it goes to them.
----Returns `nil` if the train is not split: it has no circulation of its locomotive, the two go on to the same timetable, or both end there,
----so that the whole train is parked (see `:getEnd()`), or a locomotive alone goes on alone.
+---or one of them has none (see `LocoChange`), or only some groups of the cars go on with the locomotive (`split`, see `TimetableFile.splitGroups()`).
+---Returns the next timetable of the locomotive, if it has one (see `:getNext()`), with whether it has cars (see `:hasCars()`), the next timetable
+---of the cars it leaves, if they have one, and the circulation of the locomotive. A locomotive which has come alone (`alone`), with no circulation
+---of cars, is changed too when its next timetable has cars: it goes to them. A split gives the names of the vehicles of the groups going on
+---with the locomotive, in lower case, or none if they are not known (see `TimetableFile.getGroupVehicles()`).
+---Returns `nil` if the train is not split: it has no circulation of its locomotive, all go on to the same timetable, or all end there,
+---so that the whole train is parked (see `:getEnd()`), a locomotive alone goes on alone, or the groups left behind would go on to different
+---timetables, which the check of the file tells (see `TimetableFile.checkGroups()`): the train then goes on whole.
 ---@param timetableID string The number of the timetable.
----@return {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?}?
+---@return CirculationExchange?
 function Circulations:getExchange(timetableID)
-	local cars = self.carsByTimetable[timetableID]
+	local places = self.carsByTimetable[timetableID]
 	local place = self.byTimetable[timetableID]
 	if not place or TimetableFile.getPart(place.circulation) ~= "locomotive" then
 		return nil
 	end
 	local next = self:getNext(timetableID)
-	if not cars then
+	if not places then
 		if not next or not self:hasCars(next.number) then
 			return nil
 		end
 		local locoNext = {number = next.number, data = next.data, start = next.start, cars = true}
 		return {next = locoNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier, alone = true}
 	end
-	local carsNext = cars.circulation.timetables[cars.index + 1]
-	if (next and next.number == carsNext) or (not next and not carsNext) then
+	local _, atEnd = TimetableFile.findSplits(self.timetables, timetableID, next and next.number, self:getGroups(timetableID))
+	local going, staying, carsNext = atEnd.going, atEnd.staying, atEnd.stayingNext
+	if #staying == 0 or atEnd.mixed or (not next and not carsNext) then
 		return nil
 	end
 	local locoNext = next and {number = next.number, data = next.data, start = next.start, cars = self:hasCars(next.number)} or nil
-	return {next = locoNext, carsNext = carsNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier}
+	local exchange = {next = locoNext, carsNext = carsNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier}
+	if #going > 0 then
+		exchange.split = {vehicles = Circulations.getVehicles(going)}
+	end
+	return exchange
+end
+
+---Returns the groups of cars of the given timetable, each with its next timetable, if it has one, see `TimetableFile.findSplits()`.
+---@private
+---@param timetableID string The number of the timetable.
+---@return {circulation: Circulation, next: string?}[]
+function Circulations:getGroups(timetableID)
+	local groups = {}
+	for i, place in ipairs(self.carsByTimetable[timetableID] or {}) do
+		table.insert(groups, {circulation = place.circulation, next = place.circulation.timetables[place.index + 1]})
+	end
+	return groups
+end
+
+---Returns the names of the vehicles of the given groups of cars, one after another, in lower case as the simulator gives them,
+---or `nil` if those of a group are not known (see `TimetableFile.getGroupVehicles()`).
+---@param groups Circulation[] The circulations of the groups.
+---@return string[]?
+function Circulations.getVehicles(groups)
+	local vehicles = {}
+	for i, circulation in ipairs(groups) do
+		local names = TimetableFile.getGroupVehicles(circulation)
+		if #names == 0 then
+			return nil
+		end
+		for j, name in ipairs(names) do
+			table.insert(vehicles, name:lower())
+		end
+	end
+	return vehicles
+end
+
+---Returns how the train of the given timetable leaves groups of its cars at the given station of it, on its way (see `TimetableFile.findSplits()`):
+---the names of the vehicles of the groups going on in the train, which the locomotive keeps (see `Circulations.getVehicles()`), or `nil`
+---if they are not known, and the next timetable of the groups left there. Returns `nil` if no group is left there, or the ones left
+---would go on to different timetables, which the check of the file tells: the train then goes on whole.
+---@param timetableID string The number of the timetable.
+---@param index integer The index of the station.
+---@return {vehicles: string[]?, carsNext: string}?
+function Circulations:getSplitOnTheWay(timetableID, index)
+	local place = self.byTimetable[timetableID]
+	if not place or TimetableFile.getPart(place.circulation) ~= "locomotive" then
+		return nil
+	end
+	local splits = TimetableFile.findSplits(self.timetables, timetableID, nil, self:getGroups(timetableID))
+	for i, split in ipairs(splits) do
+		if split.index == index and not split.mixed and split.stayingNext then
+			return {vehicles = #split.going > 0 and Circulations.getVehicles(split.going) or {}, carsNext = split.stayingNext}
+		end
+	end
+	return nil
+end
+
+---Returns the exit of the given schematic the train of the given timetable, standing on the given track, leaves through on its way out
+---of the scenery (see `TrainWays.getMapPath()`): the first exit of the way, or another one to the same schematic next to it which the train
+---can get to from there, either way, whether the tracks are occupied or not (e.g. by the train it has been left by, standing in front of it).
+---Returns `nil` if there is no such way.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param number string The number of the timetable.
+---@param data table The timetable data.
+---@return Tile?
+function Circulations.findExitFrom(schematic, trackID, number, data)
+	local path = TrainWays.getMapPath(Circulations.preview(number, data), schematic, nil)
+	local first = path and path[1] and path[1].exitOut and schematic.index:getExit(path[1].exitOut)
+	if not first then
+		return nil
+	end
+	local candidates = {first}
+	for i, exitID in ipairs(_Utils.tableGetSortedKeys(schematic.index.exits)) do
+		local tile = schematic.index:getExit(exitID)
+		if tile and tile ~= first and tile.warp ~= nil and tile.warp == first.warp then
+			table.insert(candidates, tile)
+		end
+	end
+	for i, tile in ipairs(candidates) do
+		if Circulations.findWayOut(schematic, trackID, tile) then
+			return tile
+		end
+	end
+	return nil
+end
+
+---Returns the track next to the given one a train standing there goes onto on its way to the given exit, whether the tracks are occupied or not:
+---from a semaphore of that track, never coming back to it. Returns `nil` if there is no such way.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param exitTile Tile The exit.
+---@return string?
+function Circulations.findWayOut(schematic, trackID, exitTile)
+	local track = schematic.index:getTrack(trackID)
+	for i, semaphoreID in ipairs(track and track.semaphoreIDs or {}) do
+		local semaphore = schematic.index:getSemaphore(semaphoreID)
+		local pathfinder = semaphore and Pathfinder(semaphore, exitTile)
+		if pathfinder then
+			pathfinder:setMode(PathMode.TRAIN)
+			pathfinder:setIgnoreOccupied(true)
+		end
+		local path = pathfinder and pathfinder:findPath()
+		-- The first track off it, and none of it after that.
+		local off, back = nil, false
+		for j, node in ipairs(path or {}) do
+			local id = node.tile.trackID
+			if id and id ~= trackID then
+				off = off or id
+			elseif id == trackID and off then
+				back = true
+			end
+		end
+		if off and not back then
+			return off
+		end
+		if path and not off then
+			-- The exit is on the track itself.
+			return trackID
+		end
+	end
+	return nil
+end
+
+---Returns whether a train can go from the given semaphore to the given exit, whether the tracks are occupied or not.
+---@param start Tile The semaphore.
+---@param exitTile Tile The exit.
+---@return boolean
+function Circulations.canReach(start, exitTile)
+	local pathfinder = Pathfinder(start, exitTile)
+	pathfinder:setMode(PathMode.TRAIN)
+	pathfinder:setIgnoreOccupied(true)
+	return pathfinder:findPath() ~= nil
+end
+
+---Returns whether the train of the given timetable, standing on the given track in front of the given semaphore, leaves the station through it:
+---its way out of the scenery (see `Circulations.findExitFrom()`) goes on from there, so that it does not go back the way it has come.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param start Tile The semaphore.
+---@param number string The number of the timetable.
+---@param data table The timetable data.
+---@return boolean
+function Circulations.leavesThrough(schematic, trackID, start, number, data)
+	local exitTile = Circulations.findExitFrom(schematic, trackID, number, data)
+	return exitTile ~= nil and Circulations.canReach(start, exitTile)
 end
 
 ---Returns the circulation of the other part of the trains (see `TimetableFile.PARTS`) which starts together with the given one, with the given
@@ -312,17 +495,22 @@ end
 ---@return Circulation?
 function Circulations:getStartPartner(circulation, number)
 	local part = TimetableFile.getPart(circulation)
-	local places = (part == "locomotive" and self.carsByTimetable) or (part == "cars" and self.byTimetable) or nil
-	local place = places and places[number]
-	local other = place and place.circulation
-	if not other or other == circulation or not TimetableFile.getPart(other) then
-		return nil
-	end
 	local track = _Utils.asTable(circulation.start).track
-	if not track or _Utils.asTable(other.start).track ~= track then
-		return nil
+	local candidates = {}
+	if part == "locomotive" then
+		for i, place in ipairs(self.carsByTimetable[number] or {}) do
+			table.insert(candidates, place)
+		end
+	elseif part == "cars" then
+		table.insert(candidates, self.byTimetable[number])
 	end
-	return other
+	for i, place in ipairs(candidates) do
+		local other = place.circulation
+		if other ~= circulation and TimetableFile.getPart(other) and track and _Utils.asTable(other.start).track == track then
+			return other
+		end
+	end
+	return nil
 end
 
 ---Notes that the cars of the given timetable wait on the given track for its locomotive, see `LocoChange`.
@@ -346,7 +534,9 @@ function Circulations:takeCars(timetableID)
 end
 
 ---Returns the timetable the given circulation starts with in the session: the first one not finished by now, and of them, for a train standing
----on a track, the first one starting at the station of that track (see `MapIndex:getStationForTrack()`). Returns `nil` if all are finished.
+---on a track, the first one starting at the station of that track (see `MapIndex:getStationForTrack()`), or, for a group of cars, the first one
+---it is left at that station on the way of (see `TimetableFile.findLeaveStation()`): it stands there in that train, which has not left yet.
+---Returns `nil` if all are finished.
 ---@private
 ---@param circulation Circulation The circulation.
 ---@param times CirculationTimes The times of its timetables.
@@ -354,12 +544,15 @@ end
 function Circulations:pickStart(circulation, times)
 	local now = _CurrentTime:getInt()
 	local station = circulation.start.track and _MapIndex:getStationForTrack(circulation.start.track)
+	local cars = TimetableFile.getPart(circulation) == "cars"
 	local first = nil
 	for i, number in ipairs(circulation.timetables) do
-		if times[i].arrival:getInt() > now then
+		if (times[i].departure or times[i].arrival):getInt() > now then
 			first = first or i
 			local data = self.timetables[number]
-			if not station or data.stations[1].name == station then
+			local nextNumber = circulation.timetables[i + 1]
+			local leave = cars and nextNumber and TimetableFile.findLeaveStation(data, self.timetables[nextNumber])
+			if not station or data.stations[1].name == station or (leave and data.stations[leave].name == station) then
 				return i
 			end
 		end

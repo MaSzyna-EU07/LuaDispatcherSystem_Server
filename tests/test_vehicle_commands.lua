@@ -11,7 +11,7 @@ _API = setmetatable({
 	writeSimFile = function(_, path) table.insert(written, path) end,
 }, {__index = function() return function() end end})
 -- No station is on a schematic, so no way through the map is looked for (see `ServerTimetable:markReversals()`).
-_MapIndex = {getSchematicForStation = function() return nil end}
+_MapIndex = {getSchematicForStation = function() return nil end, getStationForTrack = function() return nil end}
 _Com = T.noop()
 function _CreateLoopEvent() end
 function _CreateCallback() end

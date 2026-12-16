@@ -783,6 +783,27 @@ function TrainTracker:followCouplers(vehicle, fromEnd, seen)
 	return line, firstCouplings
 end
 
+---Returns the vehicles coupled to the given one, outwards from its front end and from its rear end, as the simulator tells the couplers
+---(see `API:canReadConsists()`), e.g. to tell where the cars of a train stand from its locomotive, also after its driver has dropped
+---the timetable name. Returns `nil` if the simulator does not tell the couplers.
+---@param vehicle TDynamicObject* The vehicle.
+---@return TDynamicObject*[]?, TDynamicObject*[]?
+function TrainTracker:getCoupledVehicles(vehicle)
+	if not _API:canReadConsists() then
+		return nil, nil
+	end
+	local seen = {[vehicle] = true}
+	local lines = {}
+	for i, fromEnd in ipairs({0, 1}) do
+		local line = {}
+		for j, entry in ipairs((self:followCouplers(vehicle, fromEnd, seen))) do
+			line[j] = entry.vehicle
+		end
+		lines[i] = line
+	end
+	return lines[1], lines[2]
+end
+
 ---Returns the vehicles of the given train in their order along it, as the simulator tells their couplers (see `API:canReadConsists()`):
 ---from the vehicle with the driver of the train through the couplings with the coupler (`COUPLER`) both ways. The consist starts at the front
 ---of the train in the direction it goes, if that is known (see `:orderByDirection()`), otherwise at the end of the train in front of

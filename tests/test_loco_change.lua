@@ -2,7 +2,7 @@
 -- goes on to another timetable than its cars (`Circulations:getExchange()`), and the moves of the locomotives (`LocoChange`): the old one
 -- leaves the cars for a locomotive track, the new one comes to them and couples. The station of the parking (`test_parking.lua`).
 local T = dofile("tests/helper.lua")
----@diagnostic disable: invisible, param-type-mismatch, undefined-field, inject-field
+---@diagnostic disable: invisible, param-type-mismatch, undefined-field, inject-field, assign-type-mismatch
 require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
@@ -29,6 +29,7 @@ _MapIndex = require("lua.core.MapIndex")()
 -- The driver takes the name of each timetable given, as in the simulator.
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local LocoChange = require("lua.Shunting.LocoChange")
+local Circulations = require("lua.Traffic.Circulations")
 local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 ---@diagnostic disable-next-line: duplicate-set-field
@@ -107,9 +108,23 @@ local function fileData()
 	}
 end
 
-local function setUp()
+---Sets the station up, with the train A on T1. With other tiles given, they are added to the ones of the station (`false` removes one),
+---and all of them are moved one row down, so that the given ones may be in the row 0.
+---@param extra table<string, table|false>?
+local function setUp(extra)
 	_Obj = Objects()
-	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
+	local all, h = tiles, 2
+	if extra then
+		all, h = {}, 3
+		local merged = {}
+		for key, tile in pairs(tiles) do merged[key] = tile end
+		for key, tile in pairs(extra) do merged[key] = tile or nil end
+		for key, tile in pairs(merged) do
+			local x, y = key:match("^(%d+),(%d+)$")
+			all[x .. "," .. (tonumber(y) + 1)] = tile
+		end
+	end
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = h, tiles = all})
 	_MapIndex:generate(_Obj:getSchematics())
 	_Obj.circulations:setData(fileData())
 	loco.timetable, loco2.timetable, car1.timetable, car2.timetable = "A", nil, nil, nil
@@ -217,8 +232,16 @@ T.test("the new locomotive comes to the cars before the departure, couples, and 
 	commands = {}
 	wait(5)
 	assert(#commands == 0, "too early")
+	-- The train A still stands with the cars, e.g. having left them there: the locomotive comes only once it has left.
+	local write, said = _Log.write, nil
+	rawset(_Log, "write", function(text) said = text end)
 	_CurrentTime = comeAt
 	wait(1)
+	assert(change.state == "waiting" and #commands == 0, change.state)
+	assert(tostring(said):find("wait till A leaves the track", 1, true), tostring(said))
+	rawset(_Log, "write", write)
+	track("T1"):removeVehicle(loco)
+	wait(LocoChange.RETRY_DELAY + 1)
 	assert(change.state == "coming" and commands[1] == "loco2:Change_direction 0 0", change.state .. " " .. table.concat(commands, ",") .. " " .. tostring(change.problem))
 	commands = {}
 	assert(waitForSignal("S_A", 300), "the move to the cars")
@@ -295,6 +318,129 @@ T.test("a locomotive whose next timetable leaves from its track the way it faces
 	assert(change.state == "done" and loco.timetable == "X", change.state)
 	assert(table.concat(commands, ",") == "loco:timetable X 0", table.concat(commands, ","))
 	assert(_Obj:getParking("X") == nil)
+end)
+
+T.test("the new locomotive waits while it cannot come to the cars through the end their next timetable leaves through, not coupling at the other end", function()
+	-- B leaves to the east, past TX, but the locomotive L2 stands on TA, west of the cars: it could only couple at their west end.
+	local before = tiles["15,2"]
+	tiles["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	setUp()
+	tiles["15,2"] = before
+	local schematic = _Obj:assertGetSchematic("ST")
+	local data = fileData()
+	assert(LocoChange.findLeavingEnd(schematic, "T1", "B", data.timetables.B) == "TW2", tostring(LocoChange.findLeavingEnd(schematic, "T1", "B", data.timetables.B)))
+	_Obj.circulations:setCarsWaiting("B", "T1")
+	track("T1"):removeVehicle(loco)
+	loco2.timetable = "loco2"
+	enter("TW1", loco2)
+	enter("TA", loco2)
+	free("TW1")
+	local next = {number = "B", data = data.timetables.B, start = Time.hm(10, 45), cars = true}
+	assert(_Obj:startLocoWaiting(track("TA"), loco2, "L2", next, nil))
+	local change = assert(_Obj.locoChanges.loco2)
+	commands, notifications = {}, {}
+	_CurrentTime = assert(change.comeAt)
+	wait(1)
+	assert(change.state == "waiting" and #commands == 0, change.state .. " " .. table.concat(commands, ","))
+	assert(notifications[#notifications]:find("through the end the train leaves through (TW2): the locomotive waits", 1, true), tostring(notifications[#notifications]))
+	-- Tried again, told once.
+	local told = #notifications
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "waiting" and #notifications == told and #commands == 0)
+end)
+
+T.test("a timetable without a way through the map to its final station is told by the check of the file", function()
+	local before = tiles["15,2"]
+	-- The end of the scenery towards Start, east of TX, with a way to it.
+	tiles["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	setUp()
+	assert(Circulations.checkMapWay("B", fileData().timetables.B) == nil)
+	-- Without the track ID of the end: no way to it.
+	tiles["15,2"] = {id = "arrow3", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	setUp()
+	tiles["15,2"] = before
+	local problem = Circulations.checkMapWay("B", fileData().timetables.B)
+	assert(problem and tostring(problem):find("Timetable B: there is no way through the map from Station", 1, true), tostring(problem))
+	local texts = {}
+	for i, message in ipairs(_Obj.circulations:check()) do
+		texts[i] = tostring(message)
+	end
+	assert(table.concat(texts, "|"):find("Timetable B: there is no way", 1, true), table.concat(texts, "|"))
+end)
+
+T.test("the new locomotive comes from a dead-end track to the far end of the cars through two tracks it changes its direction on", function()
+	-- The dead-end track D is left to the west only, by the switch W4 of the track T2 by T1, to TA: from there through T2 to TX, from which
+	-- it comes to the east end of the cars, the one B leaves through.
+	--   y=0:                           /TW4 <S_D  D  D*
+	--   y=1:                 /T2   T2  W4  T2b  T2b\
+	--   y=2:  TA  TA*  >    W1    <   T1  T1*  T1  T1   >    W2    <   TX  TX*  E
+	setUp({
+		["5,1"] = {id = "curve6", trackID = "T2"},
+		["6,1"] = {id = "track-", trackID = "T2"},
+		["7,1"] = {id = "switchL7", trackID = "TW4", switchID = "W4"},
+		["8,1"] = {id = "track-", trackID = "T2b"},
+		["9,1"] = {id = "track-", trackID = "T2b"},
+		["10,1"] = {id = "curve7", trackID = "T2b"},
+		["8,0"] = {id = "curve6", trackID = "TW4"},
+		["9,0"] = {id = "semaphore7", trackID = "TW4", semaphoreID = "S_D", semaphoreAllowShunt = true},
+		["10,0"] = {id = "track-", trackID = "D"},
+		["11,0"] = {id = "track-", trackID = "D", shuntTarget = true},
+		["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true},
+	})
+	local data = fileData()
+	_Obj.circulations:setCarsWaiting("B", "T1")
+	track("T1"):removeVehicle(loco)
+	-- The locomotive L2 stands on D, having come there from the west: it faces the end of the track.
+	loco2.timetable = "loco2"
+	enter("TW4", loco2)
+	enter("D", loco2)
+	free("TW4")
+	local next = {number = "B", data = data.timetables.B, start = Time.hm(10, 45), cars = true}
+	assert(_Obj:startLocoWaiting(track("D"), loco2, "L2", next, nil))
+	local change = assert(_Obj.locoChanges.loco2)
+	commands = {}
+	_CurrentTime = assert(change.comeAt)
+	wait(1)
+	assert(change.state == "coming" and commands[1] == "loco2:Change_direction 0 0", change.state .. " " .. table.concat(commands, ",") .. " " .. tostring(notifications[#notifications]))
+	local turn = assert(change.afterTurn).turn
+	assert(change.current.start == "S_D" and change.current.target == "TA" and turn.start == "S_A" and turn.next.via == "TX" and turn.next.start == "S_X", tostring(change.current.target))
+	-- To TA: the direction changed only once it has stood there, not while it still goes on past the semaphore at the entrance.
+	assert(waitForSignal("S_D", 300), "the move to TA")
+	commands = {}
+	for i, id in ipairs({"TW4", "T2", "TW1", "TA"}) do
+		enter(id, loco2)
+	end
+	for i, id in ipairs({"D", "TW4", "T2", "TW1"}) do
+		free(id)
+	end
+	local standing = false
+	rawset(_API, "canReadVelocity", function() return true end)
+	rawset(_API, "vehicleIsStanding", function() return standing end)
+	wait(10)
+	assert(#commands == 0 and change.current.target == "TA", "still going: " .. table.concat(commands, ","))
+	standing = true
+	wait(ShuntingJob.TURN_STAND_TIME)
+	assert(#commands == 0, "not stood long enough: " .. table.concat(commands, ","))
+	wait(1)
+	rawset(_API, "canReadVelocity", nil)
+	rawset(_API, "vehicleIsStanding", nil)
+	assert(commands[1] == "loco2:Change_direction 0 0" and change.current.start == "S_A" and change.current.target == "TX", table.concat(commands, ","))
+	-- To TX.
+	assert(waitForSignal("S_A", 300), "the move to TX")
+	commands = {}
+	for i, id in ipairs({"TW1", "T2", "TW4", "T2b", "TW2", "TX"}) do
+		enter(id, loco2)
+	end
+	for i, id in ipairs({"TA", "TW1", "T2", "TW4", "T2b", "TW2"}) do
+		free(id)
+	end
+	wait(1)
+	assert(commands[1] == "loco2:Change_direction 0 0" and change.current.start == "S_X" and change.current.target == "T1", table.concat(commands, ","))
+	assert(change.afterTurn == nil)
+	-- To the cars: told to couple only now.
+	commands = {}
+	assert(waitForSignal("S_X", 300), "the move to the cars")
+	assert(table.concat(commands, ",") == "loco2:Shunt -3 -3", table.concat(commands, ","))
 end)
 
 T.test("a locomotive which has come alone, and whose next timetable has cars, goes to a locomotive track and waits there for them", function()
@@ -410,6 +556,118 @@ T.test("a locomotive and cars starting together on one track are one trainset: t
 	local problems = TimetableFile.check(data)
 	assert(#problems == 1 and tostring(problems[1]) == tostring(Message("circulations.problem", {circulation = "C2",
 		problem = Message("circulations.twoTrainsetsTogether", {other = "L2"})})), tostring(problems[1]))
+end)
+
+---The file of a train A split at the station: its locomotive L1 goes on as X with the group G1 (car1, next to it), and the group G2 (car2)
+---waits for B, which L2 takes. L1 is not parked during its layover.
+local function splitData()
+	local data = fileData()
+	data.circulations = {
+		{id = "L1", part = "locomotive", parking = 0, start = {track = "TA"}, timetables = {"A", "X"}},
+		{id = "L2", part = "locomotive", start = {track = "TA"}, timetables = {"B"}},
+		{id = "G1", part = "cars", vehicles = {"car1"}, start = {track = "T1"}, timetables = {"A", "X"}},
+		{id = "G2", part = "cars", vehicles = {"car2"}, start = {track = "T1"}, timetables = {"A", "B"}},
+	}
+	return data
+end
+
+---Makes the simulator tell the couplers of the given vehicles, coupled one after another, each by its rear end to the front end of the next one,
+---as the train stands on T1 with the locomotive at its east end. Undone by `uncoupleAll()`.
+---@param ... table[] The lines of vehicles coupled.
+local function couple(...)
+	local places = {}
+	for i, line in ipairs({...}) do
+		for j, vehicle in ipairs(line) do
+			places[vehicle] = {line = line, index = j}
+		end
+	end
+	_API.canReadConsists = function() return true end
+	_API.vehicleGetCoupler = function(_, vehicle, vehicleEnd)
+		local place = places[vehicle]
+		local other = place and place.line[place.index + (vehicleEnd == 1 and 1 or -1)]
+		if other then
+			return other, vehicleEnd == 1 and 0 or 1, 1
+		end
+		return nil
+	end
+end
+
+local function uncoupleAll()
+	_API.canReadConsists = nil
+	_API.vehicleGetCoupler = nil
+end
+
+---Sets up the train A on T1, split as `splitData()` gives, with the end of the scenery east of TX, towards Start, unless told otherwise.
+---Returns the finished timetable A and how the train is split.
+local function setUpSplit(noEnd)
+	local before = tiles["15,2"]
+	if not noEnd then
+		tiles["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	end
+	setUp()
+	tiles["15,2"] = before
+	_Obj.circulations:setData(splitData())
+	-- The timetable known as the train has come, its front where it has been seen.
+	local head = assert(_Obj.trainTracker:getHead("A"))
+	local timetable = _Obj:addTimetable("A", splitData().timetables.A, "09:40")
+	_Obj.trainTracker:setHead("A", track("T1"), head.from)
+	timetable.stationTrackID = "T1"
+	_Obj.returnTimetables.trains[timetable] = {driver = loco, canReverse = false, canLead = true}
+	return timetable, assert(_Obj.circulations:getExchange("A"))
+end
+
+T.test("a train whose locomotive goes on with some groups of its cars only is split: the groups next to it go on, the others wait for their locomotive", function()
+	local timetable, exchange = setUpSplit()
+	assert(exchange.split and table.concat(exchange.split.vehicles, ",") == "car1" and exchange.carsNext == "B" and exchange.next.number == "X")
+	-- All groups going on with the locomotive: not split.
+	local data = splitData()
+	data.circulations[4].timetables = {"A", "X"}
+	data.circulations[2].timetables = {}
+	_Obj.circulations:setData(data)
+	assert(_Obj.circulations:getExchange("A") == nil)
+	_Obj.circulations:setData(splitData())
+	couple({loco, car1, car2})
+	local returns = _Obj.returnTimetables
+	commands, notifications = {}, {}
+	local done, delay = returns:splitCars(timetable, exchange)
+	assert(not done and delay == 1 and table.concat(commands, ",") == "loco:Shunt 1 0", table.concat(commands, ","))
+	-- Not split yet: asked again.
+	done = returns:splitCars(timetable, exchange)
+	assert(not done and #commands == 1)
+	couple({loco, car1}, {car2})
+	commands = {}
+	done = returns:splitCars(timetable, exchange)
+	assert(done and table.concat(commands, ",") == "loco:timetable X 0", table.concat(commands, ","))
+	assert(_Obj.circulations:getWaitingCars("B") == "T1", "car2 waits for B")
+	assert(notifications[1] == "Splitting A on T1: the locomotive keeps 1 cars and uncouples the rest of the train", tostring(notifications[1]))
+	assert(notifications[2] == "Splitting A on T1: split: the other cars wait on T1 for the locomotive of B", tostring(notifications[2]))
+	uncoupleAll()
+end)
+
+T.test("a train whose groups going on do not stand next to the locomotive, or whose next timetable leaves the other way, goes on whole", function()
+	local timetable, exchange = setUpSplit()
+	couple({loco, car2, car1})
+	commands, notifications = {}, {}
+	local done = _Obj.returnTimetables:splitCars(timetable, exchange)
+	assert(done and table.concat(commands, ",") == "loco:timetable X 0", table.concat(commands, ","))
+	assert(notifications[1] == "Splitting A on T1 is not possible: not only the groups going on (car1) stand next to the locomotive, but car2; the train goes on whole",
+		tostring(notifications[1]))
+	assert(_Obj.circulations:getWaitingCars("B") == nil)
+	-- No end of the scenery to the east: X leaves to the west, behind the cars.
+	timetable, exchange = setUpSplit(true)
+	couple({loco, car1, car2})
+	commands, notifications = {}, {}
+	assert(_Obj.returnTimetables:splitCars(timetable, exchange))
+	assert(notifications[1]:find("the next timetable X leaves the other way", 1, true), tostring(notifications[1]))
+	-- A train which does not split in time goes on whole.
+	timetable, exchange = setUpSplit()
+	couple({loco, car1, car2})
+	commands, notifications = {}, {}
+	assert(not _Obj.returnTimetables:splitCars(timetable, exchange))
+	_Ticks = _Ticks + ReturnTimetables.SPLIT_TIMEOUT
+	assert(_Obj.returnTimetables:splitCars(timetable, exchange))
+	assert(notifications[2]:find("the train has not split within 60 s", 1, true), tostring(notifications[2]))
+	uncoupleAll()
 end)
 
 T.finish()

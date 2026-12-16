@@ -13,6 +13,10 @@ local Class = require("lua.core.class")
 ---
 ---It has the methods of `OwnShuntingTask` the shunting of the train uses. The number of the cars is told by the consist of the train
 ---(see `API:canReadConsists()`); without it, only all the cars can be left.
+---
+---The split of a train leaving groups of its cars on its way (`split`, see `TrainShunting.getActions()`) keeps the cars of the groups going on,
+---found by their names (see `Circulations:getSplitOnTheWay()`): they must stand next to the locomotive, which leads the train. The cars left
+---wait there for the locomotive of their next timetable then (see `Circulations:setCarsWaiting()`).
 ---@class LeaveCarsTask : Class
 ---@overload fun(trackID: string, timetableID: string, action: TrainShuntingAction): LeaveCarsTask
 local LeaveCarsTask = Class:derive("LeaveCarsTask")
@@ -47,6 +51,9 @@ function LeaveCarsTask:new(trackID, timetableID, action)
 	self.keptLength = nil
 	---How many cars the locomotive keeps, and how many it leaves.
 	self.kept, self.left = 0, 0
+	---The split of the train, if it is one.
+	---@type {vehicles: string[]?, carsNext: string}?
+	self.split = action.split
 	self.waitingSince, self.cutAt = 0, nil
 end
 
@@ -122,12 +129,82 @@ function LeaveCarsTask:update()
 	elseif self.state == "standing" and _Ticks >= assert(self.cutAt) + STAND_DELAY then
 		_Obj.trainTracker:findDirectionByCab(self.timetableID)
 		self.state, self.succeeded = "done", true
+		local split = self.split
+		if split and self.left > 0 then
+			_Obj.circulations:setCarsWaiting(split.carsNext, self.trackID)
+			local text = Message("split.done", {track = self.trackID, next = split.carsNext})
+			_Com:notify(Message("split.message", {train = self.timetableID, track = self.trackID, text = text}), NotificationColor.GREEN)
+		end
 	end
+end
+
+---Returns how many cars the locomotive keeps when the train is split (see `split`): the ones of the groups going on, standing next to it,
+---or `nil` and why it cannot be split. Returns also how many vehicles the locomotive has, and the consist has.
+---@private
+---@return integer?, Message|integer, integer?
+function LeaveCarsTask:findSplitKept()
+	local split = assert(self.split)
+	if not split.vehicles then
+		return nil, Message("split.unknownVehicles")
+	end
+	local tracker = _Obj.trainTracker
+	local consist = tracker:getConsist(self.timetableID)
+	if not consist or #consist == 0 then
+		return nil, Message("split.noConsist")
+	end
+	-- From the locomotive on.
+	local vehicles = {}
+	if _API:trainGetName(consist[1].vehicle) == self.timetableID then
+		for i, entry in ipairs(consist) do
+			vehicles[i] = entry.vehicle
+		end
+	elseif _API:trainGetName(consist[#consist].vehicle) == self.timetableID then
+		for i, entry in ipairs(consist) do
+			vehicles[#consist + 1 - i] = entry.vehicle
+		end
+	else
+		return nil, Message("split.locoNotAtEnd")
+	end
+	if tracker:canLead(self.timetableID) == false then
+		return nil, Message("split.locoPushes")
+	end
+	local locomotive = OwnShuntingTask.countLocomotiveOf(self.timetableID) or 1
+	local going, found, wrong = {}, {}, #vehicles - locomotive < #split.vehicles
+	for i, name in ipairs(split.vehicles) do
+		going[name] = true
+	end
+	for i = locomotive + 1, math.min(locomotive + #split.vehicles, #vehicles) do
+		local name = (_API:vehicleGetSceneryName(vehicles[i]) or "?"):lower()
+		table.insert(found, name)
+		wrong = wrong or not going[name]
+	end
+	if wrong then
+		return nil, Message("split.notNextToLoco", {vehicles = table.concat(split.vehicles, ", "), found = table.concat(found, ", ")})
+	end
+	return #split.vehicles, locomotive, #vehicles
 end
 
 ---Counts the cars of the train, and tells the driver to uncouple the ones left. A train without cars has nothing to leave: the action is done.
 ---@private
 function LeaveCarsTask:start()
+	if self.split then
+		local kept, locomotive, length = self:findSplitKept()
+		if not kept then
+			self:fail(locomotive --[[@as Message]])
+			return
+		end
+		assert(type(locomotive) == "number" and length)
+		self.kept, self.left, self.keptLength = kept, length - locomotive - kept, locomotive + kept
+		if self.left == 0 then
+			self:say(Message("trainShunting.noCars"))
+			self.state, self.succeeded = "done", true
+			return
+		end
+		if self:send("Shunt", self.kept, 0) then
+			self.touched, self.state, self.waitingSince = true, "cutting", _Ticks
+		end
+		return
+	end
 	local locomotive, _, length = OwnShuntingTask.countLocomotiveOf(self.timetableID)
 	if locomotive and length then
 		local cars = length - locomotive

@@ -21,6 +21,11 @@ local ShuntingJob = Class:derive("ShuntingJob")
 ---How many seconds to wait before setting the route of a move: so that the driver has uncoupled the locomotive, taken a new timetable,
 ---or changed the cab.
 ShuntingJob.ROUTE_DELAY = 20
+---How many seconds the train must have stood on a track it changes its direction on before its driver is told to change it (see
+---`TrainTracker:hasStood()`): the move counts as done as soon as the train has left the tracks before, still going, and the driver told
+---to change the direction then stops with the semaphore at the entrance of that track behind the new front, so that it does not see it and
+---goes back the way it has come.
+ShuntingJob.TURN_STAND_TIME = 5
 ---The key of the message telling that a command has not been sent to the driver, with `command` and `problem`.
 ShuntingJob.CANNOT_SEND = "runAround.cannotSend"
 ---The key of the message telling that the train has not set off on a move whose route has been set, with `target` and `seconds`,
@@ -64,7 +69,9 @@ ShuntingJob.WAY_SPEED = 20
 
 ---A way of a train through a track it changes its direction on (see `ShuntingJob.findReversal()`): that track, and the semaphore it goes on
 ---from there.
----@alias ShuntingTurn {via: string, start: string}
+---A track the train changes its direction on, and the semaphore it goes on from there; and the next such track on the way, if it changes
+---its direction twice (see `ShuntingJob.findTwoReversals()`).
+---@alias ShuntingTurn {via: string, start: string, next: ShuntingTurn?}
 
 ---How many tiles the way through a switch zone can have at most, see `ShuntingJob.getZoneExits()`.
 local ZONE_LIMIT = 200
@@ -246,6 +253,38 @@ function ShuntingJob.findReversal(schematic, start, onTrack, trackID, holder, ho
 			local path = not turn.ahead and ShuntingJob.findPath(turn.tile, target, true)
 			if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
 				return {via = via, start = assert(turn.tile.semaphoreID)}
+			end
+		end
+	end
+	return nil
+end
+
+---Returns the way of a train from the given semaphore to the given track through two tracks it changes its direction on, as it can go there
+---neither straight nor through one (see `ShuntingJob.findReversal()`), e.g. from a dead-end track to the far end of the given one:
+---the first of them with the semaphore it goes on from, and the second one as `next`, or `nil` if there is none. The first one is chosen
+---as the one of `ShuntingJob.findReversal()`, and the way on from there as that function finds it, with the given track to go through.
+---@param schematic Schematic The schematic.
+---@param start Tile The semaphore the train starts from.
+---@param onTrack string The track it stands on.
+---@param trackID string The track it goes to.
+---@param holder TrackHoldHolder Who the tracks are held for by the train, see `TrackHolds`.
+---@param holderID string The ID of the train, as the holder of the tracks.
+---@param through string? The track the way to the given one goes through, if any.
+---@param length number? The length of the train, in meters, if known.
+---@return ShuntingTurn?
+function ShuntingJob.findTwoReversals(schematic, start, onTrack, trackID, holder, holderID, through, length)
+	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
+		local viaTrack = _Obj:getTrack(via)
+		local viaLength = _MapIndex:getTrackLength(via)
+		local arrival = nil
+		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
+			local _, found = ShuntingJob.findMove(schematic, start, via, false)
+			arrival = found
+		end
+		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
+			local next = not turn.ahead and ShuntingJob.findReversal(schematic, turn.tile, via, trackID, holder, holderID, through, true, length)
+			if next and next.via ~= onTrack then
+				return {via = via, start = assert(turn.tile.semaphoreID), next = next}
 			end
 		end
 	end
@@ -583,15 +622,31 @@ function ShuntingJob:startMove(start, target, turn)
 	end
 end
 
+---Returns whether the given train, having arrived by the given move on a track it changes its direction on, has stood there for
+---`TURN_STAND_TIME`, so that its driver may be told to change the direction.
+---@protected
+---@param move ShuntingMove The move.
+---@param trainID string The timetable ID of the train.
+---@return boolean
+function ShuntingJob:hasStoodToTurn(move, trainID)
+	return _Obj.trainTracker:hasStood(trainID, move.target, ShuntingJob.TURN_STAND_TIME)
+end
+
 ---Starts the rest of the move of `:startMove()` from the track the train has changed its direction on, its route allowed after the given
----number of seconds, e.g. the time of the cab change.
+---number of seconds, e.g. the time of the cab change: to the next track it changes its direction on, if any, or else to the target.
 ---@protected
 ---@param delay integer The seconds.
 function ShuntingJob:startMoveOn(delay)
 	local afterTurn = assert(self.afterTurn)
-	self.afterTurn = nil
 	self.turned = true
-	self.current = ShuntingJob.newMove(afterTurn.turn.start, afterTurn.target)
+	local next = afterTurn.turn.next
+	if next then
+		self.afterTurn = {turn = next, target = afterTurn.target}
+		self.current = ShuntingJob.newMove(afterTurn.turn.start, next.via)
+	else
+		self.afterTurn = nil
+		self.current = ShuntingJob.newMove(afterTurn.turn.start, afterTurn.target)
+	end
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + delay
 end
 

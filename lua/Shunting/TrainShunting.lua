@@ -31,7 +31,9 @@ local STAND_TIME = 10
 ---How often an action which has not started is tried again, in seconds.
 TrainShunting.RETRY = 30
 
----Returns the actions of the shunting at the given station of the given timetable, or `nil` if there are none.
+---Returns the actions of the shunting at the given station of the given timetable, or `nil` if there are none: the ones of the station,
+---and then the one leaving the groups of cars which go on to another timetable from there (`split`, see `Circulations:getSplitOnTheWay()`),
+---all the cars but the ones of the groups going on in the train, which the locomotive keeps.
 ---@param timetable Timetable The timetable.
 ---@param index integer The index of the station.
 ---@return TrainShuntingAction[]?
@@ -39,10 +41,18 @@ function TrainShunting.getActions(timetable, index)
 	local data = (timetable --[[@as ServerTimetable]]).data
 	local station = data and type(data.stations) == "table" and data.stations[index] or nil
 	local actions = station and station.shunting
-	if type(actions) ~= "table" or #actions == 0 then
+	local list = {}
+	for i, action in ipairs(type(actions) == "table" and actions or {}) do
+		table.insert(list, action)
+	end
+	local split = _Obj.circulations and _Obj.circulations:getSplitOnTheWay(timetable.id, index)
+	if split then
+		table.insert(list, {leave = true, split = split})
+	end
+	if #list == 0 then
 		return nil
 	end
-	return actions
+	return list
 end
 
 ---Returns the track the given train stands on at the current station of its timetable, whose shunting has not been done yet, or `nil`
@@ -175,6 +185,11 @@ end
 function TrainShunting:getActionMessage()
 	local action = self.actions[self.action]
 	local values = {action = self.action, actions = #self.actions, count = action.drop or action.count, to = action.to, from = action.pickup}
+	local split = action.split
+	if split then
+		local vehicles = split.vehicles and table.concat(split.vehicles, ", ") or "?"
+		return Message(vehicles == "" and "trainShunting.splitNone" or "trainShunting.split", {vehicles = vehicles, next = split.carsNext})
+	end
 	if action.leave then
 		values.count, values.track = action.leave, self.trackID
 		return Message(action.leave == true and "trainShunting.leaveAll" or "trainShunting.leave", values)
@@ -282,12 +297,24 @@ function TrainShunting:updateTask()
 end
 
 ---Handles the current action which has not been done for the given reason. If the locomotive has not been uncoupled from its train yet,
----it is tried again after `RETRY` seconds, and the client is told only the first time; otherwise the shunting waits for the dispatcher
----to finish it by hand and skip it (see `:skip()`).
+---it is tried again after `RETRY` seconds, and the client is told only the first time, but the split of the train (see `TrainShunting.getActions()`)
+---is given up, the client told in red, and the train goes on whole; otherwise the shunting waits for the dispatcher to finish it by hand
+---and skip it (see `:skip()`).
 ---@private
 ---@param problem Message Why.
 ---@param touched boolean Whether the locomotive has been uncoupled from its train.
 function TrainShunting:onFailed(problem, touched)
+	if not touched and self.actions[self.action].split then
+		_Com:notify(Message("split.notPossible", {train = self.timetableID, track = self.trackID, problem = problem}), NotificationColor.RED)
+		if self.action < #self.actions then
+			self.action = self.action + 1
+			self.told = false
+			self:startAction()
+		else
+			self.state = "done"
+		end
+		return
+	end
 	if touched then
 		self.state = "stuck"
 		self:say(Message("trainShunting.stuck", {problem = problem}), NotificationColor.RED)
