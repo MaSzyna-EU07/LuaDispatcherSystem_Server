@@ -415,11 +415,13 @@ end
 function TrainTracker:forgetUncoupled(timetableID, line)
 	local consist = self.consists[timetableID] or {}
 	for i, vehicle in ipairs(getSortedVehicles(consist)) do
-		for j, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
-			local track = _Obj:getTrack(entry.track)
-			if track and track.vehicles[vehicle] and not line[entry.track] then
-				consist[vehicle] = nil
-				break
+		if self.vehicleTracks[vehicle] then
+			for j, entry in ipairs(self.vehicleTracks[vehicle]) do
+				local track = _Obj:getTrack(entry.track)
+				if track and track.vehicles[vehicle] and not line[entry.track] then
+					consist[vehicle] = nil
+					break
+				end
 			end
 		end
 	end
@@ -439,9 +441,11 @@ function TrainTracker:isFreedSincePassed(vehicles, trackID)
 	end
 	local entered = nil
 	for i, vehicle in ipairs(vehicles) do
-		for j, entry in ipairs(self.vehicleTracks[vehicle] or {}) do
-			if entry.track == trackID and (not entered or entry.change > entered) then
-				entered = entry.change
+		if self.vehicleTracks[vehicle] then
+			for j, entry in ipairs(self.vehicleTracks[vehicle]) do
+				if entry.track == trackID and (not entered or entry.change > entered) then
+					entered = entry.change
+				end
 			end
 		end
 	end
@@ -732,9 +736,11 @@ function TrainTracker:findDriverVehicle(timetableID)
 	if not (track and self:isTrainOnTrack(timetableID, track)) then
 		track = self:findCountedTrack(timetableID)
 	end
-	for i, vehicle in ipairs(track and track:getVehicles() or {}) do
-		if _API:trainGetName(vehicle) == timetableID then
-			return vehicle
+	if track then
+		for i, vehicle in ipairs(track:getVehicles()) do
+			if _API:trainGetName(vehicle) == timetableID then
+				return vehicle
+			end
 		end
 	end
 end
@@ -747,12 +753,14 @@ function TrainTracker:findNamelessDriver(timetableID)
 	local found = nil
 	for i, trackID in ipairs(self:getTracks(timetableID)) do
 		local track = _Obj:getTrack(trackID)
-		for j, vehicle in ipairs(track and track:getVehicles() or {}) do
-			if _API:trainGetName(vehicle) and vehicle ~= found then
-				if found then
-					return nil
+		if track then
+			for j, vehicle in ipairs(track:getVehicles()) do
+				if _API:trainGetName(vehicle) and vehicle ~= found then
+					if found then
+						return nil
+					end
+					found = vehicle
 				end
-				found = vehicle
 			end
 		end
 	end
@@ -1401,9 +1409,11 @@ function TrainTracker:hasStood(timetableID, trackID, seconds)
 	end
 	local track = trackID and _Obj:getTrack(trackID)
 	local driver = nil
-	for i, vehicle in ipairs(track and track:getVehicles() or {}) do
-		if not driver and _API:trainGetName(vehicle) == timetableID then
-			driver = vehicle
+	if track then
+		for i, vehicle in ipairs(track:getVehicles()) do
+			if not driver and _API:trainGetName(vehicle) == timetableID then
+				driver = vehicle
+			end
 		end
 	end
 	driver = driver or self:findDriverVehicle(timetableID) or self:findNamelessDriver(timetableID)

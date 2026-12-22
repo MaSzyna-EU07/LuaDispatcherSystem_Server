@@ -192,9 +192,11 @@ function Parking.isWayPossible(schematic, electrified, trackID, head, targetTrac
 		if not (length and viaLength and length > viaLength) then
 			for j, start in ipairs(starts) do
 				local _, arrival = ShuntingJob.findMove(schematic, electrified, start.tile, via, true)
-				for k, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-					if not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true) then
-						return true
+				if arrival then
+					for k, turn in ipairs(ShuntingJob.getStarts(schematic, via, arrival)) do
+						if not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true) then
+							return true
+						end
 					end
 				end
 			end

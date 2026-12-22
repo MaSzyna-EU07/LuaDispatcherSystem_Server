@@ -627,10 +627,12 @@ function DispatcherTrain:canGoOnForward(fromTile, tile, toTile)
 	-- The tracks of the route in their order, up to the one before the track of the tile: the track it comes from if it is the first one.
 	local prevID, reached = fromTile.trackID, false
 	local route = self.schematic:pathfind(fromTile.trackID, tile.trackID, PathMode.TRAIN, true)
-	for i, trackID in ipairs(route and route:getTrackList() or {}) do
-		reached = reached or trackID == tile.trackID
-		if not reached then
-			prevID = trackID
+	if route then
+		for i, trackID in ipairs(route:getTrackList()) do
+			reached = reached or trackID == tile.trackID
+			if not reached then
+				prevID = trackID
+			end
 		end
 	end
 	local boundary = prevID and self.schematic.index:getBoundary(prevID, tile.trackID)
@@ -1982,9 +1984,11 @@ function DispatcherTrain:followArrivalOnOtherTrack()
 	end
 	local station = self.schematic.index.stations[step.entry.name]
 	local tile = nil
-	for i, trackName in ipairs(_Utils.tableGetSortedKeys(station and station.tracks or {})) do
-		if station.tracks[trackName].trackID == head.track then
-			tile = station.tracks[trackName]
+	if station then
+		for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
+			if station.tracks[trackName].trackID == head.track then
+				tile = station.tracks[trackName]
+			end
 		end
 	end
 	local track = step.tile:getTrack()

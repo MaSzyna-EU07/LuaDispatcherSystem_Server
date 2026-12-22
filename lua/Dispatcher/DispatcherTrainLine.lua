@@ -145,9 +145,11 @@ end
 ---@return MapPathNode?
 function DispatcherTrain:getNextStationNode(exitTile)
 	local path = TrainWays.getMapPathPast(self.timetable, exitTile)
-	for i, node in ipairs(path or {}) do
-		if node.schematic.index.hasControllableSemaphores then
-			return node
+	if path then
+		for i, node in ipairs(path) do
+			if node.schematic.index.hasControllableSemaphores then
+				return node
+			end
 		end
 	end
 	return nil

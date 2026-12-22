@@ -127,10 +127,12 @@ function SubstituteWays:take(semaphore, itinerary)
 		reserved[track.id] = track
 	end
 	local order = {}
-	for i, trackID in ipairs(itinerary and itinerary.trackList or {}) do
-		if reserved[trackID] then
-			table.insert(order, trackID)
-			reserved[trackID] = nil
+	if itinerary then
+		for i, trackID in ipairs(itinerary.trackList) do
+			if reserved[trackID] then
+				table.insert(order, trackID)
+				reserved[trackID] = nil
+			end
 		end
 	end
 	for i, trackID in ipairs(_Utils.tableGetSortedKeys(reserved)) do

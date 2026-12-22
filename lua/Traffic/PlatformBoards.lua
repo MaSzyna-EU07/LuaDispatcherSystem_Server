@@ -160,9 +160,11 @@ function PlatformBoards.getTrack(timetable, index)
 	local entry = timetable.stations[index]
 	local schematic = _MapIndex:getSchematicForStation(entry.name)
 	local train = schematic and schematic.dispatcher and schematic.dispatcher.trains[timetable.id]
-	for i, step in ipairs(train and train.steps or {}) do
-		if step.entry == entry and step.tile.stationTrack then
-			return step.tile.stationTrack
+	if train then
+		for i, step in ipairs(train.steps) do
+			if step.entry == entry and step.tile.stationTrack then
+				return step.tile.stationTrack
+			end
 		end
 	end
 	return entry.track

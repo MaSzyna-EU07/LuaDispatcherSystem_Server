@@ -57,9 +57,11 @@ function DispatcherTrain:comesAfterResume(semaphoreID)
 	local step, nextStep = self.steps[self.step], self.steps[self.step + 1]
 	local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)
 	local route = resumeTile and nextStep and self:findRoute(resumeTile, nextStep.tile, true)
-	for i, itinerary in ipairs(route and route.itineraries or {}) do
-		if i > 1 and itinerary.semaphore == semaphoreID then
-			return true
+	if route then
+		for i, itinerary in ipairs(route.itineraries) do
+			if i > 1 and itinerary.semaphore == semaphoreID then
+				return true
+			end
 		end
 	end
 	return false

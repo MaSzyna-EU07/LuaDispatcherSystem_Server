@@ -261,10 +261,12 @@ function ShuntingJob.findReversal(schematic, electrified, start, onTrack, trackI
 			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
 			arrival = found
 		end
-		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-			local path = not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true)
-			if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
-				return {via = via, start = assert(turn.tile.semaphoreID)}
+		if arrival then
+			for j, turn in ipairs(ShuntingJob.getStarts(schematic, via, arrival)) do
+				local path = not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true)
+				if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
+					return {via = via, start = assert(turn.tile.semaphoreID)}
+				end
 			end
 		end
 	end
@@ -294,10 +296,12 @@ function ShuntingJob.findTwoReversals(schematic, electrified, start, onTrack, tr
 			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
 			arrival = found
 		end
-		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-			local next = not turn.ahead and ShuntingJob.findReversal(schematic, electrified, turn.tile, via, trackID, holder, holderID, through, true, length)
-			if next and next.via ~= onTrack then
-				return {via = via, start = assert(turn.tile.semaphoreID), next = next}
+		if arrival then
+			for j, turn in ipairs(ShuntingJob.getStarts(schematic, via, arrival)) do
+				local next = not turn.ahead and ShuntingJob.findReversal(schematic, electrified, turn.tile, via, trackID, holder, holderID, through, true, length)
+				if next and next.via ~= onTrack then
+					return {via = via, start = assert(turn.tile.semaphoreID), next = next}
+				end
 			end
 		end
 	end
@@ -486,12 +490,14 @@ end
 function ShuntingJob.getZoneExits(schematic, trackID)
 	local trackInfo = schematic.index:getTrack(trackID)
 	local results, visited = {}, {}
-	for i, tile in ipairs(trackInfo and trackInfo.tiles or {}) do
-		for j, dir in ipairs(tile:getTrackDirections()) do
-			local neighbor = tile:getNeighbor(dir)
-			if neighbor and neighbor.trackID and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir))
-				and not isSemaphoreFacing(tile, dir) and not isSemaphoreFacing(neighbor, dir) then
-				followZone(neighbor, dir, 0, neighbor.trackID, visited, results)
+	if trackInfo then
+		for i, tile in ipairs(trackInfo.tiles) do
+			for j, dir in ipairs(tile:getTrackDirections()) do
+				local neighbor = tile:getNeighbor(dir)
+				if neighbor and neighbor.trackID and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir))
+					and not isSemaphoreFacing(tile, dir) and not isSemaphoreFacing(neighbor, dir) then
+					followZone(neighbor, dir, 0, neighbor.trackID, visited, results)
+				end
 			end
 		end
 	end
@@ -593,11 +599,13 @@ function ShuntingJob.findSignallessWay(schematic, trackID, head, targetID)
 	local trackInfo = schematic.index:getTrack(trackID)
 	local aheadTile = head.tile and head.dir and getTileOffAhead(trackID, head)
 	local entries = {}
-	for i, tile in ipairs(trackInfo and trackInfo.tiles or {}) do
-		for j, dir in ipairs(tile:getTrackDirections()) do
-			local neighbor = tile:getNeighbor(dir)
-			if neighbor and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) and not isSemaphoreFacing(tile, dir) then
-				table.insert(entries, {tile = neighbor, dir = dir, ahead = neighbor == aheadTile})
+	if trackInfo then
+		for i, tile in ipairs(trackInfo.tiles) do
+			for j, dir in ipairs(tile:getTrackDirections()) do
+				local neighbor = tile:getNeighbor(dir)
+				if neighbor and neighbor.trackID ~= trackID and neighbor:hasTrackInDirection(_Dir.invertDir(dir)) and not isSemaphoreFacing(tile, dir) then
+					table.insert(entries, {tile = neighbor, dir = dir, ahead = neighbor == aheadTile})
+				end
 			end
 		end
 	end
@@ -813,17 +821,19 @@ function ShuntingJob:waitsForDriverBehind(move, startTile)
 	end
 	for i, trackID in ipairs(_Utils.tableGetSortedKeys(tracks)) do
 		local track = _Obj:getTrack(trackID)
-		for j, vehicle in ipairs(track and track:getVehicles() or {}) do
-			local name = _API:trainGetName(vehicle)
-			if name and not self:isOwnDriver(name:lower()) then
-				if move.behind ~= name then
-					move.behind, move.behindSince, move.behindTold = name, _Ticks, false
-					self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}))
-				elseif not move.behindTold and _Ticks - move.behindSince >= ShuntingJob.BEHIND_LIMIT then
-					move.behindTold = true
-					self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}), NotificationColor.ORANGE)
+		if track then
+			for j, vehicle in ipairs(track:getVehicles()) do
+				local name = _API:trainGetName(vehicle)
+				if name and not self:isOwnDriver(name:lower()) then
+					if move.behind ~= name then
+						move.behind, move.behindSince, move.behindTold = name, _Ticks, false
+						self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}))
+					elseif not move.behindTold and _Ticks - move.behindSince >= ShuntingJob.BEHIND_LIMIT then
+						move.behindTold = true
+						self:say(Message("shunting.waitsBehind", {target = move.target, train = name, track = trackID}), NotificationColor.ORANGE)
+					end
+					return true
 				end
-				return true
 			end
 		end
 	end
@@ -970,10 +980,12 @@ end
 ---Releases the tracks reserved for a way without a semaphore (see `:setWay()`) which the train has not entered.
 ---@private
 function ShuntingJob:releaseWay()
-	for i, trackID in ipairs(self.wayTracks or {}) do
-		local track = _Obj:getTrack(trackID)
-		if track and track.reserved and not track.occupied then
-			track:unreserve()
+	if self.wayTracks then
+		for i, trackID in ipairs(self.wayTracks) do
+			local track = _Obj:getTrack(trackID)
+			if track and track.reserved and not track.occupied then
+				track:unreserve()
+			end
 		end
 	end
 	self.wayTracks = nil

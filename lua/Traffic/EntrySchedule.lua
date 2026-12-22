@@ -73,8 +73,10 @@ end
 function EntrySchedule.getSpawnTime(timetable, schematic, exitID)
 	local tile = assert(schematic.index:getExit(exitID))
 	local behind = {}
-	for i, station in ipairs(tile.sceneryEndStations or {}) do
-		behind[station] = true
+	if tile.sceneryEndStations then
+		for i, station in ipairs(tile.sceneryEndStations) do
+			behind[station] = true
+		end
 	end
 	local lastBehind = nil
 	for i, entry in ipairs(timetable.stations) do
@@ -86,8 +88,11 @@ function EntrySchedule.getSpawnTime(timetable, schematic, exitID)
 				local pathfinder = MapPathfinder(schematic, target)
 				pathfinder:setTrain(timetable)
 				pathfinder:setInboundExit(exitID)
-				for j, node in ipairs(pathfinder:findPath() or {}) do
-					km = km + (TrainWays.getNodeLength(node) or 0)
+				local path = pathfinder:findPath()
+				if path then
+					for j, node in ipairs(path) do
+						km = km + (TrainWays.getNodeLength(node) or 0)
+					end
 				end
 			end
 			return time - timetable:getRunningTime(km) - SPAWN_MARGIN

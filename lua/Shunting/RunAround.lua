@@ -197,10 +197,12 @@ function RunAround.findArrival(schematic, fromTile, trackID, head, allowReverse,
 		pathfinder:setIgnoreOccupied(true)
 		pathfinder:setElectrified(electrified)
 		local path = pathfinder:findPath()
-		for j, node in ipairs(path or {}) do
-			local previous = path and path[j - 1]
-			if node.tile.trackID == trackID and node.dir1 and previous and previous.tile.trackID and previous.tile.trackID ~= trackID then
-				return {track = trackID, tile = node.tile, dir = _Dir.invertDir(node.dir1), from = previous.tile.trackID}
+		if path then
+			for j, node in ipairs(path) do
+				local previous = path and path[j - 1]
+				if node.tile.trackID == trackID and node.dir1 and previous and previous.tile.trackID and previous.tile.trackID ~= trackID then
+					return {track = trackID, tile = node.tile, dir = _Dir.invertDir(node.dir1), from = previous.tile.trackID}
+				end
 			end
 		end
 	end

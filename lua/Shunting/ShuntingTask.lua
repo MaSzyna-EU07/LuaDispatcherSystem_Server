@@ -535,10 +535,12 @@ function ShuntingTask:getCarsOnTrack()
 	local track = _Obj:getTrack(self.from)
 	local trainThere = self.trainEnd ~= nil and self.trainEnd.track == self.from
 	local cars = {}
-	for i, vehicle in ipairs(track and track:getVehicles() or {}) do
-		local _, engineType = _API:vehicleGetData(vehicle)
-		if not trainThere or engineType == nil or engineType == "None" then
-			table.insert(cars, vehicle)
+	if track then
+		for i, vehicle in ipairs(track:getVehicles()) do
+			local _, engineType = _API:vehicleGetData(vehicle)
+			if not trainThere or engineType == nil or engineType == "None" then
+				table.insert(cars, vehicle)
+			end
 		end
 	end
 	return cars
@@ -774,10 +776,13 @@ function ShuntingTask:faceStep(step, trackID)
 		end
 		return
 	end
-	for i, start in ipairs(self:getStartsOn(trackID, move.target) or {}) do
-		if start.tile.semaphoreID == move.start then
-			step.changeDirection = not start.ahead
-			return
+	local starts = self:getStartsOn(trackID, move.target)
+	if starts then
+		for i, start in ipairs(starts) do
+			if start.tile.semaphoreID == move.start then
+				step.changeDirection = not start.ahead
+				return
+			end
 		end
 	end
 end

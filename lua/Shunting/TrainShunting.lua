@@ -46,8 +46,10 @@ function TrainShunting.getActions(timetable, index)
 	local station = data and type(data.stations) == "table" and data.stations[index] or nil
 	local actions = station and station.shunting
 	local list = {}
-	for i, action in ipairs(type(actions) == "table" and actions or {}) do
-		table.insert(list, action)
+	if type(actions) == "table" then
+		for i, action in ipairs(actions) do
+			table.insert(list, action)
+		end
 	end
 	local split = _Obj.circulations and _Obj.circulations:getSplitOnTheWay(timetable.id, index)
 	if split then

@@ -779,11 +779,13 @@ end
 ---@param parts ComMessagePart[]? The parts.
 function Communication:sendMessage(op, parts)
 	self:sendBytes({op})
-	for i, part in ipairs(parts or {}) do
-		if type(part) == "string" then
-			self:sendText(part)
-		else
-			self:sendBytes(part)
+	if parts then
+		for i, part in ipairs(parts) do
+			if type(part) == "string" then
+				self:sendText(part)
+			else
+				self:sendBytes(part)
+			end
 		end
 	end
 end
@@ -838,8 +840,10 @@ function Communication:initObject(kind, name, parts)
 	self.counters[kind] = (self.counters[kind] or 0) + 1
 	self.ids[kind][name] = {id = self.counters[kind]}
 	local message = {name}
-	for i, part in ipairs(parts or {}) do
-		table.insert(message, part)
+	if parts then
+		for i, part in ipairs(parts) do
+			table.insert(message, part)
+		end
 	end
 	self:sendMessage(ID_KINDS[kind].op, message)
 end

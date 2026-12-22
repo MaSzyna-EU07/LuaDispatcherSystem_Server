@@ -229,13 +229,15 @@ end
 ---@param data table The timetable data.
 ---@return Message?
 function Circulations.checkMapWay(number, data)
-	for i, station in ipairs(data.stations or {}) do
-		local schematic = _MapIndex:getSchematicForStation(station.name)
-		if schematic then
-			if not TrainWays.getMapPath(Circulations.preview(number, data), schematic, nil) then
-				return Message("circulations.noMapWay", {train = number, station = tostring(station.name)})
+	if data.stations then
+		for i, station in ipairs(data.stations) do
+			local schematic = _MapIndex:getSchematicForStation(station.name)
+			if schematic then
+				if not TrainWays.getMapPath(Circulations.preview(number, data), schematic, nil) then
+					return Message("circulations.noMapWay", {train = number, station = tostring(station.name)})
+				end
+				return nil
 			end
-			return nil
 		end
 	end
 	return nil
@@ -248,8 +250,10 @@ end
 function Circulations.preview(number, data)
 	local preview = Timetable(number)
 	preview:setHeader(data.category, data.name, data.line)
-	for i, station in ipairs(data.stations or {}) do
-		preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
+	if data.stations then
+		for i, station in ipairs(data.stations) do
+			preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
+		end
 	end
 	return preview
 end
@@ -363,11 +367,13 @@ function Circulations:getGroups(timetableID)
 	local groups = {}
 	local locomotive = self.byTimetable[timetableID]
 	local function getStation(trackID) return _MapIndex:getStationForTrack(trackID) end
-	for i, place in ipairs(self.carsByTimetable[timetableID] or {}) do
-		local timetables = place.circulation.timetables
-		table.insert(groups, {circulation = place.circulation, next = timetables[place.index + 1], previous = timetables[place.index - 1],
-			startStation = TimetableFile.getGroupStartStation(place.circulation, place.index, locomotive, getStation),
-			origin = TimetableFile.getOrigin(place.circulation, place.index)})
+	if self.carsByTimetable[timetableID] then
+		for i, place in ipairs(self.carsByTimetable[timetableID]) do
+			local timetables = place.circulation.timetables
+			table.insert(groups, {circulation = place.circulation, next = timetables[place.index + 1], previous = timetables[place.index - 1],
+				startStation = TimetableFile.getGroupStartStation(place.circulation, place.index, locomotive, getStation),
+				origin = TimetableFile.getOrigin(place.circulation, place.index)})
+		end
 	end
 	return groups
 end
@@ -497,7 +503,10 @@ end
 ---@return string?
 function Circulations.findWayOut(schematic, trackID, exitTile)
 	local track = schematic.index:getTrack(trackID)
-	for i, semaphoreID in ipairs(track and track.semaphoreIDs or {}) do
+	if not track then
+		return nil
+	end
+	for i, semaphoreID in ipairs(track.semaphoreIDs) do
 		local semaphore = schematic.index:getSemaphore(semaphoreID)
 		local pathfinder = semaphore and Pathfinder(semaphore, exitTile)
 		if pathfinder then
@@ -507,12 +516,14 @@ function Circulations.findWayOut(schematic, trackID, exitTile)
 		local path = pathfinder and pathfinder:findPath()
 		-- The first track off it, and none of it after that.
 		local off, back = nil, false
-		for j, node in ipairs(path or {}) do
-			local id = node.tile.trackID
-			if id and id ~= trackID then
-				off = off or id
-			elseif id == trackID and off then
-				back = true
+		if path then
+			for j, node in ipairs(path) do
+				local id = node.tile.trackID
+				if id and id ~= trackID then
+					off = off or id
+				elseif id == trackID and off then
+					back = true
+				end
 			end
 		end
 		if off and not back then
@@ -561,8 +572,10 @@ function Circulations:getStartPartner(circulation, number)
 	local track = _Utils.asTable(circulation.start).track
 	local candidates = {}
 	if part == "locomotive" then
-		for i, place in ipairs(self.carsByTimetable[number] or {}) do
-			table.insert(candidates, place)
+		if self.carsByTimetable[number] then
+			for i, place in ipairs(self.carsByTimetable[number]) do
+				table.insert(candidates, place)
+			end
 		end
 	elseif part == "cars" then
 		table.insert(candidates, self.byTimetable[number])
@@ -657,9 +670,11 @@ end
 ---@return string?
 function Circulations.findTrainOn(trackID, except)
 	local track = _Obj:getTrack(trackID)
-	for i, name in ipairs(track and track:getTimetables() or {}) do
-		if name ~= except then
-			return name
+	if track then
+		for i, name in ipairs(track:getTimetables()) do
+			if name ~= except then
+				return name
+			end
 		end
 	end
 	return nil
