@@ -317,7 +317,7 @@ end
 
 ---Holds the parking track for this parking, until it has finished (see `TrackHolds`), so that no other move takes it.
 function Parking:holdParkingTrack()
-	_Obj.trackHolds:hold(self.plan.parkingTrack, TrackHoldHolder.PARKING, self.timetableID, TrackHoldReason.PARKING)
+	self:holdTrack(self.plan.parkingTrack, TrackHoldReason.PARKING)
 end
 
 ---Goes on without the given parking track, which the dispatcher has released, see `Objects:releaseTrackByHand()`: a train which has not left

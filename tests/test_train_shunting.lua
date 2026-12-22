@@ -338,8 +338,13 @@ T.test("the locomotive leaves the last cars of the train on its track, keeping t
 	wait(5)
 	assert(_Obj:holdsForTrainShunting(timetable), "not uncoupled yet")
 	consist = {loco, car1}
+	local logged, write = {}, _Log.write
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Log.write = function(text) table.insert(logged, text) end
 	wait(1)
+	_Log.write = write
 	assert(commands[#commands] == "ShuntVelocity 0 0", table.concat(commands, ","))
+	assert(table.concat(logged, "\n"):find("1 cars left, the locomotive keeps 1 cars", 1, true), table.concat(logged, "\n"))
 	wait(10)
 	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable), "done")
 	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train gets a new plan")

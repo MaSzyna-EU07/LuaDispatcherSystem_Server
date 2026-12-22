@@ -1,6 +1,7 @@
 local ShuntingTask = require("lua.Shunting.ShuntingTask")
 local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local ShuntingLength = require("lua.Shunting.ShuntingLength")
+local TrainTracker = require("lua.TrainTracker")
 local TrackFollower = require("lua.core.Pathfinder.TrackFollower")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
@@ -55,7 +56,7 @@ local PUSH_STAND_TIME = 5
 ---@param trackID string The track the train stands on.
 ---@param timetableID string The timetable ID of the train; its locomotive keeps it while shunting.
 ---@param action TrainShuntingAction The action.
----@param couplers integer The couplers the locomotive couples to the cars with, see `ShuntingTask.FREIGHT_COUPLERS`.
+---@param couplers integer The couplers the locomotive couples to the cars with, see `ShuntingJob.FREIGHT_COUPLERS`.
 function OwnShuntingTask:new(schematic, trackID, timetableID, action, couplers)
 	local drop = action.drop ~= nil
 	local onto = not drop and action.onto or nil
@@ -160,7 +161,7 @@ function OwnShuntingTask.countLocomotiveOf(timetableID)
 	local length = 0
 	for i, entry in ipairs(consist) do
 		local vehicleLength, engineType = _API:vehicleGetData(entry.vehicle)
-		if engineType == nil or engineType == "None" then
+		if not TrainTracker.isDrive(engineType) then
 			if hasDriver then
 				break
 			end
@@ -368,8 +369,7 @@ function OwnShuntingTask:onRouteSet(move)
 		ShuntingTask.onRouteSet(self, move)
 		return
 	end
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	self.final, self.joining, self.joinLength = true, true, consist and #consist or nil
+	self.final, self.joining, self.joinLength = true, true, _Obj.trainTracker:getConsistLength(self.timetableID)
 	-- Without the consists known, the coupling is not seen, nor how the push goes.
 	self.pushing = not self.drop and not self.alone and self.joinLength ~= nil
 	local sent
@@ -395,10 +395,10 @@ function OwnShuntingTask:updateCoupling()
 		return
 	end
 	if not self.coupledAt then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
+		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
 		local coupled
-		if self.joinLength and consist then
-			coupled = #consist > self.joinLength
+		if self.joinLength and length then
+			coupled = length > self.joinLength
 		else
 			coupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
 		end

@@ -13,8 +13,7 @@ local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 ---@overload fun(): TrackHolds
 local TrackHolds = Class:derive("TrackHolds")
 
----A track held for someone else, which a move waits for (see `ShuntingWaitReason.TRACK_HELD`), and its hold.
----A track a move waits for: held for someone else (see `TrackHolds:findOthers()`), or taken by a train (see `Objects:findTrainWait()`),
+---A track a move waits for (see `ShuntingWaitReason.TRACK_HELD`), and its hold: held for someone else (see `TrackHolds:findOthers()`), or taken by a train (see `Objects:findTrainWait()`),
 ---with its route set over it (`route`), or standing on it.
 ---@alias TrackHoldWait {track: string, hold: {holder: TrackHoldHolder, id: string}, route: boolean?}
 

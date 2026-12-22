@@ -953,7 +953,7 @@ function TrainTracker.canDriveFrom(entry, towardsStart)
 		return false
 	end
 	local _, engineType = _API:vehicleGetData(entry.vehicle)
-	if engineType and engineType ~= "None" then
+	if TrainTracker.isDrive(engineType) then
 		return true
 	end
 	-- The end of the vehicle facing the rest of the train.
@@ -1268,6 +1268,22 @@ function TrainTracker:hasTurnedAround(timetableID, previous, consist)
 		return false
 	end
 	return true
+end
+
+---Returns how many vehicles the consist of the given train has, see `:getConsist()`, or `nil` if it is not known.
+---@param timetableID string The timetable ID of the train.
+---@return integer?
+function TrainTracker:getConsistLength(timetableID)
+	local consist = self:getConsist(timetableID)
+	return consist and #consist
+end
+
+---Returns whether the given kind of drive of a vehicle (see `API:vehicleGetData()`) is a drive at all: not for a car, nor for a vehicle whose
+---kind is not known.
+---@param engineType string? The kind of drive.
+---@return boolean
+function TrainTracker.isDrive(engineType)
+	return engineType ~= nil and engineType ~= "None"
 end
 
 ---Returns the vehicles of the consist of the given train as a set, see `:getConsist()`, or `nil` if it is not known.

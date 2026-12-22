@@ -3,10 +3,8 @@ local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Shunting.Parking")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
-local Severity = require("lua.core.Utils.LogSeverity")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
-local ServerTimetable = require("lua.Traffic.ServerTimetable")
 local Circulations = require("lua.Traffic.Circulations")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
@@ -52,21 +50,9 @@ LocoChange.RETRY_DELAY = 30
 LocoChange.CAB_CHANGE_DELAY = 15
 ---How many seconds the locomotive may stand at the cars without coupling to them before the client is told.
 LocoChange.COUPLING_LIMIT = 300
----The couplers the locomotive couples to freight and to passenger cars with, see `RunAround`.
-LocoChange.FREIGHT_COUPLERS = 3
-LocoChange.PASSENGER_COUPLERS = 99
 
 ---The next timetable of the locomotive: its number, its data, when it starts, and whether it has cars (see `Circulations:hasCars()`).
 ---@alias LocoChangeNext {number: string, data: table, start: Time, cars: boolean}
-
----Returns the data of the technical timetable of the given locomotive on the given schematic: two stations named after the schematic, which are
----not in the scenery, so that the driver never reaches their W4, and stays shunting.
----@param schematic Schematic The schematic.
----@return table
-function LocoChange.getTimetableData(schematic)
-	local name = "Lokomotywa " .. schematic.shortcut
-	return {category = "LT", stations = {{name = name, stopTime = 1}, {name = name .. " koniec", travelTime = 24 * 60}}}
-end
 
 ---Returns whether the given track of the given schematic can take a locomotive of the given carrier: a locomotive track (see `Tile.locoTrack`),
 ---or, if the schematic has none, a parking track of nobody or of that carrier (see `Parking.canTake()`), which is free and not held.
@@ -231,20 +217,11 @@ function LocoChange:onHoldReleased(trackID)
 	self:say(Message("parking.holdGone", {parking = trackID}), NotificationColor.ORANGE)
 end
 
----Gives the driver the technical timetable of the locomotive (see `LocoChange.getTimetableData()`), starting shunting, and tells them to wait
----for a signal. Returns whether it has been taken, and why not.
+---Gives the driver the technical timetable of the locomotive, see `ShuntingJob:giveTechnicalTimetable()`.
 ---@private
 ---@return boolean, (string|Message)?
 function LocoChange:giveOwnTimetable()
-	local track = _Obj:assertGetTrack(self.trackID)
-	local timetable = ServerTimetable(self.timetableID, LocoChange.getTimetableData(self.schematic), _CurrentTime, true)
-	local given, reason = TrainCommands.sendTimetable(track, self.driver, timetable, TrainCommands.SHUNTING_START_SPEED)
-	if not given then
-		return false, reason
-	end
-	local wait = TrainCommands.SHUNTING_WAIT
-	TrainCommands.sendTo(self.driver, track.id, wait.str, wait.num1, wait.num2, self.timetableID)
-	return true
+	return self:giveTechnicalTimetable(self.driver, "LT", "Lokomotywa")
 end
 
 ---Starts leaving the cars of the train of the given finished timetable, which the locomotive has come with: the locomotive track is found
@@ -299,7 +276,7 @@ function LocoChange:startFromTrain(previousID, carsNext, alone)
 			return true
 		end
 		self.outPlan = {start = assert(start.semaphoreID), target = target, turn = turn}
-		_Obj.trackHolds:hold(target, TrackHoldHolder.SHUNTING, self.timetableID, TrackHoldReason.PARKING)
+		self:holdTrack(target, TrackHoldReason.PARKING)
 		self.state = "out"
 		self:startMove(start.semaphoreID, target, turn)
 		self:say(Message("locoChange.goesToLocoTrack", {track = self.trackID, target = target}), NotificationColor.GREEN)
@@ -312,7 +289,7 @@ function LocoChange:startFromTrain(previousID, carsNext, alone)
 		return true
 	end
 	self.outPlan = {start = assert(start.semaphoreID), target = target, turn = turn}
-	_Obj.trackHolds:hold(target, TrackHoldHolder.SHUNTING, self.timetableID, TrackHoldReason.PARKING)
+	self:holdTrack(target, TrackHoldReason.PARKING)
 	self:say(Message("locoChange.leaves", {train = previousID, track = self.trackID, target = target}), NotificationColor.GREEN)
 	return true
 end
@@ -350,8 +327,7 @@ function LocoChange:updateUncoupling()
 		if _Ticks < assert(self.uncoupleAt) then
 			return
 		end
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
-		self.consistLength = consist and #consist or nil
+		self.consistLength = _Obj.trainTracker:getConsistLength(self.timetableID)
 		if not self:sendCommand(self.trackID, "Shunt", 0, 0) then
 			return
 		end
@@ -378,11 +354,11 @@ end
 ---@private
 ---@return boolean
 function LocoChange:isUncoupled()
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	if not self.consistLength or not consist then
+	local length = _Obj.trainTracker:getConsistLength(self.timetableID)
+	if not self.consistLength or not length then
 		return _Ticks >= assert(self.routeAllowedAt)
 	end
-	return #consist < self.consistLength
+	return length < self.consistLength
 end
 
 ---Advances the move to the locomotive track or to the cars: its route is set once it is allowed, and once the locomotive has cleared it,
@@ -416,7 +392,7 @@ function LocoChange:updateMove()
 		return
 	end
 	if self.state == "out" then
-		_Obj.trackHolds:release(move.target, TrackHoldHolder.SHUNTING, self.timetableID)
+		self:releaseTrack(move.target)
 		local train = assert(self.train)
 		if train.carsNext then
 			-- Only now, with the locomotive gone, so that the next one does not come while it is still there.
@@ -437,8 +413,7 @@ end
 function LocoChange:onRouteSet(move)
 	-- Told to couple only on the way to the cars, not on the way to the track it changes its direction on.
 	if self.state == "coming" and not self.afterTurn then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
-		self.consistLength = consist and #consist or 1
+		self.consistLength = _Obj.trainTracker:getConsistLength(self.timetableID) or 1
 		if not self:sendCommand(self.trackID, "Shunt", -3, -self:getCouplers()) then
 			return
 		end
@@ -446,16 +421,13 @@ function LocoChange:onRouteSet(move)
 	self:say(Message("locoChange.move", {target = move.target}))
 end
 
----Returns the couplers the locomotive couples to the cars of its next timetable with: the ones of the passenger cars for a passenger train,
----a regional or a long-distance one (see `Timetable:getPriority()`), and the ones of the freight cars for the others.
+---Returns the couplers the locomotive couples to the cars of its next timetable with, see `ShuntingJob.getCouplersByKind()`: the ones it has been
+---coupled to the cars of its last train with do not count.
 ---@private
 ---@return integer
 function LocoChange:getCouplers()
 	local next = assert(self.next)
-	if Circulations.preview(next.number, next.data):getPriority() >= 2 then
-		return LocoChange.PASSENGER_COUPLERS
-	end
-	return LocoChange.FREIGHT_COUPLERS
+	return ShuntingJob.getCouplersByKind(Circulations.preview(next.number, next.data))
 end
 
 ---Has the locomotive wait on the track it stands on for its next timetable: until the session ends, if it has none; the next timetable
@@ -550,7 +522,7 @@ end
 ---@return Tile?, boolean, Message?, ShuntingTurn?
 function LocoChange:findWayToCars(carsTrack, next)
 	local target = self.schematic:getPathTarget(carsTrack, PathMode.SHUNT)
-	local starts = self:getStarts(carsTrack)
+	local starts = self:getStartsOn(self.trackID, carsTrack)
 	if not starts then
 		return nil, false, Message("runAround.directionUnknown"), nil
 	elseif not target then
@@ -582,37 +554,13 @@ function LocoChange:findWayToCars(carsTrack, next)
 	return nil, false, nil, nil
 end
 
----Returns the semaphores the locomotive can start its move to the given track from, the ones in front of it first (see `ShuntingTask:getStartsOn()`),
----or `nil` if its direction is not known yet.
----@private
----@param target string The track it goes to.
----@return ShuntingStart[]?
-function LocoChange:getStarts(target)
-	local tracker = _Obj.trainTracker
-	local head = tracker:getHead(self.timetableID)
-	if head and head.track == self.trackID and head.tile then
-		return ShuntingJob.getStarts(self.schematic, self.trackID, head)
-	end
-	local towards = tracker:getTowards(self.timetableID)
-	if not towards then
-		return nil
-	end
-	local starts = ShuntingJob.getStarts(self.schematic, self.trackID, {track = self.trackID})
-	for i, start in ipairs(starts) do
-		local path = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, target, true)
-		start.ahead = start.via == towards or (path ~= nil and ShuntingJob.getFirstTrackOff(path, self.trackID) == towards)
-	end
-	table.sort(starts, function(a, b) return a.ahead and not b.ahead end)
-	return starts
-end
-
 ---Gives the driver the next timetable once the locomotive has coupled to the cars (its consist is longer than when it has been told to couple)
 ---and the driver has had `CAB_CHANGE_DELAY` to change the cab. The client is told once if it has not coupled within `COUPLING_LIMIT`.
 ---@private
 function LocoChange:updateCoupling()
 	if not self.coupledAt then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
-		if consist and #consist <= (self.consistLength or 1) then
+		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
+		if length and length <= (self.consistLength or 1) then
 			if not self.toldNotCoupled and _Ticks - assert(self.arrivedAt) >= LocoChange.COUPLING_LIMIT then
 				self.toldNotCoupled = true
 				self:say(Message("locoChange.notCoupled", {track = self.carsTrack}), NotificationColor.ORANGE)

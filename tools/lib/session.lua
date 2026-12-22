@@ -796,9 +796,6 @@ function session.startLive(projectPath, scenario, seed)
 	function live.setCabs(vehicle, front, rear, occupied)
 		sim.cabs[vehicle] = {front = front, rear = rear, occupied = occupied}
 	end
-	function live.setStanding(vehicle, standing)
-		sim.standing[vehicle] = standing
-	end
 	function live.setNextIsolated(vehicle, vehicleEnd, name)
 		sim.nextIsolated[vehicle] = sim.nextIsolated[vehicle] or {}
 		sim.nextIsolated[vehicle][vehicleEnd] = name or false

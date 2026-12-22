@@ -1,6 +1,6 @@
 local OwnShuntingTask = require("lua.Shunting.OwnShuntingTask")
 local TimetableFile = require("lua.core.TimetableFile")
-local Severity = require("lua.core.Utils.LogSeverity")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
@@ -65,17 +65,12 @@ function LeaveCarsTask:begin(message, tell)
 	self:say(message, tell and NotificationColor.GREEN or nil)
 end
 
----Writes a message about the action to the log, and optionally to the client.
+---Tells a message about the action, see `ShuntingJob.tell()`.
 ---@private
 ---@param text Message The message.
 ---@param color NotificationColor? If given, the message is also shown in the client with this color.
 function LeaveCarsTask:say(text, color)
-	local message = Message("shunting.message", {locomotive = self.timetableID, text = text})
-	if color then
-		_Com:notify(message, color)
-	else
-		_Log.write(tostring(message), Severity.INFO)
-	end
+	ShuntingJob.tell(Message("shunting.message", {locomotive = self.timetableID, text = text}), color)
 end
 
 ---Returns whether the action has finished, done or stopped.
@@ -230,10 +225,10 @@ end
 ---(see `keptLength`), or `BLIND_CUT_TIME` without the consists known. Then tells the driver to stand.
 ---@private
 function LeaveCarsTask:updateCutting()
-	local consist = self.keptLength and _Obj.trainTracker:getConsist(self.timetableID) or nil
+	local length = self.keptLength and _Obj.trainTracker:getConsistLength(self.timetableID) or nil
 	local cut
-	if consist then
-		cut = #consist <= assert(self.keptLength)
+	if length then
+		cut = length <= assert(self.keptLength)
 	else
 		cut = _Ticks >= self.waitingSince + BLIND_CUT_TIME
 	end
@@ -245,7 +240,7 @@ function LeaveCarsTask:updateCutting()
 	end
 	self.cutAt, self.state = _Ticks, "standing"
 	self:send("ShuntVelocity", 0, 0)
-	self:say(Message("trainShunting.left", {count = consist and self.left or "?", kept = self.kept}))
+	self:say(Message("trainShunting.left", {count = length and self.left or "?", kept = self.kept}))
 end
 
 return LeaveCarsTask

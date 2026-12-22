@@ -6,6 +6,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local ServerTimetable = require("lua.Traffic.ServerTimetable")
 local TrackHold = require("lua.core.TrackHold")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 
@@ -67,11 +68,15 @@ ShuntingJob.WAY_SPEED = 20
 ---(`via`).
 ---@alias ShuntingStart {tile: Tile, ahead: boolean, via: string?}
 
----A way of a train through a track it changes its direction on (see `ShuntingJob.findReversal()`): that track, and the semaphore it goes on
----from there.
----A track the train changes its direction on, and the semaphore it goes on from there; and the next such track on the way, if it changes
----its direction twice (see `ShuntingJob.findTwoReversals()`).
+---A track the train changes its direction on (see `ShuntingJob.findReversal()`), and the semaphore it goes on from there; and the next such
+---track on the way, if it changes its direction twice (see `ShuntingJob.findTwoReversals()`).
 ---@alias ShuntingTurn {via: string, start: string, next: ShuntingTurn?}
+
+---The couplers (a sum of the coupler bits) a locomotive couples to freight cars with.
+ShuntingJob.FREIGHT_COUPLERS = 3
+---The couplers a locomotive couples to passenger cars with, also the air pipe and the heating.
+---The passenger cars are coupled to each other with 115, but the locomotive is coupled only to the car next to it.
+ShuntingJob.PASSENGER_COUPLERS = 99
 
 ---How many tiles the way through a switch zone can have at most, see `ShuntingJob.getZoneExits()`.
 local ZONE_LIMIT = 200
@@ -142,6 +147,29 @@ function ShuntingJob:getHolderKey()
 	return TrackHold.getKey(holder, id)
 end
 
+---Holds the given track for these moves, see `:getHolder()`, `TrackHolds:hold()`.
+---@param trackID string The track.
+---@param reason TrackHoldReason What it is held for.
+function ShuntingJob:holdTrack(trackID, reason)
+	local holder, id = self:getHolder()
+	_Obj.trackHolds:hold(trackID, holder, id, reason)
+end
+
+---Releases the given track held for these moves, see `:getHolder()`. A track held for others stays held.
+---@param trackID string The track.
+function ShuntingJob:releaseTrack(trackID)
+	local holder, id = self:getHolder()
+	_Obj.trackHolds:release(trackID, holder, id)
+end
+
+---Returns the hold of the given track if it is held for others than these moves, see `:getHolder()`.
+---@param trackID string The track.
+---@return TrackHold?
+function ShuntingJob:getOthersHold(trackID)
+	local holder, id = self:getHolder()
+	return _Obj.trackHolds:getOthers(trackID, holder, id)
+end
+
 ---Releases the tracks held for these moves, see `:getHolder()`: once they have finished, or have been stopped.
 function ShuntingJob:releaseHolds()
 	local holder, id = self:getHolder()
@@ -170,17 +198,65 @@ function ShuntingJob:mayUseRoute(route, target)
 	return true
 end
 
----Writes a message about these moves to the log, and optionally to the client.
----@protected
----@param text Message The message.
----@param color NotificationColor? If given, the message is also shown in the client with this color.
-function ShuntingJob:say(text, color)
-	local message = self:getMessage(text)
+---Shows the given message in the client with the given color, or only writes it to the log without one.
+---@param message Message The message.
+---@param color NotificationColor? The color.
+function ShuntingJob.tell(message, color)
 	if color then
 		_Com:notify(message, color)
 	else
 		_Log.write(tostring(message), Severity.INFO)
 	end
+end
+
+---Tells a message about these moves, see `ShuntingJob.tell()`.
+---@protected
+---@param text Message The message.
+---@param color NotificationColor? If given, the message is also shown in the client with this color.
+function ShuntingJob:say(text, color)
+	ShuntingJob.tell(self:getMessage(text), color)
+end
+
+---Returns the couplers the locomotive of the given train couples to its cars with by the kind of the train: the ones of the passenger cars
+---for a passenger train, a regional or a long-distance one (see `Timetable:getPriority()`), and the ones of the freight cars for the others.
+---@param timetable Timetable? The timetable of the train, if known.
+---@return integer
+function ShuntingJob.getCouplersByKind(timetable)
+	if timetable and timetable:getPriority() >= 2 then
+		return ShuntingJob.PASSENGER_COUPLERS
+	end
+	return ShuntingJob.FREIGHT_COUPLERS
+end
+
+---Returns the couplers the locomotive of the given train couples to its cars with: the ones it has been coupled to them with before,
+---if the simulator has told them (see `TrainTracker:getDriverCouplings()`), or else by the kind of the train (see `ShuntingJob.getCouplersByKind()`).
+---@param timetableID string The timetable ID of the train.
+---@param timetable Timetable? The timetable of the train, if known.
+---@return integer
+function ShuntingJob.getCouplersOf(timetableID, timetable)
+	return _Obj.trainTracker:getDriverCouplings(timetableID) or ShuntingJob.getCouplersByKind(timetable)
+end
+
+---Gives the given driver a technical timetable named after the train of this job, starting shunting, and tells them to wait for a signal.
+---Its two stations are named after the schematic and are not in the scenery, so that the driver never reaches their W4, and stays shunting.
+---Returns whether it has been taken, and why not.
+---@protected
+---@param driver TDynamicObject* The vehicle with the driver, on the track of this job.
+---@param category string The category of the timetable.
+---@param title string What the stations are named, before the schematic.
+---@return boolean, (string|Message)?
+function ShuntingJob:giveTechnicalTimetable(driver, category, title)
+	local track = _Obj:assertGetTrack(self.trackID)
+	local name = title .. " " .. self.schematic.shortcut
+	local data = {category = category, stations = {{name = name, stopTime = 1}, {name = name .. " koniec", travelTime = 24 * 60}}}
+	local timetable = ServerTimetable(self.timetableID, data, _CurrentTime, true)
+	local given, reason = TrainCommands.sendTimetable(track, driver, timetable, TrainCommands.SHUNTING_START_SPEED)
+	if not given then
+		return false, reason
+	end
+	local wait = TrainCommands.SHUNTING_WAIT
+	TrainCommands.sendTo(driver, track.id, wait.str, wait.num1, wait.num2, self.timetableID)
+	return true
 end
 
 ---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account unless told otherwise,
@@ -391,6 +467,33 @@ function ShuntingJob.getStarts(schematic, trackID, head)
 			table.insert(starts, start)
 		end
 	end
+	return starts
+end
+
+---Returns the semaphores the train of this job, standing on the given track, can start a move to the other given track from (see
+---`ShuntingJob.getStarts()`), the ones in front of it first, or `nil` if its direction is not known. At the end of the tracks, e.g. at a buffer stop,
+---the train tracker knows only the track it goes towards (see `TrainTracker:getTowards()`).
+---@protected
+---@param trackID string The track the train stands on.
+---@param target string The track the move goes to.
+---@return ShuntingStart[]?
+function ShuntingJob:getStartsOn(trackID, target)
+	local tracker = _Obj.trainTracker
+	local head = tracker:getHead(self.timetableID)
+	if head and head.track == trackID and head.tile then
+		return ShuntingJob.getStarts(self.schematic, trackID, head)
+	end
+	local towards = tracker:getTowards(self.timetableID)
+	if not towards then
+		return nil
+	end
+	-- With no tile, the semaphores of the track, and the ones past the switch zones it is left through, all taken as behind it.
+	local starts = ShuntingJob.getStarts(self.schematic, trackID, {track = trackID})
+	for i, start in ipairs(starts) do
+		local path = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, target, true)
+		start.ahead = start.via == towards or (path ~= nil and ShuntingJob.getFirstTrackOff(path, trackID) == towards)
+	end
+	table.sort(starts, function(a, b) return a.ahead and not b.ahead end)
 	return starts
 end
 

@@ -86,7 +86,7 @@ function StationTrackPicker:setPlatformsFirst(platformsFirst)
 end
 
 ---Sets the entry at whose station the locomotive of the train is to be run around it, e.g. as the train goes back from there
----(see `DispatcherTrain:needsRunAroundAt()`), and how to tell whether that is possible on the track of a station tile, for the train coming from
+---(see `DispatcherTrain.runAroundOn`), and how to tell whether that is possible on the track of a station tile, for the train coming from
 ---another tile (see `RunAround.isPossibleOn()`): `false` if it is not, `nil` if it cannot be told. Must be called before `:pick()`.
 ---@param index integer The index of the entry.
 ---@param possible fun(prevTile: Tile, tile: Tile): boolean? Whether the run-around is possible.

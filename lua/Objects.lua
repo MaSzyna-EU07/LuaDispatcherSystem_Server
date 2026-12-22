@@ -10,6 +10,7 @@ local Semaphore = require("lua.Devices.Semaphore")
 local TrainTracker = require("lua.TrainTracker")
 local RunAround = require("lua.Shunting.RunAround")
 local Parking = require("lua.Shunting.Parking")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local ShuntingTask = require("lua.Shunting.ShuntingTask")
 local LocoChange = require("lua.Shunting.LocoChange")
 local TrainShunting = require("lua.Shunting.TrainShunting")
@@ -540,7 +541,7 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 	if not start then
 		return nil, problem
 	end
-	local couplers = passenger and ShuntingTask.PASSENGER_COUPLERS or ShuntingTask.FREIGHT_COUPLERS
+	local couplers = passenger and ShuntingJob.PASSENGER_COUPLERS or ShuntingJob.FREIGHT_COUPLERS
 	-- A train goes first: it may be on its way there, with its route set, before the shunting would be ready to go.
 	local held = self.trackHolds:findOthers({from, to}, TrackHoldHolder.SHUNTING, start.locomotive) or self:findTrainWait({from, to}, train)
 	if held then
@@ -553,8 +554,8 @@ function Objects:createShuntingTask(track, from, to, passenger, count, couple, t
 	end
 	self.shuntingTasks[start.locomotive] = task
 	-- The tracks of the cars and the target: no other move goes there meanwhile.
-	self.trackHolds:hold(from, TrackHoldHolder.SHUNTING, start.locomotive, TrackHoldReason.SHUNTING_CARS)
-	self.trackHolds:hold(to, TrackHoldHolder.SHUNTING, start.locomotive, TrackHoldReason.SHUNTING_TARGET)
+	task:holdTrack(from, TrackHoldReason.SHUNTING_CARS)
+	task:holdTrack(to, TrackHoldReason.SHUNTING_TARGET)
 	return task
 end
 
@@ -694,23 +695,27 @@ function Objects:releaseTrackByHand(track)
 	end
 end
 
----Forgets the given job which has finished: its holds are released, see `ShuntingJob:releaseHolds()`.
+---Advances the given jobs, and forgets the finished ones, whose holds are released (see `ShuntingJob:releaseHolds()`).
 ---@private
----@param job ShuntingJob The job.
-function Objects:forgetJob(job)
-	job:releaseHolds()
+---@param jobs table<string, RunAround|Parking|ShuntingTask|LocoChange> The jobs, by their IDs.
+---@param replan boolean? Whether the dispatcher of the station makes a new plan of the train of a finished one, whose timetable ID is the ID of the job.
+function Objects:updateJobs(jobs, replan)
+	for i, id in ipairs(_Utils.tableGetSortedKeys(jobs)) do
+		local job = jobs[id]
+		job:update()
+		if job:isDone() then
+			jobs[id] = nil
+			job:releaseHolds()
+			if replan then
+				job.schematic.dispatcher:removeTrain(id)
+			end
+		end
+	end
 end
 
 ---Advances the shunting in progress, and forgets the finished one.
 function Objects:updateShuntingTasks()
-	for i, locomotive in ipairs(_Utils.tableGetSortedKeys(self.shuntingTasks)) do
-		local task = self.shuntingTasks[locomotive]
-		task:update()
-		if task:isDone() then
-			self.shuntingTasks[locomotive] = nil
-			self:forgetJob(task)
-		end
-	end
+	self:updateJobs(self.shuntingTasks)
 end
 
 ---Starts changing the locomotive of the train of the given finished timetable standing on the given track (see `LocoChange:startFromTrain()`):
@@ -784,14 +789,7 @@ end
 
 ---Advances the locomotives between their trains, and forgets the ones which have their next timetables. Called every second.
 function Objects:updateLocoChanges()
-	for i, name in ipairs(_Utils.tableGetSortedKeys(self.locoChanges)) do
-		local change = self.locoChanges[name]
-		change:update()
-		if change:isDone() then
-			self.locoChanges[name] = nil
-			self:forgetJob(change)
-		end
-	end
+	self:updateJobs(self.locoChanges)
 end
 
 ---Returns the shunting of the given train with its own locomotive, once it has started (see `TrainShunting:hasStarted()`), or `nil`.
@@ -899,63 +897,57 @@ end
 ---@param backAt Time? When the train goes back: not for a train which has finished its circulation, as it does not go back.
 ---@param timetable ParkingTimetable The next timetable of the train.
 function Objects:startParking(track, timetableID, plan, backAt, timetable)
+	local parking = self:createParking(track, track.id, timetableID, plan, backAt, timetable)
+	if parking then
+		parking:start()
+	end
+end
+
+---Creates the parking of the given train, and holds its parking track, or returns `nil` if the track the train stands on is on no shunting schematic.
+---@private
+---@param track Track The track the train stands on.
+---@param platformTrack string The track of the platform the train goes from, or to.
+---@param timetableID string The timetable ID of the train.
+---@param plan ParkingPlan The plan.
+---@param backAt Time? When the train goes back.
+---@param timetable ParkingTimetable? The next timetable of the train, if it gets one.
+---@return Parking?
+function Objects:createParking(track, platformTrack, timetableID, plan, backAt, timetable)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	if not schematic then
-		return
+		return nil
 	end
-	local parking = Parking(schematic, track.id, timetableID, plan, backAt, timetable)
+	local parking = Parking(schematic, platformTrack, timetableID, plan, backAt, timetable)
 	self.parkings[timetableID] = parking
 	parking:holdParkingTrack()
-	parking:start()
+	return parking
 end
 
 ---Takes the given train, which stands on the given parking track, for parked there: it goes to the given track of the platform before
----its departure from there, see `Parking:startParked()`. Returns whether it has been taken.
+---its departure from there, see `Parking:startParked()`.
 ---@param parkingTrack Track The parking track the train stands on.
 ---@param timetableID string The timetable ID of the train.
 ---@param platformTrack string The track the train departs from.
 ---@param departure Time When the train departs.
----@return boolean
 function Objects:startParked(parkingTrack, timetableID, platformTrack, departure)
-	local schematic = _MapIndex:getShuntingSchematicForTrack(parkingTrack.id)
-	if not schematic then
-		return false
+	local parking = self:createParking(parkingTrack, platformTrack, timetableID, {parkingTrack = parkingTrack.id})
+	if parking then
+		parking:startParked(departure)
 	end
-	local parking = Parking(schematic, platformTrack, timetableID, {parkingTrack = parkingTrack.id})
-	self.parkings[timetableID] = parking
-	parking:holdParkingTrack()
-	parking:startParked(departure)
-	return true
 end
 
 ---Advances the parkings in progress and forgets the finished ones: the train gets a new plan, standing back at the platform, so that it is turned
 ---there if it has to be, e.g. its locomotive run around it (see `DispatcherTrain.runAroundOn`). Called every second.
 function Objects:updateParkings()
-	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.parkings)) do
-		local parking = self.parkings[timetableID]
-		parking:update()
-		if parking:isDone() then
-			self.parkings[timetableID] = nil
-			self:forgetJob(parking)
-			-- The plan of the train was made before: it is made again for the train standing back at the platform.
-			parking.schematic.dispatcher:removeTrain(timetableID)
-		end
-	end
+	-- The plan of the train was made before: it is made again for the train standing back at the platform.
+	self:updateJobs(self.parkings, true)
 end
 
 ---Advances the run-arounds in progress and forgets the finished ones. Called every second.
 function Objects:updateRunArounds()
-	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.runArounds)) do
-		local runAround = self.runArounds[timetableID]
-		runAround:update()
-		if runAround:isDone() then
-			self.runArounds[timetableID] = nil
-			self:forgetJob(runAround)
-			-- The plan of the train was made for it arriving, possibly without a way out: it can leave through the exit it came from now.
-			-- The dispatcher makes a new plan for it standing on the track, in its next tick.
-			runAround.schematic.dispatcher:removeTrain(timetableID)
-		end
-	end
+	-- The plan of the train was made for it arriving, possibly without a way out: it can leave through the exit it came from now.
+	-- The dispatcher makes a new plan for it standing on the track, in its next tick.
+	self:updateJobs(self.runArounds, true)
 end
 
 return Objects

@@ -1,9 +1,9 @@
 local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local TrackHold = require("lua.core.TrackHold")
 local ShuntingLength = require("lua.Shunting.ShuntingLength")
-local ServerTimetable = require("lua.Traffic.ServerTimetable")
 local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
+local TrainTracker = require("lua.TrainTracker")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
@@ -65,10 +65,6 @@ ShuntingTask.MOVE_MARGIN = 120
 ---The length taken for a track whose length is not known, and for the train of the shunting if its length is not known, in meters.
 ShuntingTask.UNKNOWN_TRACK_LENGTH = 150
 ShuntingTask.UNKNOWN_TRAIN_LENGTH = 100
----The couplers the locomotive couples to freight cars with, see `RunAround`.
-ShuntingTask.FREIGHT_COUPLERS = 3
----The couplers the locomotive couples to passenger cars with, also the air pipe and the heating, see `RunAround`.
-ShuntingTask.PASSENGER_COUPLERS = 99
 
 ---How many seconds to wait after a move has cleared its route before the next one: the locomotive may still be moving, and changing
 ---its direction then stops it, see `RunAround`.
@@ -183,7 +179,7 @@ end
 ---@param locomotive string The name of the locomotive in the scenery, also the name of its technical timetable.
 ---@param from string The track the cars stand on.
 ---@param to string The track the cars are taken to.
----@param couplers integer The couplers the locomotive couples to the cars with, see `FREIGHT_COUPLERS`, `PASSENGER_COUPLERS`.
+---@param couplers integer The couplers the locomotive couples to the cars with, see `ShuntingJob.FREIGHT_COUPLERS`, `ShuntingJob.PASSENGER_COUPLERS`.
 ---@param count integer? How many cars are taken, the ones nearest to the locomotive, or `nil` for all of them.
 ---@param couple boolean? Whether the cars are coupled to the ones standing on the target track, if there are any; `true` by default.
 ---@param train string? The timetable ID of the train standing on the track of the cars or on the target track, which the shunting is tied to.
@@ -320,14 +316,6 @@ function ShuntingTask:getMessage(text)
 	return Message("shunting.message", {locomotive = self.timetableID, text = text})
 end
 
----Returns the data of the technical timetable of the locomotive, see `ShuntingTask`: two stations named after the schematic, which are not
----in the scenery, so that the driver never reaches their W4.
----@return table
-function ShuntingTask:getTimetableData()
-	local name = "Manewry " .. self.schematic.shortcut
-	return {category = "M", stations = {{name = name, stopTime = 1}, {name = name .. " koniec", travelTime = 24 * 60}}}
-end
-
 ---Starts the shunting: gives the driver the technical timetable named after the locomotive, if it does not have it yet, and tells it to wait
 ---for a signal. Returns whether it has started, and why not.
 ---@param driver TDynamicObject* The vehicle with the driver.
@@ -335,15 +323,11 @@ end
 function ShuntingTask:start(driver)
 	local started = self.count and Message("shunting.startedCount", {from = self.from, to = self.to, count = self.count})
 		or Message("shunting.started", {from = self.from, to = self.to})
-	local track = _Obj:assertGetTrack(self.trackID)
 	if _API:trainGetName(driver) ~= self.timetableID then
-		local timetable = ServerTimetable(self.timetableID, self:getTimetableData(), _CurrentTime, true)
-		local given, reason = TrainCommands.sendTimetable(track, driver, timetable, TrainCommands.SHUNTING_START_SPEED)
+		local given, reason = self:giveTechnicalTimetable(driver, "M", "Manewry")
 		if not given then
 			return false, Message("shunting.timetableNotTaken", {problem = tostring(reason)})
 		end
-		local wait = TrainCommands.SHUNTING_WAIT
-		TrainCommands.sendTo(driver, track.id, wait.str, wait.num1, wait.num2, self.timetableID)
 	end
 	self.startedAt, self.planningSince = _Ticks, _Ticks
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY
@@ -438,7 +422,7 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 	local longest, shortest = nil, nil
 	for j, head in ipairs(ShuntingJob.getShuntingTracks(schematic, except)) do
 		local headTrack = _Obj:getTrack(head)
-		local held = _Obj.trackHolds:getOthers(head, TrackHoldHolder.SHUNTING, self.timetableID)
+		local held = self:getOthersHold(head)
 		if held then
 			-- Held for another move, e.g. by another shunting locomotive: waited for only if no other one will do.
 			self.heldHead = self.heldHead or {track = head, hold = held}
@@ -538,7 +522,7 @@ function ShuntingTask:getCarsOnTrack()
 	if track then
 		for i, vehicle in ipairs(track:getVehicles()) do
 			local _, engineType = _API:vehicleGetData(vehicle)
-			if not trainThere or engineType == nil or engineType == "None" then
+			if not trainThere or not TrainTracker.isDrive(engineType) then
 				table.insert(cars, vehicle)
 			end
 		end
@@ -683,7 +667,7 @@ function ShuntingTask:findReversals(start, changeDirection, onTrack, trackID, ro
 			path, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), turn, trackID, true)
 		end
 		if turn and arrival then
-			local held = _Obj.trackHolds:getOthers(via, TrackHoldHolder.SHUNTING, self.timetableID)
+			local held = self:getOthersHold(via)
 			if held then
 				self.heldHead = self.heldHead or {track = via, hold = held}
 			else
@@ -717,33 +701,6 @@ function ShuntingTask:findFetches(start, allowReversal, onTrack)
 		end
 	end
 	return fetches
-end
-
----Returns the semaphores the locomotive standing on the given track can start a move to the other given track from, each with whether it is
----in front of it, or `nil` if its direction is not known. At the end of the tracks, e.g. at a buffer stop, the tracker knows only the track
----it goes towards (see `TrainTracker:getTowards()`).
----@private
----@param trackID string The track the locomotive stands on.
----@param target string The track the move goes to.
----@return ShuntingStart[]?
-function ShuntingTask:getStartsOn(trackID, target)
-	local tracker = _Obj.trainTracker
-	local head = tracker:getHead(self.timetableID)
-	if head and head.track == trackID and head.tile then
-		return ShuntingJob.getStarts(self.schematic, trackID, head)
-	end
-	local towards = tracker:getTowards(self.timetableID)
-	if not towards then
-		return nil
-	end
-	-- With no tile, the semaphores of the track, and the ones past the switch zones it is left through, all taken as behind it.
-	local starts = ShuntingJob.getStarts(self.schematic, trackID, {track = trackID})
-	for i, start in ipairs(starts) do
-		local path = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, target, true)
-		start.ahead = start.via == towards or (path ~= nil and ShuntingJob.getFirstTrackOff(path, trackID) == towards)
-	end
-	table.sort(starts, function(a, b) return a.ahead and not b.ahead end)
-	return starts
 end
 
 ---Returns the semaphores the locomotive can start its first move from, see `:getStartsOn()`.
@@ -909,11 +866,10 @@ function ShuntingTask:updatePlanning()
 	local held = self.piece == 1 and {self.viaHead or false, self.fetchVia or false, self.backVia or false} or {self.fetchVia or false}
 	for i, trackID in ipairs(held) do
 		if trackID then
-			_Obj.trackHolds:hold(trackID, TrackHoldHolder.SHUNTING, self.timetableID, TrackHoldReason.SHUNTING_HEAD)
+			self:holdTrack(trackID, TrackHoldReason.SHUNTING_HEAD)
 		end
 	end
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	self.consistLength = consist and #consist or nil
+	self.consistLength = _Obj.trainTracker:getConsistLength(self.timetableID)
 	self:nextStep(0)
 end
 
@@ -942,13 +898,12 @@ function ShuntingTask:releaseUnneeded(step)
 	if counts and self.piece < #counts then
 		return
 	end
-	local holds, id = _Obj.trackHolds, self.timetableID
 	if step.role == "transfer" or step.role == "back" then
-		holds:release(self.from, TrackHoldHolder.SHUNTING, id)
+		self:releaseTrack(self.from)
 	end
 	local head = self.viaHead
 	if head and head ~= self.to and head ~= self.backVia and step.move.target == self.to and step.role == "transfer" then
-		holds:release(head, TrackHoldHolder.SHUNTING, id)
+		self:releaseTrack(head)
 	end
 end
 
@@ -971,7 +926,7 @@ function ShuntingTask:releaseLeftReversal()
 			return
 		end
 	end
-	_Obj.trackHolds:release(via, TrackHoldHolder.SHUNTING, self.timetableID)
+	self:releaseTrack(via)
 end
 
 ---Advances the current move: the direction change before it, its route, and what follows once it has cleared the route.
@@ -1033,11 +988,11 @@ end
 ---@protected
 function ShuntingTask:updateCoupling()
 	if not self.coupledAt then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
+		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
 		local before = self.joining and self.joinLength or self.consistLength
 		local coupled
-		if before and consist then
-			coupled = #consist > before
+		if before and length then
+			coupled = length > before
 		else
 			coupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
 		end
@@ -1052,7 +1007,7 @@ function ShuntingTask:updateCoupling()
 		if self.joining then
 			self:say(Message("shunting.joined", {to = self.to}))
 		else
-			self.carsCoupled = (consist and self.consistLength) and #consist - self.consistLength or nil
+			self.carsCoupled = (length and self.consistLength) and length - self.consistLength or nil
 			self:say(Message("shunting.coupled", {track = self.from}))
 			if self.piece == 1 and not self:countCars() then
 				return
@@ -1088,10 +1043,10 @@ function ShuntingTask:updateCutting()
 		return
 	end
 	if not self.cutAt then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
+		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
 		local cut
-		if self.consistLength and consist then
-			cut = #consist <= self.consistLength + count
+		if self.consistLength and length then
+			cut = length <= self.consistLength + count
 		else
 			cut = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
 		end
@@ -1129,10 +1084,10 @@ function ShuntingTask:updateUncoupling()
 		return
 	end
 	if not self.coupledAt then
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
+		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
 		local uncoupled
-		if self.consistLength and consist then
-			uncoupled = #consist <= self.consistLength
+		if self.consistLength and length then
+			uncoupled = length <= self.consistLength
 		else
 			uncoupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
 		end
@@ -1271,29 +1226,39 @@ function ShuntingTask:getMoveTime(trackIDs, target)
 	return length / ShuntingTask.MOVE_SPEED + ShuntingTask.MOVE_MARGIN
 end
 
+---Returns the first train which needs any of the given tracks before a move over them has cleared them (see `:getMoveTime()`), as the trains go
+---first (see `DispatcherTrain.findTrainNeedingTrack()`), but the train of the shunting (see `train`), which waits for it. Notes it as the one
+---the move waits for, and returns also whether it is another one than before, so that the log is told once for each one.
+---@private
+---@param trackIDs string[] The tracks.
+---@param target string The track the move goes to.
+---@return string?, boolean
+function ShuntingTask:findTrainBefore(trackIDs, target)
+	local moveTime = self:getMoveTime(trackIDs, target)
+	for i, trackID in ipairs(trackIDs) do
+		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, self.train, moveTime)
+		if train then
+			local isAnother = train ~= self.waitingFor
+			self.waitingFor = train
+			return train, isAnother
+		end
+	end
+	self.waitingFor = nil
+	return nil, false
+end
+
 ---Returns whether the given route of a move may be set now: no train needs any of its tracks before the move has cleared them
----(see `:getMoveTime()`), as the trains go first
----(see `DispatcherTrain.findTrainNeedingTrack()`), but the train of the shunting (see `train`), which waits for it. The route waits otherwise,
----and the log is told which train it waits for, once for each one.
+---(see `:findTrainBefore()`). The route waits otherwise, and the log is told which train it waits for, once for each one.
 ---@protected
 ---@param route Route The route.
 ---@param target string The track it goes to.
 ---@return boolean
 function ShuntingTask:mayUseRoute(route, target)
-	local trackIDs = _Utils.tableGetSortedKeys(route:getTracks())
-	local moveTime = self:getMoveTime(trackIDs, target)
-	for i, trackID in ipairs(trackIDs) do
-		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, self.train, moveTime)
-		if train then
-			if train ~= self.waitingFor then
-				self.waitingFor = train
-				self:say(Message("shunting.waitsForTrain", {semaphore = tostring(route:getStartSemaphore()), train = train}))
-			end
-			return false
-		end
+	local train, isAnother = self:findTrainBefore(_Utils.tableGetSortedKeys(route:getTracks()), target)
+	if isAnother then
+		self:say(Message("shunting.waitsForTrain", {semaphore = tostring(route:getStartSemaphore()), train = train}))
 	end
-	self.waitingFor = nil
-	return true
+	return train == nil
 end
 
 ---Returns whether the given way without a semaphore can be gone now: no train needs its tracks or the target track soon (see `:mayUseRoute()`).
@@ -1306,19 +1271,11 @@ function ShuntingTask:mayUseWay(way, target)
 	for i, trackID in ipairs(way.tracks) do
 		table.insert(trackIDs, trackID)
 	end
-	local moveTime = self:getMoveTime(trackIDs, target)
-	for i, trackID in ipairs(trackIDs) do
-		local train = DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, self.train, moveTime)
-		if train then
-			if train ~= self.waitingFor then
-				self.waitingFor = train
-				self:say(Message("shunting.wayWaitsForTrain", {tracks = table.concat(way.tracks, ", "), train = train}))
-			end
-			return false
-		end
+	local train, isAnother = self:findTrainBefore(trackIDs, target)
+	if isAnother then
+		self:say(Message("shunting.wayWaitsForTrain", {tracks = table.concat(way.tracks, ", "), train = train}))
 	end
-	self.waitingFor = nil
-	return true
+	return train == nil
 end
 
 ---Executed once the whole route of the given move has been set: on the move to the cars, the locomotive is told to couple to them
@@ -1331,9 +1288,8 @@ function ShuntingTask:onRouteSet(move)
 	-- Each piece after the first one is coupled to the one before it.
 	if step.role == "transfer" and move.target == self.to and (self.couple or self.piece > 1) then
 		local target = _Obj:getTrack(self.to)
-		local consist = _Obj.trainTracker:getConsist(self.timetableID)
 		if target and target.occupied and not _Obj.trainTracker:isOnTrack(self.timetableID, target) then
-			self.joining, self.joinLength = true, consist and #consist or nil
+			self.joining, self.joinLength = true, _Obj.trainTracker:getConsistLength(self.timetableID)
 		end
 	end
 	if step.role == "fetch" or self.joining then

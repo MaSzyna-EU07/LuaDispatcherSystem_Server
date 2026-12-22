@@ -1,6 +1,6 @@
 local Class = require("lua.core.class")
-local TrackHold = require("lua.core.TrackHold")
-local Severity = require("lua.core.Utils.LogSeverity")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
+local TrainTracker = require("lua.TrainTracker")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local Time = require("lua.core.Time")
@@ -135,6 +135,11 @@ function ShuntingProgram:new(data)
 	---@type integer?
 	self.trainWaitSince = nil
 	self.trainWaitTold = false
+	---Since when the current task has waited for a track held for another move (see `:waitForTrack()`), as `_Ticks`, and whether the client
+	---has been told.
+	---@type integer?
+	self.trackWaitSince = nil
+	self.trackWaitTold = false
 	---The trains of the tasks seen at the station after their arrival, by their timetable IDs: the track each has stood on, and when it has
 	---arrived, as the seconds of `_CurrentTime`. Kept for all the tasks, so that the next ones take the cars left on that track, also after
 	---the locomotive of the train has left them (see `:checkArrived()`).
@@ -206,7 +211,7 @@ function ShuntingProgram:countTrainCars(trainID, trackID)
 	local cars = 0
 	for i, entry in ipairs(consist) do
 		local _, engineType = _API:vehicleGetData(entry.vehicle)
-		if engineType == nil or engineType == "None" then
+		if not TrainTracker.isDrive(engineType) then
 			cars = cars + 1
 		end
 	end
@@ -398,12 +403,7 @@ end
 ---@param text Message The message.
 ---@param color NotificationColor? The color.
 function ShuntingProgram:say(text, color)
-	local message = Message("shunting.program.message", {program = self.id, text = text})
-	if color then
-		_Com:notify(message, color)
-	else
-		_Log.write(tostring(message), Severity.INFO)
-	end
+	ShuntingJob.tell(Message("shunting.program.message", {program = self.id, text = text}), color)
 end
 
 ---Returns the track the locomotive of this program stands on alone with its driver, if it is its home track, or `nil`. Its name is compared

@@ -1,8 +1,7 @@
 local LeaveCarsTask = require("lua.Shunting.LeaveCarsTask")
 local LocoChange = require("lua.Shunting.LocoChange")
 local OwnShuntingTask = require("lua.Shunting.OwnShuntingTask")
-local Severity = require("lua.core.Utils.LogSeverity")
-local ShuntingTask = require("lua.Shunting.ShuntingTask")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
 local TrackHold = require("lua.core.TrackHold")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
@@ -128,17 +127,12 @@ function TrainShunting:new(timetable, stationIndex, trackID)
 	self.skipped = false
 end
 
----Writes a message about the shunting to the log, and optionally to the client.
+---Tells a message about the shunting, see `ShuntingJob.tell()`.
 ---@private
 ---@param text Message The message.
 ---@param color NotificationColor? If given, the message is also shown in the client with this color.
 function TrainShunting:say(text, color)
-	local message = Message("shunting.message", {locomotive = self.timetableID, text = text})
-	if color then
-		_Com:notify(message, color)
-	else
-		_Log.write(tostring(message), Severity.INFO)
-	end
+	ShuntingJob.tell(Message("shunting.message", {locomotive = self.timetableID, text = text}), color)
 end
 
 ---Returns whether the shunting has finished, or has been skipped.
@@ -220,22 +214,6 @@ function TrainShunting:getActionMessage()
 	return Message(action.count and "trainShunting.pickupCount" or "trainShunting.pickup", values)
 end
 
----Returns the couplers the locomotive couples to the cars with: the ones it is coupled to its train with, if the simulator has told them
----(see `TrainTracker:getDriverCouplings()`), or else the ones of the passenger cars for a passenger train, and of the freight cars for the others,
----as for a run-around (see `RunAround:getCouplers()`).
----@private
----@return integer
-function TrainShunting:getCouplers()
-	local seen = _Obj.trainTracker:getDriverCouplings(self.timetableID)
-	if seen then
-		return seen
-	end
-	if self.timetable:getPriority() >= 2 then
-		return ShuntingTask.PASSENGER_COUPLERS
-	end
-	return ShuntingTask.FREIGHT_COUPLERS
-end
-
 ---Starts the current action: holds the track of the train and the other track of the action for the shunting (see `TrackHolds`).
 ---If it cannot start, it is tried again (see `:onFailed()`): nothing is told to the driver before the tracks of the action are known
 ---to be right and free, so that the train is left as it is otherwise.
@@ -280,8 +258,7 @@ function TrainShunting:startAction()
 		problem = action.drop and Message("trainShunting.dropOwnTrack") or Message("shunting.sameTrack")
 	end
 	local tracks = {self.trackID, other, action.onto}
-	local holds = _Obj.trackHolds
-	local held = not problem and holds:findOthers(tracks, TrackHoldHolder.SHUNTING, self.timetableID) or nil
+	local held = not problem and _Obj.trackHolds:findOthers(tracks, TrackHoldHolder.SHUNTING, self.timetableID) or nil
 	if held then
 		problem = Message("shunting.trackHeld", {track = held.track, holder = TrackHold.describe(held.hold)})
 	end
@@ -293,13 +270,13 @@ function TrainShunting:startAction()
 	if not action.drop then
 		action.through = self:findLeavingEnd(assert(schematic), action.onto or other)
 	end
-	local task = OwnShuntingTask(assert(schematic), self.trackID, self.timetableID, action, self:getCouplers())
+	local task = OwnShuntingTask(assert(schematic), self.trackID, self.timetableID, action, ShuntingJob.getCouplersOf(self.timetableID, self.timetable))
 	-- Tried again quietly, see `:onFailed()`.
 	task:begin(self:getActionMessage(), not self.told)
-	holds:hold(self.trackID, TrackHoldHolder.SHUNTING, self.timetableID, action.drop and TrackHoldReason.SHUNTING_CARS or TrackHoldReason.SHUNTING_TARGET)
-	holds:hold(other, TrackHoldHolder.SHUNTING, self.timetableID, action.drop and TrackHoldReason.SHUNTING_TARGET or TrackHoldReason.SHUNTING_CARS)
+	task:holdTrack(self.trackID, action.drop and TrackHoldReason.SHUNTING_CARS or TrackHoldReason.SHUNTING_TARGET)
+	task:holdTrack(other, action.drop and TrackHoldReason.SHUNTING_TARGET or TrackHoldReason.SHUNTING_CARS)
 	if action.onto then
-		holds:hold(action.onto, TrackHoldHolder.SHUNTING, self.timetableID, TrackHoldReason.SHUNTING_TARGET)
+		task:holdTrack(action.onto, TrackHoldReason.SHUNTING_TARGET)
 	end
 	self.task, self.state = task, "running"
 end
@@ -363,6 +340,15 @@ function TrainShunting:startLeaving(action)
 	self.task, self.state = task, "running"
 end
 
+---Notes that the group of cars of the given train has joined this one on the given track, see `Circulations:takeCars()`: the client is told.
+---@private
+---@param join {train: string, station: string, origin: string} The group of cars.
+---@param trackID string The track.
+function TrainShunting:takeJoined(join, trackID)
+	_Obj.circulations:takeCars(join.train, join.station, join.origin)
+	self:say(Message("join.done", {train = join.train, track = trackID}), NotificationColor.GREEN)
+end
+
 ---Advances the current action, and goes on to the next one once it has been done, or finishes the shunting after the last one.
 ---@private
 function TrainShunting:updateTask()
@@ -384,14 +370,11 @@ function TrainShunting:updateTask()
 	end
 	local join = action.join
 	if join then
-		local cars = action.onto or action.pickup
-		_Obj.circulations:takeCars(join.train, join.station, join.origin)
-		self:say(Message("join.done", {train = join.train, track = tostring(cars)}), NotificationColor.GREEN)
+		self:takeJoined(join, tostring(action.onto or action.pickup))
 	end
 	local chained = action.chained
 	if chained and chained.join then
-		_Obj.circulations:takeCars(chained.join.train, chained.join.station, chained.join.origin)
-		self:say(Message("join.done", {train = chained.join.train, track = tostring(action.pickup)}), NotificationColor.GREEN)
+		self:takeJoined(chained.join, tostring(action.pickup))
 		-- Done with this one.
 		self.action = self.action + 1
 	end

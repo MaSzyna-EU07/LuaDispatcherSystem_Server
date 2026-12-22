@@ -222,6 +222,27 @@ function ReturnTimetables:tellGiven(previousID, number, next)
 	_Obj.trainLights:forget(previousID)
 end
 
+---Returns the track the train of the given finished timetable stands on, or `nil` if it is not known.
+---@param timetable ServerTimetable The finished timetable.
+---@return Track?
+function ReturnTimetables.getTrack(timetable)
+	return timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+end
+
+---Returns the vehicle with the driver of the train of the given finished timetable: the one seen at the end of the timetable (see `trains`), unless
+---the driver has left it since, e.g. changing the cab, or else the only one with a driver on the tracks of the train
+---(see `TrainTracker:findNamelessDriver()`), or `nil` if it is not found.
+---@private
+---@param timetable ServerTimetable The finished timetable.
+---@return TDynamicObject*?
+function ReturnTimetables:findDriver(timetable)
+	local known = self.trains[timetable]
+	if known and known.driver and _API:trainGetName(known.driver) then
+		return known.driver
+	end
+	return _Obj.trainTracker:findNamelessDriver(timetable.id)
+end
+
 ---Issues the return timetable of the given finished timetable to its train, standing at its final station (see `TrainCommands.giveTimetable()`).
 ---The dispatcher of the station then turns the train: its driver changes the cab, or its locomotive runs around it if it cannot go the other way
 ---otherwise (see `DispatcherTrain.runAroundOn`). A train parked during its layover gets it later, on its parking track (see `Parking`).
@@ -235,9 +256,8 @@ function ReturnTimetables:issue(timetable)
 	local runAround = known.canReverse == false
 	local next = ReturnTimetables.getNext(timetable, runAround)
 	local number = next and next.number
-	-- The vehicle seen with the driver at the end of the timetable, unless the driver has left it since, e.g. changing the cab.
-	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
-	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+	local driver = self:findDriver(timetable)
+	local track = ReturnTimetables.getTrack(timetable)
 	local problem = not number and Message("return.noNumber")
 		or not driver and Message("return.noDriver") or not track and Message("return.noTrack") or nil
 	if problem then
@@ -271,12 +291,11 @@ end
 ---@return boolean
 function ReturnTimetables:parkAtEnd(timetable, ending)
 	local id = timetable.id
-	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+	local track = ReturnTimetables.getTrack(timetable)
 	if (ending.parking or TimetableFile.PARKING_DEFAULT) <= 0 or not track then
 		return true
 	end
-	local known = self.trains[timetable] or {}
-	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
+	local driver = self:findDriver(timetable)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
 	local plan = driver and schematic and Parking.findPlan(schematic, track.id, id, ending.carrier, nil, true)
 	if not driver or not plan then
@@ -312,9 +331,8 @@ end
 ---@return boolean
 function ReturnTimetables:changeLocomotive(timetable, exchange)
 	local id = timetable.id
-	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
-	local known = self.trains[timetable] or {}
-	local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
+	local track = ReturnTimetables.getTrack(timetable)
+	local driver = self:findDriver(timetable)
 	local started, problem = false, nil
 	if not track then
 		problem = Message("return.noTrack")
@@ -399,7 +417,7 @@ end
 ---@return boolean, integer?
 function ReturnTimetables:splitCars(timetable, exchange)
 	local id = timetable.id
-	local track = timetable.stationTrackID and _Obj:getTrack(timetable.stationTrackID)
+	local track = ReturnTimetables.getTrack(timetable)
 	local state = self.splits[timetable]
 	if not track then
 		self:issue(timetable)
@@ -409,8 +427,7 @@ function ReturnTimetables:splitCars(timetable, exchange)
 		_Com:notify(Message("split.message", {train = id, track = track.id, text = text}), color)
 	end
 	if not state then
-		local known = self.trains[timetable] or {}
-		local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
+		local driver = self:findDriver(timetable)
 		if not driver then
 			self:tellNotYet(timetable, Message("split.notYet", {train = id, track = track.id, problem = Message("return.noDriver")}))
 			return false, nil

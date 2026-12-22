@@ -28,12 +28,6 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string): RunAround
 local RunAround = ShuntingJob:derive("RunAround")
 
----The couplers (a sum of the coupler bits) the locomotive couples to freight cars with.
-local FREIGHT_COUPLERS = 3
----The couplers the locomotive couples to passenger cars with, also the air pipe and the heating.
----The passenger cars are coupled to each other with 115, but the locomotive is coupled only to the car next to it.
-local PASSENGER_COUPLERS = 99
-
 ---How many seconds to wait after the locomotive has cleared the route of its move before changing its direction:
 ---the track circuits overlap, so the tracks behind it are freed before it has passed the semaphore it goes back from, and while it is still moving.
 ---Changing the direction of a moving locomotive stops it.
@@ -273,9 +267,8 @@ end
 ---once the train stands, see `:uncoupleOnceStanding()`.
 function RunAround:start()
 	assert(#self.moves == 3, "Plan the run-around first")
-	local holder, id = self:getHolder()
-	_Obj.trackHolds:hold(self.moves[1].target, holder, id, TrackHoldReason.RUN_AROUND)
-	_Obj.trackHolds:hold(self.moves[2].target, holder, id, TrackHoldReason.RUN_AROUND)
+	self:holdTrack(self.moves[1].target, TrackHoldReason.RUN_AROUND)
+	self:holdTrack(self.moves[2].target, TrackHoldReason.RUN_AROUND)
 	self.state = "moving"
 	self.move = 1
 	self.current = self.moves[1]
@@ -293,8 +286,7 @@ function RunAround:uncoupleOnceStanding()
 		return
 	end
 	self.uncoupleSent = true
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	self.consistLength = consist and #consist or nil
+	self.consistLength = _Obj.trainTracker:getConsistLength(self.timetableID)
 	if self:sendCommand(self.trackID, "Shunt", 0, 0) then
 		self.routeAllowedAt = math.max(self.routeAllowedAt, _Ticks + ShuntingJob.ROUTE_DELAY)
 	end
@@ -339,8 +331,7 @@ function RunAround:update()
 		-- The locomotive has left the track of the previous move: it is not held any longer.
 		local left = self.moves[self.move - 1]
 		if left then
-			local holder, id = self:getHolder()
-			_Obj.trackHolds:release(left.target, holder, id)
+			self:releaseTrack(left.target)
 		end
 		if self.move == #self.moves then
 			self.state = "coupling"
@@ -370,8 +361,8 @@ end
 ---@private
 ---@return boolean
 function RunAround:isUncoupled()
-	local consist = _Obj.trainTracker:getConsist(self.timetableID)
-	if not self.consistLength or not consist or #consist < self.consistLength then
+	local length = _Obj.trainTracker:getConsistLength(self.timetableID)
+	if not self.consistLength or not length or length < self.consistLength then
 		return true
 	end
 	if not self.uncouplingTold then
@@ -392,8 +383,8 @@ end
 function RunAround:updateCoupling()
 	if self.consistLength then
 		if not self.coupledAt then
-			local consist = _Obj.trainTracker:getConsist(self.timetableID)
-			if consist and #consist < self.consistLength then
+			local length = _Obj.trainTracker:getConsistLength(self.timetableID)
+			if length and length < self.consistLength then
 				return
 			end
 			self.coupledAt = _Ticks
@@ -426,21 +417,11 @@ function RunAround:onRouteSet(move)
 	self:say(Message("runAround.move", {move = self.move, moves = #self.moves, target = move.target}))
 end
 
----Returns the couplers the locomotive couples to the cars of its train with: the ones it has been coupled to them with before, if the simulator
----has told them (see `TrainTracker:getDriverCouplings()`). Otherwise the kind of the train tells them: the ones of the passenger cars
----for a passenger train, a regional or a long-distance one (see `Timetable:getPriority()`), and the ones of the freight cars for the others.
+---Returns the couplers the locomotive couples to the cars of its train with, see `ShuntingJob.getCouplersOf()`.
 ---@private
 ---@return integer
 function RunAround:getCouplers()
-	local seen = _Obj.trainTracker:getDriverCouplings(self.timetableID)
-	if seen then
-		return seen
-	end
-	local timetable = _Obj:getTimetable(self.timetableID)
-	if timetable and timetable:getPriority() >= 2 then
-		return PASSENGER_COUPLERS
-	end
-	return FREIGHT_COUPLERS
+	return ShuntingJob.getCouplersOf(self.timetableID, _Obj:getTimetable(self.timetableID))
 end
 
 return RunAround

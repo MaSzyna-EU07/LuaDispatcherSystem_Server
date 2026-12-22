@@ -118,19 +118,6 @@ function world.place(timetableID, trackID, fromID)
 	_Obj.trainTracker.heads[timetableID] = {track = trackID, from = fromID}
 end
 
----Returns the lines of the log which contain the given text (a plain text, not a pattern).
----@param text string The text.
----@return string[]
-function world.findInLog(text)
-	local lines = {}
-	for i, line in ipairs(world.log) do
-		if line.text:find(text, 1, true) then
-			table.insert(lines, line.text)
-		end
-	end
-	return lines
-end
-
 world.reset()
 
 return world
