@@ -167,10 +167,10 @@ function DispatcherTrain:getStationTracksFor(schematic)
 		local station = schematic.index.stations[name]
 		local needsPlatform = self:stopsAtPlatform(name, station)
 		shown = shown or name
-		for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-			local tile = station.tracks[trackName]
+		for j, stationTrack in ipairs(schematic.index:getStationTracks(name)) do
+			local tile = stationTrack.tile
 			local track = tile:getTrack()
-			if track and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile) then
+			if track and (not needsPlatform or stationTrack.platform) and self:fitsOn(tile) then
 				table.insert(places, {station = name, tile = tile, track = track})
 			end
 		end

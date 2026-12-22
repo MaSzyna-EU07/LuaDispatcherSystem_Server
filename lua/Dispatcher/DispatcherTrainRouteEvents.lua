@@ -147,9 +147,7 @@ function DispatcherTrain:setPendingRoutes()
 			self.pendingRoutes[semaphoreID] = nil
 		elseif route then
 			local _, dispatched = self.schematic:setRoute(route)
-			for j = 1, dispatched do
-				_Obj.setRoutes:note(route.itineraries[j].semaphore, self.timetable.id, self.schematic, self.pendingRoutes[semaphoreID])
-			end
+			self:noteRoutes(route, dispatched, self.pendingRoutes[semaphoreID])
 			if dispatched > 0 then
 				self.pendingRoutes[semaphoreID] = nil
 			end
@@ -188,29 +186,18 @@ function DispatcherTrain:fitSubstituteRoute(route, trackID)
 end
 
 ---Takes the given route for the substitute signal lit by hand, which fits the plan of this train as told (see `:fitSubstituteRoute()`),
----as its own once the given number of its itineraries have been set: as if this train had set it (see `:dispatchRoute()`), it goes on
----to the next step, or from the semaphore where the part set ends. The client is told.
+---as its own once the given number of its itineraries have been set, as if this train had set it (see `:takeSetRoute()`). The client is told.
 ---@param route Route The route.
 ---@param dispatched integer How many of its itineraries have been set.
 ---@param fit true|string How it fits the plan.
 function DispatcherTrain:takeSubstituteRoute(route, dispatched, fit)
 	local id = self.timetable.id
-	local step = self.steps[self.step]
-	for i = 1, dispatched do
-		self.routesSet = true
-		_Obj.setRoutes:note(route.itineraries[i].semaphore, id, self.schematic, self.step)
-	end
 	local start = assert(route:getStartSemaphore())
 	_Com:notify(Message("route.substituteForTrain", {semaphore = start, train = id}), NotificationColor.GREEN)
-	if dispatched == route:count() and fit == true then
-		step.resumeSemaphore, step.resumeFrom = nil, nil
-		self.step = self.step + 1
-		_Log.write(string.format("Train %s takes the substitute signal of %s lit by hand as its route to its next step", id, start), Severity.INFO)
-		return
-	end
-	step.resumeSemaphore = dispatched == route:count() and fit --[[@as string]] or route.itineraries[dispatched + 1].semaphore
-	step.resumeFrom = route:getLastTrackOf(dispatched)
-	_Log.write(string.format("Train %s takes the substitute signal of %s lit by hand as its route up to %s", id, start, step.resumeSemaphore), Severity.INFO)
+	local step = self.steps[self.step]
+	local completed = self:takeSetRoute(route, dispatched, fit ~= true and fit --[[@as string]] or nil)
+	local place = completed and "to its next step" or "up to " .. tostring(step.resumeSemaphore)
+	_Log.write(string.format("Train %s takes the substitute signal of %s lit by hand as its route %s", id, start, place), Severity.INFO)
 end
 
 return DispatcherTrain

@@ -150,6 +150,7 @@ T.test("a side track without a platform is taken before a nearer one with a plat
 	local t5 = {trackID = "T5", stationName = "Station", stationTrack = "5", getTrack = function() return nil end, getLocation = function() return "T5" end}
 	station.tracks["5"] = t5
 	station.platforms["4"] = "1"
+	st.index:indexStationTracks()
 	local doesPathExist, getTrackDistance = st.doesPathExist, st.index.getTrackDistance
 	st.doesPathExist = function(self, tiles, mode) return tiles[2] == t5 or doesPathExist(self, tiles, mode) end
 	st.index.getTrackDistance = function(self, a, b) return b == "T5" and 100 or getTrackDistance(self, a, b) end

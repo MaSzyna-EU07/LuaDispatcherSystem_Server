@@ -37,7 +37,7 @@ local DispatcherTrain = Class:derive("DispatcherTrain")
 ---@field park boolean? Set on the side track a train which cannot go on stays on, see `DispatcherTrain:planParking()`.
 ---@field reverses boolean? Set on the station track the train changes its direction on to go on, as its way through the map leads back from there
 ---(see `MapPathNode.reverses`): the way out of it is set only once the train is on that track, see `DispatcherTrain:isStepReady()`.
----@field turnStarted boolean? Set once the locomotive of the train has started to run around it on this step, where the train changes
+---@field runAroundStarted boolean? Set once the locomotive of the train has started to run around it on this step, where the train changes
 ---its direction, see `DispatcherTrain:turnAtStation()`.
 ---@field runAroundRetryAt integer? When the run-around of the locomotive on this step, which has not started, is tried again, as `_Ticks`,
 ---see `DispatcherTrain:turnAtStation()`.
@@ -86,7 +86,7 @@ local STAND_TIME = 5
 ---A train waits for overtaking, or stays when it cannot go on, on a track which the trains going through the station use
 ---only if no other train will need that track within this many seconds, see `DispatcherTrain:getTrainNeedingTrack()`.
 local MAIN_TRACK_FREE_TIME = 15 * 60
----After how many seconds a run-around which has not started, e.g. as no way around the train is free, is tried again, see `DispatcherTrain:startRunAround()`.
+---After how many seconds a run-around which has not started, e.g. as no way around the train is free, is tried again, see `DispatcherTrain:tryRunAround()`.
 local RUN_AROUND_RETRY = 30
 
 ---Creates a train to be dispatched through a schematic. Call `:plan()` to make its plan.
@@ -144,9 +144,8 @@ function DispatcherTrain:new(schematic, timetable)
 	self.runAroundOn = nil
 	---Whether the driver is to change the cab once the train stands, see `:changeCabIfNeeded()`.
 	self.waitsToStand = false
-	---Whether the run-around on `runAroundOn` has been tried already, so that the client is told why it has not started only the first time.
-	self.runAroundTried = false
-	---When the run-around on `runAroundOn`, which has not started, is tried again, as `_Ticks`, or `nil` before the first try.
+	---When the run-around on `runAroundOn`, which has not started, is tried again, as `_Ticks`, or `nil` before the first try,
+	---see `:tryRunAround()`.
 	---@type integer?
 	self.runAroundRetryAt = nil
 	---Whether the run-around on `runAroundOn` has started.
@@ -574,19 +573,17 @@ function DispatcherTrain:getSideTrackTile(fromTile, toTile)
 	local throughTracks = index:getThroughTracks()
 	-- The tracks which the trains going through the station use are checked only if no other track is free.
 	local candidates, throughCandidates, distances, platforms = {}, {}, {}, {}
-	for i, station in ipairs(_Utils.tableGetSortedKeys(index.stations)) do
-		for j, trackName in ipairs(_Utils.tableGetSortedKeys(index.stations[station].tracks)) do
-			local tile = index.stations[station].tracks[trackName]
-			if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
-				and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
-				local distance = math.huge
-				for trackID, _ in pairs(mainTracks) do
-					distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
-				end
-				table.insert(throughTracks[tile.trackID] and throughCandidates or candidates, tile)
-				distances[tile] = distance
-				platforms[tile] = index.stations[station].platforms[trackName] ~= nil
+	for i, track in ipairs(index:getStationTracks()) do
+		local tile = track.tile
+		if not mainTracks[tile.trackID] and not self:isTrackTaken(tile) and self:fitsOn(tile)
+			and self.schematic:doesPathExist({fromTile, tile}, PathMode.TRAIN, nil, nil, self:isElectric()) and (not toTile or self:canGoOnForward(fromTile, tile, toTile)) then
+			local distance = math.huge
+			for trackID, _ in pairs(mainTracks) do
+				distance = math.min(distance, index:getTrackDistance(trackID, tile.trackID))
 			end
+			table.insert(throughTracks[tile.trackID] and throughCandidates or candidates, tile)
+			distances[tile] = distance
+			platforms[tile] = track.platform ~= nil
 		end
 	end
 	local function nearestFirst(a, b)
@@ -962,19 +959,26 @@ end
 
 ---Starts the run-around of the locomotive of this train, standing on `runAroundOn`, see `:mayRunAroundOn()`; a locomotive which pushes the train
 ---leaves from its rear end (see `RunAround:plan()`). The locomotive is uncoupled once the train stands (see `RunAround`).
----A run-around which does not start, e.g. as no way around the train is free, or its tracks are held for others, is tried again every
----`RUN_AROUND_RETRY` seconds; the client is told why only the first time. Once it has finished, the train gets a new plan (see `Objects:updateRunArounds()`).
+---A run-around which does not start is tried again later (see `:tryRunAround()`). Once it has finished, the train gets a new plan (see `Objects:updateRunArounds()`).
 ---@private
 function DispatcherTrain:startRunAround()
 	self:setStatus(TrainWaitReason.RUN_AROUND)
-	if self.runAroundStarted or (self.runAroundRetryAt and _Ticks < self.runAroundRetryAt) then
+	self:tryRunAround(self, _Obj:assertGetTrack(assert(self.runAroundOn)))
+end
+
+---Tries to start the run-around of the locomotive of this train on the given track, unless it has started already. One which does not start,
+---e.g. as no way around the train is free, or its tracks are held for others, is tried again every `RUN_AROUND_RETRY` seconds; the client
+---is told why only the first time.
+---@private
+---@param state DispatcherTrain|TrainStep Where it is kept whether it has started (`runAroundStarted`), and when it is tried again (`runAroundRetryAt`): this train, for the one on `runAroundOn`, or the step the train changes its direction on, see `:turnAtStation()`.
+---@param track Track The track the train stands on.
+function DispatcherTrain:tryRunAround(state, track)
+	if state.runAroundStarted or _Ticks < (state.runAroundRetryAt or 0) then
 		return
 	end
-	self.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
-	local track = _Obj:assertGetTrack(assert(self.runAroundOn))
-	local first = not self.runAroundTried
-	self.runAroundTried = true
-	self.runAroundStarted = _Obj:startRunAround(track, not first)
+	local first = state.runAroundRetryAt == nil
+	state.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
+	state.runAroundStarted = _Obj:startRunAround(track, not first)
 end
 
 ---Returns whether the front of this train, standing on the track of the given tile, is past a semaphore: no semaphore guards that track
@@ -1401,8 +1405,7 @@ end
 function DispatcherTrain:reportTrackLength(entry, stationTile)
 	local id = self.timetable.id
 	local trainLength = _Obj.trainTracker:getLength(id)
-	local station = self.schematic.index.stations[entry.name]
-	local planned = entry.track and station and station.tracks[entry.track]
+	local planned = self.schematic.index:getStationTile(entry.name, entry.track)
 	local message = nil
 	if not self:fitsOn(stationTile) then
 		message = Message("train.fitsNowhere", {train = id, length = math.floor(trainLength or 0), station = entry.name,
@@ -1436,8 +1439,6 @@ function DispatcherTrain:dispatchRoute(route, reason)
 	local part, substitute = self:cutAtSubstitute(route, step)
 	if substitute then
 		reason = string.format("%s can show only a substitute signal, which is lit when the train is in front of it", substitute)
-	end
-	if substitute then
 		self:setStatus(TrainWaitReason.SUBSTITUTE, substitute)
 	end
 	if part:count() == 0 then
@@ -1450,24 +1451,60 @@ function DispatcherTrain:dispatchRoute(route, reason)
 		local nextStep = self.steps[self.step + 1]
 		self:setStatus(TrainWaitReason.NO_ROUTE, nextStep and DispatcherTrain.getPlaceText(nextStep.tile) or nil)
 	end
-	for i = 1, dispatched do
-		local semaphoreID = part.itineraries[i].semaphore
-		if semaphoreID then
-			self.routesSet = true
-			_Obj.setRoutes:note(semaphoreID, id, self.schematic, self.step)
-		end
-	end
-	if success and not part.rest then
-		step.resumeSemaphore, step.resumeFrom = nil, nil
-		self.step = self.step + 1
+	local completed = self:takeSetRoute(part, dispatched, part.rest)
+	if completed then
 		return true
 	end
 	if dispatched > 0 then
-		step.resumeSemaphore = success and part.rest or part.itineraries[dispatched + 1].semaphore
-		step.resumeFrom = part:getLastTrackOf(dispatched)
 		_Log.write(string.format("Route of train %s set up to semaphore %s%s; the rest will be set from there", id, step.resumeSemaphore, reason and (", as " .. reason) or ""), Severity.INFO)
 	end
 	return false
+end
+
+---Notes that the given number of the first itineraries of the given route have been set for this train out of the given step (see `SetRoutes`).
+---@private
+---@param route Route The route.
+---@param count integer How many of its itineraries have been set.
+---@param stepIndex integer The step the route leads out of.
+function DispatcherTrain:noteRoutes(route, count, stepIndex)
+	for i = 1, count do
+		local semaphoreID = route.itineraries[i].semaphore
+		if semaphoreID then
+			self.routesSet = true
+			_Obj.setRoutes:note(semaphoreID, self.timetable.id, self.schematic, stepIndex)
+		end
+	end
+end
+
+---Takes the given route out of the current step, of which the given number of the first itineraries have been set, as the one of this train:
+---goes on to the next step, if the whole route has been set and it leads there, or notes the semaphore where the rest starts
+---(see `TrainStep.resumeSemaphore`). Nothing changes in the plan if none of them has been set. Returns whether it has gone on to the next step.
+---@private
+---@param route Route The route.
+---@param count integer How many of its itineraries have been set.
+---@param rest string? The semaphore the route goes on from after its end, or `nil` if it leads to the next step.
+---@return boolean
+function DispatcherTrain:takeSetRoute(route, count, rest)
+	self:noteRoutes(route, count, self.step)
+	local whole = count == route:count()
+	if whole and not rest then
+		self:completeStep()
+		return true
+	end
+	if count > 0 then
+		local step = self.steps[self.step]
+		step.resumeSemaphore = whole and rest or route.itineraries[count + 1].semaphore
+		step.resumeFrom = route:getLastTrackOf(count)
+	end
+	return false
+end
+
+---Makes the current step of this train done: goes on to the next one in its plan.
+---@private
+function DispatcherTrain:completeStep()
+	local step = self.steps[self.step]
+	step.resumeSemaphore, step.resumeFrom = nil, nil
+	self.step = self.step + 1
 end
 
 ---Returns the part of the given route out of the given step up to its first semaphore which can show only the substitute signal
@@ -1777,11 +1814,9 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train.
 ---@return boolean
 function DispatcherTrain:hasPlatform(trackID, schematic)
-	for name, station in pairs((schematic or self.schematic).index.stations) do
-		for trackName, tile in pairs(station.tracks) do
-			if tile.trackID == trackID and station.platforms[trackName] then
-				return true
-			end
+	for i, track in ipairs((schematic or self.schematic).index:getStationTracks()) do
+		if track.tile.trackID == trackID and track.platform then
+			return true
 		end
 	end
 	return false
@@ -1893,10 +1928,9 @@ function DispatcherTrain:findRouteToAlternativeTrack(resumeTile, stepIndex)
 	local needsPlatform = station.platforms[planned.stationTrack] ~= nil
 	local following = self.steps[stepIndex + 1]
 	local candidates = {}
-	for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-		local tile = station.tracks[trackName]
-		if not _IsSameTrack(tile, planned) and (not needsPlatform or station.platforms[trackName]) and self:fitsOn(tile) then
-			table.insert(candidates, tile)
+	for i, track in ipairs(self.schematic.index:getStationTracks(step.entry.name)) do
+		if not _IsSameTrack(track.tile, planned) and (not needsPlatform or track.platform) and self:fitsOn(track.tile) then
+			table.insert(candidates, track.tile)
 		end
 	end
 	_Random:derive("alternative_track", self.timetable.id, step.entry.name):shuffle(candidates)
@@ -1968,7 +2002,7 @@ end
 function DispatcherTrain:skipPassedStep(route)
 	local message = Message("train.passedStart", {train = self.timetable.id, semaphore = tostring(route:getStartSemaphore())})
 	_Com:notify(message, NotificationColor.ORANGE, Severity.ERROR)
-	self.step = self.step + 1
+	self:completeStep()
 end
 
 ---If this train has come onto another track of the station of its current step than the planned one, e.g. by a route set by hand
@@ -1982,13 +2016,10 @@ function DispatcherTrain:followArrivalOnOtherTrack()
 	if self.step == 1 or not step.entry or not head or head.track == step.tile.trackID then
 		return
 	end
-	local station = self.schematic.index.stations[step.entry.name]
 	local tile = nil
-	if station then
-		for i, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-			if station.tracks[trackName].trackID == head.track then
-				tile = station.tracks[trackName]
-			end
+	for i, stationTrack in ipairs(self.schematic.index:getStationTracks(step.entry.name)) do
+		if stationTrack.tile.trackID == head.track then
+			tile = stationTrack.tile
 		end
 	end
 	local track = step.tile:getTrack()
@@ -2121,18 +2152,13 @@ function DispatcherTrain:turnAtStation(track)
 	if not step.reverses or self.timetable.stations[current] ~= step.entry or not self.timetable:turnsAt(current) then
 		return false
 	end
-	if _Obj.trainTracker:canReverse(id) ~= false or step.turnStarted and not _Obj:getRunAround(id) then
+	if _Obj.trainTracker:canReverse(id) ~= false or step.runAroundStarted and not _Obj:getRunAround(id) then
 		return false
 	end
-	-- Tried again every `RUN_AROUND_RETRY` seconds until it starts, e.g. once a way around the train is free; the client is told why only the first time.
-	if not step.turnStarted and _Ticks >= (step.runAroundRetryAt or 0) then
-		local first = step.runAroundRetryAt == nil
-		if first then
-			_Log.write(string.format("Train %s changes its direction at %s: its locomotive is run around it", id, step.entry.name), Severity.INFO)
-		end
-		step.runAroundRetryAt = _Ticks + RUN_AROUND_RETRY
-		step.turnStarted = _Obj:startRunAround(track, not first)
+	if not step.runAroundRetryAt then
+		_Log.write(string.format("Train %s changes its direction at %s: its locomotive is run around it", id, step.entry.name), Severity.INFO)
 	end
+	self:tryRunAround(step, track)
 	if _Obj:getRunAround(id) then
 		return true, "its locomotive runs around it"
 	end
@@ -2235,8 +2261,7 @@ end
 ---@param entry TimetableEntry The entry of the timetable issued again.
 function DispatcherTrain:moveStopToTrack(index, entry)
 	local step = self.steps[index]
-	local station = self.schematic.index.stations[entry.name]
-	local tile = station and entry.track and station.tracks[entry.track]
+	local tile = self.schematic.index:getStationTile(entry.name, entry.track)
 	local tiles = {self.steps[index - 1].tile, tile, self.steps[index + 1] and self.steps[index + 1].tile}
 	if tile and self.schematic:doesPathExist(tiles, PathMode.TRAIN, nil, nil, self:isElectric()) then
 		_Log.write(string.format("Train %s goes to track %s of station %s, as its timetable issued again says", self.timetable.id, entry.track, entry.name), Severity.INFO)

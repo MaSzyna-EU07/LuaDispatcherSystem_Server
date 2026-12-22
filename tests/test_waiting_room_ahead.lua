@@ -22,11 +22,11 @@ end
 local entrance, wayOut = {warpID = "W", trackID = "inW"}, {warpID = "E", trackID = "outE", isSceneryEnd = function() return false end}
 local nextSchematic = {
 	shortcut = "NEXT",
-	index = {
+	index = T.index({
 		hasControllableSemaphores = true,
 		stations = {Y = {tracks = {["1"] = stationTrack("1"), ["2"] = stationTrack("2")}, platforms = {["1"] = "1"}}},
 		getExit = function(_, id) return ({W = entrance, E = wayOut})[id] end,
-	},
+	}),
 	doesPathExist = function() return true end,
 	dispatcher = {trains = {}},
 }
@@ -60,7 +60,7 @@ local function train(priority, stopsAtY)
 	occupants, needed, noted, canEnter = {}, {}, nil, false
 	nextSchematic.dispatcher.trains = {}
 	local y = stopsAtY and {name = "Y", track = "1", arrival = Time.hm(10, 10), departure = Time.hm(10, 11)} or {name = "Y"}
-	local t = DispatcherTrain({shortcut = "THIS", name = "This", index = {stations = {}}, dispatcher = {trains = {}}},
+	local t = DispatcherTrain({shortcut = "THIS", name = "This", index = T.index({stations = {}}), dispatcher = {trains = {}}},
 		{id = "T1", getPriority = function() return priority end, getMaxSpeed = function() return 80 end,
 		stations = {{name = "X", departure = Time.hm(10, 0)}, y, {name = "Z", arrival = Time.hm(10, 30)}}})
 	---@diagnostic disable-next-line: duplicate-set-field

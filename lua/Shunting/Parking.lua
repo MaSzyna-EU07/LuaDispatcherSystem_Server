@@ -224,15 +224,11 @@ end
 ---@param stationTrack string? The number of the track of the station the train departs from.
 ---@return string?
 function Parking.findPlatform(schematic, station, stationTrack)
-	local stationData = schematic.index.stations[station]
-	if not stationData then
-		return nil
-	end
-	local numbers = stationTrack and {tostring(stationTrack)} or _Utils.tableGetSortedKeys(stationData.tracks)
-	for i, number in ipairs(numbers) do
-		local tile = stationData.tracks[number]
-		if tile and tile.trackID and schematic:getPathTarget(tile.trackID, PathMode.SHUNT) then
-			return tile.trackID
+	for i, track in ipairs(schematic.index:getStationTracks(station)) do
+		local trackID = track.tile.trackID
+		local wanted = not stationTrack or track.number == tostring(stationTrack)
+		if wanted and trackID and schematic:getPathTarget(trackID, PathMode.SHUNT) then
+			return trackID
 		end
 	end
 	return nil
@@ -253,8 +249,7 @@ function Parking.departsFrom(schematic, trackID, first)
 	if not first.track then
 		return true
 	end
-	local stationData = schematic.index.stations[first.name]
-	local given = stationData and stationData.tracks[tostring(first.track)]
+	local given = schematic.index:getStationTile(first.name, tostring(first.track))
 	return given ~= nil and given.trackID == trackID
 end
 

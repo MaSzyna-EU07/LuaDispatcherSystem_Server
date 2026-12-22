@@ -181,16 +181,16 @@ end
 ---@return Tile[]
 function StationTrackPicker:getCandidates(i, prevTile)
 	local entry = self.entries[i]
-	local station = self.schematic.index.stations[entry.name]
-	if not station then
-		return {}
-	end
+	local index = self.schematic.index
 	-- Get preferred (in the timetable entry), current (where the train is at right now), and shuffled other station tiles.
-	local preferred = entry.track and station.tracks[entry.track]
+	local preferred = index:getStationTile(entry.name, entry.track)
 	local current = nil
 	local others = {}
-	for j, trackName in ipairs(_Utils.tableGetSortedKeys(station.tracks)) do
-		local stationTile = station.tracks[trackName]
+	-- Whether the track of each tile has a platform.
+	local platforms = {}
+	for j, track in ipairs(index:getStationTracks(entry.name)) do
+		local stationTile = track.tile
+		platforms[stationTile] = track.platform ~= nil
 		if _IsSameTrack(stationTile, prevTile) then
 			current = stationTile
 		elseif stationTile ~= preferred then
@@ -201,7 +201,7 @@ function StationTrackPicker:getCandidates(i, prevTile)
 	if self.platformsFirst then
 		local withPlatform, without = {}, {}
 		for j, stationTile in ipairs(others) do
-			table.insert(station.platforms[stationTile.stationTrack] and withPlatform or without, stationTile)
+			table.insert(platforms[stationTile] and withPlatform or without, stationTile)
 		end
 		for j, stationTile in ipairs(without) do
 			table.insert(withPlatform, stationTile)

@@ -22,7 +22,7 @@ local station = tile("st1", {stationName = "X", stationTrack = "1"})
 local routes
 local schematic = {
 	shortcut = "TEST", name = "Test",
-	index = {
+	index = T.index({
 		hasControllableSemaphores = true,
 		tracks = {exitW = {}, st1 = {stationID = "X"}, exitE = {}},
 		exits = {W = exitW, E = exitE},
@@ -30,7 +30,7 @@ local schematic = {
 		semaphoresBeforeEntrance = {},
 		assertGetExit = function(self, id) return self.exits[id] end,
 		getTrack = function(self, id) return self.tracks[id] end,
-	},
+	}),
 	pathfind = function(_, from, to) return {{semaphore = "S_" .. from, route = from .. "->" .. to, speed = 100, trackList = {}}} end,
 	setRoute = function(_, route)
 		local itineraries = route.itineraries

@@ -152,7 +152,7 @@ T.test("a train turning around stays with its dispatcher until it gets its retur
 end)
 
 -- Where a train waiting for its way out waits: station ST, track 3 with a platform, track 5 with none, track 4 with one too.
-local index = {stations = {ST = {tracks = {["3"] = {trackID = "T3"}, ["4"] = {trackID = "T4"}, ["5"] = {trackID = "T5"}}, platforms = {["3"] = true, ["4"] = true}}}}
+local index = T.index({stations = {ST = {tracks = {["3"] = {trackID = "T3"}, ["4"] = {trackID = "T4"}, ["5"] = {trackID = "T5"}}, platforms = {["3"] = true, ["4"] = true}}}})
 local timetables = {}
 
 ---Returns a train of the given priority on its way through the station without a stop, waiting for its way out at the end of track T3,

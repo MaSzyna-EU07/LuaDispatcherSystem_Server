@@ -21,10 +21,11 @@ local function picker(stations, edges, startTile, entries, exitTile, seed, runAr
 		reachable[e[1]] = reachable[e[1]] or {}
 		reachable[e[1]][e[2]] = true
 	end
-	local index = {stations = {}}
+	local indexed = {}
 	for name, tracks in pairs(stations) do
-		index.stations[name] = {tracks = tracks, platforms = platforms and platforms[name] or {}}
+		indexed[name] = {tracks = tracks, platforms = platforms and platforms[name] or {}}
 	end
+	local index = T.index({stations = indexed})
 	local schematic = {
 		shortcut = "TEST", index = index,
 		doesPathExist = function(_, tiles) return reachable[tiles[1]] ~= nil and reachable[tiles[1]][tiles[2]] == true end,

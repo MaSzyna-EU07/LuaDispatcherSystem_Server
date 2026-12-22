@@ -21,11 +21,11 @@ local stationTracks = {st1 = "X", st2 = "Y"}
 local dispatched
 local schematic = {
 	shortcut = "TEST",
-	index = {
+	index = T.index({
 		getTrack = function(_, id) return {stationID = stationTracks[id]} end,
 		getThroughTracks = function() return {} end,
 		stations = {},
-	},
+	}),
 	pathfind = function(_, from, to) return {{route = from .. "->" .. to, speed = 100, trackList = {}}} end,
 	setRoute = function(_, route) table.insert(dispatched, route.itineraries[1].route) return true, route:count() end,
 	doesPathExist = function() return true end,
@@ -216,7 +216,7 @@ T.test("a run-around where the train changes its direction which has not started
 	t:dispatch()
 	_Ticks = 90
 	t:dispatch()
-	assert(#runArounds == 3 and t.steps[2].turnStarted, "started more than once")
+	assert(#runArounds == 3 and t.steps[2].runAroundStarted, "started more than once")
 	restoreObjects()
 end)
 
@@ -274,7 +274,7 @@ T.test("only the stations of the time the train comes through the schematic are 
 	local elsewhere = {shortcut = "ELSE"}
 	local mapIndex = _MapIndex
 	_MapIndex = {getSchematicForStation = function(_, name) return name == "X" and schematic or elsewhere end}
-	schematic.index.stations = {X = {tracks = {}, platforms = {}}}
+	T.setStations(schematic.index, {X = {tracks = {}, platforms = {}}})
 	local first, again = entry("X", Time.hm(10, 10), Time.hm(10, 12)), entry("X", Time.hm(10, 40), Time.hm(10, 42))
 	local passing = entry("X", nil, nil)
 	local timetable = {id = "R11", currentStation = 1, stations = {entry("A", nil, Time.hm(10, 0)), first, entry("B", Time.hm(10, 20), Time.hm(10, 25)), again, passing, entry("C", Time.hm(11, 0))}}
@@ -287,7 +287,7 @@ T.test("only the stations of the time the train comes through the schematic are 
 	entries = t:getStationEntries(true)
 	assert(#entries == 2 and entries[2] == passing, "with it, if the train goes back from here")
 	_MapIndex = mapIndex
-	schematic.index.stations = {}
+	T.setStations(schematic.index, {})
 end)
 
 T.test("the train departing earlier is dispatched first", function()
@@ -303,7 +303,7 @@ end)
 T.test("a train standing on the picked station track departs from there", function()
 	local d = newDispatcher()
 	local stTile = tile("st1", "X")
-	schematic.index.stations = {X = {tracks = {["1"] = stTile}, platforms = {}}}
+	T.setStations(schematic.index, {X = {tracks = {["1"] = stTile}, platforms = {}}})
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
 	local stop = entry("X", Time.hm(10, 0), Time.hm(10, 5))
 	local timetable = {id = "R6", currentStation = 1, stations = {stop, entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
@@ -315,7 +315,7 @@ end)
 T.test("no step to the exit if it cannot be reached through the picked station tracks", function()
 	local d = newDispatcher()
 	local stTile = tile("st1", "X")
-	schematic.index.stations = {X = {tracks = {["1"] = stTile}, platforms = {}}}
+	T.setStations(schematic.index, {X = {tracks = {["1"] = stTile}, platforms = {}}})
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
 	local reachable = schematic.doesPathExist
 	schematic.doesPathExist = function(_, tiles) return tiles[2].trackID ~= "exitE" end
@@ -328,7 +328,7 @@ end)
 
 T.test("a train is dispatched only up to the step before a tile without a track", function()
 	local d = newDispatcher()
-	schematic.index.stations = {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}}
+	T.setStations(schematic.index, {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}})
 	DispatcherTrain.getExitTile = function() return tile(nil) end
 	local timetable = {id = "R8", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile("exitW"), timetable)
@@ -338,7 +338,7 @@ end)
 
 T.test("a train coming from a tile without a track keeps only that step and is not dispatched", function()
 	local d = newDispatcher()
-	schematic.index.stations = {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}}
+	T.setStations(schematic.index, {X = {tracks = {["1"] = tile("st1", "X")}, platforms = {}}})
 	DispatcherTrain.getExitTile = function() return tile("exitE") end
 	local timetable = {id = "R9", currentStation = 1, stations = {entry("X", Time.hm(10, 0), Time.hm(10, 5)), entry("B", Time.hm(10, 30))}, isFinished = function() return false end, getPriority = function() return 2 end}
 	d:registerTrain(tile(nil), timetable)

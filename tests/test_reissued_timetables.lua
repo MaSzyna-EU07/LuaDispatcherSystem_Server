@@ -28,11 +28,11 @@ local st1, st2, st3 = tile("st1", "1"), tile("st2", "2"), tile("st3", "3")
 local station = {tracks = {["1"] = st1, ["2"] = st2, ["3"] = st3}, platforms = {}}
 local schematic = {
 	shortcut = "TEST",
-	index = {
+	index = T.index({
 		stations = {X = station},
 		getTrack = function(_, id) return {stationID = id:sub(1, 2) == "st" and "X" or nil} end,
 		semaphoresBeforeEntrance = {},
-	},
+	}),
 	pathfind = function(_, from, to)
 		local trackList = from == "exitW" and {"inW", to} or {to}
 		local tracks = {}

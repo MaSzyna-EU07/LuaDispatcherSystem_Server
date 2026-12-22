@@ -327,19 +327,12 @@ function Dispatcher:tick()
 		end
 	end
 	-- Trains already here: they have not come through an exit, e.g. when the scenery starts or a train is spawned on a station track.
-	for i, station in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations)) do
-		for j, stationTrack in ipairs(_Utils.tableGetSortedKeys(self.schematic.index.stations[station].tracks)) do
-			local tile = self.schematic.index.stations[station].tracks[stationTrack]
-			local track = tile:getTrack()
-			if track then
-				local timetableID = track:getTimetable()
-				if timetableID then
-					local timetable = _Obj:getTimetable(timetableID)
-					if timetable then
-						self:registerTrain(tile, timetable, true)
-					end
-				end
-			end
+	for i, stationTrack in ipairs(self.schematic.index:getStationTracks()) do
+		local track = stationTrack.tile:getTrack()
+		local timetableID = track and track:getTimetable()
+		local timetable = timetableID and _Obj:getTimetable(timetableID)
+		if timetable then
+			self:registerTrain(stationTrack.tile, timetable, true)
 		end
 	end
 	-- Dispatch trains for which we've got a plan (step list).

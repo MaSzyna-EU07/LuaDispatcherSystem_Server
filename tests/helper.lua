@@ -20,6 +20,24 @@ function helper.noop()
 	return setmetatable({}, {__index = function() return function() end end})
 end
 
+---Gives the functions of `SchematicIndex` to the given stand-in for an index with its `stations`, whose tracks are indexed.
+---What it has itself stays.
+---@param index table The stand-in index.
+---@return table
+function helper.index(index)
+	setmetatable(index, {__index = require("lua.core.SchematicIndex")})
+	index:indexStationTracks()
+	return index
+end
+
+---Replaces the stations of the given index, or of a stand-in for it, and indexes their tracks.
+---@param index table The index.
+---@param stations table<string, table> The stations, by their names.
+function helper.setStations(index, stations)
+	index.stations = stations
+	index:indexStationTracks()
+end
+
 ---Makes the pathfinding of the given stand-in schematic (`pathfind`, `pathfindTiles`) give routes (see `Route`) made of the lists
 ---of itineraries its functions give.
 ---@param schematic table The stand-in schematic.

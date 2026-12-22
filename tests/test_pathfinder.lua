@@ -200,7 +200,7 @@ end)
 ---Two schematics: the start one has exits W and E, both leading to the target one.
 ---`reachable` tells which exits the train standing on the start schematic can get to.
 local function mapSetup(reachable)
-	local target = {shortcut = "T", index = {getExits = function() return {} end, stations = {}}}
+	local target = {shortcut = "T", index = T.index({getExits = function() return {} end, stations = {}})}
 	local start = {shortcut = "S"}
 	local function exitTile(id, warpID)
 		return fakeExit{warpSuburban = false, warpID = id, getWarpDestination = function() return fakeExit{warpSuburban = false, schematic = target, warpID = warpID} end}
@@ -468,7 +468,7 @@ T.test("DispatcherTrain: the way leads to another track of the final station, or
 		local start, target, exits = mapSetup({W = true, E = true})
 		local function trackTile(name) return {stationTrack = name, getLocation = function() return "T:" .. name end} end
 		local tracks = {["1"] = trackTile("1"), ["2"] = trackTile("2")}
-		target.index.stations = {Final = {tracks = tracks, platforms = {}}}
+		T.setStations(target.index, {Final = {tracks = tracks, platforms = {}}})
 		target.index.getExit = function(_, id) return {warpID = id} end
 		target.doesPathExist = function(_, tiles) return reachable[tiles[1].warpID .. ":" .. tiles[2].stationTrack] == true end
 		_MapIndex = {getSchematicForStation = function(_, name) return name == "Final" and target or start end, getBlockadeEntry = function() return nil end}

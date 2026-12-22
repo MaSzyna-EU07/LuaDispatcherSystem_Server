@@ -19,11 +19,11 @@ end}
 -- The track of the exit W of Y, onto the blockade B, and the track of its other exit.
 local lineTrack, otherTrack = {id = "lineW"}, {id = "otherE"}
 local far = {
-	index = {
+	index = T.index({
 		hasControllableSemaphores = true,
 		stations = {Y = {tracks = {["1"] = trackY1}, platforms = {["1"] = "1"}}},
 		getExit = function(_, id) return id == "W" and {warpID = "W"} or nil end,
-	},
+	}),
 	doesPathExist = function() return true end,
 	dispatcher = {trains = setmetatable({}, {__index = function(_, id)
 		local exitTrack = farPlans[id]
@@ -45,12 +45,12 @@ local function itinerary(semaphore, from, to)
 end
 local schematic = {
 	shortcut = "TEST",
-	index = {
+	index = T.index({
 		stations = {X = {tracks = {["1"] = st1}, platforms = {}}},
 		getTrack = function(_, id) return {stationID = id == "st1" and "X" or nil} end,
 		semaphoresBeforeEntrance = {},
 		getSemaphore = function(_, id) return id == "X_E" and semaphoreE or nil end,
-	},
+	}),
 	-- The way out is taken when `wayTaken` is set, e.g. by a train coming the other way along the line.
 	pathfind = function(_, from, to, mode, ignoreOccupied)
 		if wayTaken and not ignoreOccupied then

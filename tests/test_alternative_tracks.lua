@@ -26,7 +26,7 @@ local st1, st2, st3 = tile("st1", "1"), tile("st2", "2"), tile("st3", "3")
 local station = {tracks = {["1"] = st1, ["2"] = st2, ["3"] = st3}, platforms = {}}
 local schematic = {
 	shortcut = "TEST",
-	index = {
+	index = T.index({
 		stations = {X = station},
 		getTrack = function(_, id) return {trainTarget = {target = id}, stationID = id:sub(1, 2) == "st" and "X" or nil} end,
 		getSemaphore = function(_, id) return {semaphore = id} end,
@@ -34,7 +34,7 @@ local schematic = {
 		semaphoresBeforeEntrance = {},
 		-- No exits: no train comes through the station, see `DispatcherTrain:getTrainNeedingTrack()`.
 		exits = {},
-	},
+	}),
 	-- No other train is planned here.
 	dispatcher = {trains = {}},
 	getPathTarget = function(self, id) return self.index:getTrack(id).trainTarget end,
@@ -55,10 +55,16 @@ _Obj = {trainTracker = T.simpleTrainTracker(), getRunAround = function() return 
 _Com = {notify = function(_, text) table.insert(notifications, tostring(text)) end}
 _CurrentTime = Time.hm(10, 0)
 
+---Gives the given tracks of the station their platforms.
+local function setPlatforms(platforms)
+	station.platforms = platforms
+	schematic.index:indexStationTracks()
+end
+
 ---Returns a train coming from exitW, planned to stop on track 1 of station X and to leave through exitE.
 local function newTrain()
 	taken, occupant, blocked, noWayOn, routes, notifications = {}, {}, {}, {}, {}, {}
-	station.platforms = {}
+	setPlatforms({})
 	rows = {st1 = 1, st2 = 2, st3 = 3}
 	local entry = {name = "X", track = "1", arrival = Time.hm(10, 10), departure = Time.hm(10, 15)}
 	local train = DispatcherTrain(schematic, {id = "R1", stations = {entry}})
@@ -152,12 +158,12 @@ end)
 
 T.test("a track with a platform is replaced only by another track with a platform", function()
 	local train = newTrain()
-	station.platforms = {["1"] = "1", ["3"] = "2"}
+	setPlatforms({["1"] = "1", ["3"] = "2"})
 	taken.st1, occupant.st1 = "occupied", "R2"
 	train:dispatch()
 	assert(train.steps[2].tile == st3, "track 2 has no platform")
 	train = newTrain()
-	station.platforms = {["1"] = "1"}
+	setPlatforms({["1"] = "1"})
 	taken.st1, occupant.st1 = "occupied", "R2"
 	train:dispatch()
 	assert(train.steps[2].tile == st1 and #routes == 0, "no other track has a platform")

@@ -90,13 +90,70 @@ T.test("bytes which are not whole numbers from 0 to 255, or a missing one, are a
 	local sent = {}
 	local send = com.send
 	---@diagnostic disable-next-line: duplicate-set-field
-	com.send = function(_, text) table.insert(sent, text:byte()) end
+	com.send = function(_, text) sent = {text:byte(1, -1)} end
 	for _, bytes in ipairs({{1, 256}, {1, -1}, {1, 2.5}, {1, nil, 3}, {1, math.huge}, {1, "2"}}) do
 		assert(not pcall(com.sendBytes, com, bytes) and #sent == 0, string.format("%s sent of %s", #sent, table.maxn(bytes)))
 	end
 	com:sendBytes({0, 255})
 	com.send = send
 	assert(#sent == 2 and sent[1] == 0 and sent[2] == 255, table.concat(sent, ","))
+end)
+
+T.test("each message is read back as it has been written, and one with a wrong parameter is not written at all", function()
+	local Protocol = require("lua.core.Protocol")
+	local Time = require("lua.core.Time")
+	local dsl = require("tools.lib.dsl")
+	local other = dofile("lua/Communication/Communication.lua")()
+	local out = ""
+	other.send = function(_, text) out = out .. text end
+	-- Before the header, nothing is written, nor is any object registered.
+	other:record(Protocol.Op.SIM_VEHICLE_NAME, "V", "R1")
+	assert(out == "" and next(other.ids.vehicles) == nil)
+	other:sendHeader()
+	local names = {}
+	for kind, op in pairs(Protocol.INIT_OPS) do
+		names[kind] = kind .. " 1"
+		if op == Protocol.Op.INIT_SEMAPHORE then
+			other:initObject(kind, names[kind], 1)
+		else
+			other:initObject(kind, names[kind])
+		end
+	end
+	local samples = {byte = 7, text = "Kotuń", time = Time.hm(10, 30)}
+	local written = {}
+	for name, op in pairs(Protocol.Op) do
+		if not Protocol.INIT_KINDS[op] then
+			local values = {}
+			for i, param in ipairs(Protocol.MESSAGES[op]) do
+				values[i] = param.kind and names[param.kind] or samples[param.type]
+			end
+			other:sendMessage(op, unpack(values))
+			table.insert(written, {op = op, values = values})
+		end
+	end
+	local read = {}
+	for i, message in ipairs((dsl.parse(out))) do
+		if not dsl.isInit(message.op) then
+			table.insert(read, message)
+		end
+	end
+	assert(#read == #written, #read .. " messages read of " .. #written)
+	for i, message in ipairs(written) do
+		assert(read[i].op == message.op)
+		for j, value in ipairs(message.values) do
+			assert(read[i][j] == (value == samples.time and Protocol.encodeTime(value) or value), dsl.OP_NAMES[message.op] .. " parameter " .. j)
+		end
+	end
+	out = ""
+	local Op = Protocol.Op
+	assert(not pcall(other.sendMessage, other, Op.NOTIFY, 1), "a parameter missing")
+	assert(not pcall(other.sendMessage, other, Op.NOTIFY, 1, "a", "b"), "a parameter too many")
+	assert(not pcall(other.sendMessage, other, Op.NOTIFY, 256, "a") and not pcall(other.sendMessage, other, Op.NOTIFY, nil, "a"), "no byte")
+	assert(not pcall(other.sendMessage, other, Op.NOTIFY, 1, nil), "no text")
+	assert(out == "")
+	-- No object and no time are parameters too.
+	other:sendMessage(Op.SET_TRACK_RESERVATION, names.tracks, nil)
+	assert(out == string.char(Op.SET_TRACK_RESERVATION, 0, 1, 0, 0))
 end)
 
 T.test("a notification is written to the log once, as an error if it is red and as an information otherwise, unless told how", function()
