@@ -143,9 +143,10 @@ function OwnShuntingTask:findTrainEnd()
 	return true
 end
 
----Finds the locomotive of the given train, standing at its front, by its consist (see `TrainTracker:getConsist()`): the vehicles with a drive
----from the one with the driver on. Returns how many they are and their length, if known, and the number of the vehicles of the consist;
----`nil` if the consist is not known.
+---Finds the locomotive of the given train, standing at an end of it, by its consist (see `TrainTracker:getConsist()`): the vehicles with a drive
+---coupled one after another, one of them with the driver, e.g. two locomotives with the driver in either. Returns how many they are and their
+---length, if known, and the number of the vehicles of the consist. If they are not at an end of the train, only that number is returned
+---(after two `nil`s), and nothing if the consist is not known.
 ---@param timetableID string The timetable ID of the train.
 ---@return integer?, number?, integer?
 function OwnShuntingTask.countLocomotiveOf(timetableID)
@@ -153,22 +154,24 @@ function OwnShuntingTask.countLocomotiveOf(timetableID)
 	if not consist or #consist == 0 then
 		return nil
 	end
-	local first, last, step = 1, #consist, 1
-	if _API:trainGetName(consist[1].vehicle) ~= timetableID then
-		first, last, step = #consist, 1, -1
-	end
-	local count = 0
+	-- The vehicles with a drive in a row, and whether the driver is in one of them.
+	local count, first, hasDriver = 0, 1, false
 	---@type number?
 	local length = 0
-	for i = first, last, step do
-		local vehicleLength, engineType = _API:vehicleGetData(consist[i].vehicle)
+	for i, entry in ipairs(consist) do
+		local vehicleLength, engineType = _API:vehicleGetData(entry.vehicle)
 		if engineType == nil or engineType == "None" then
-			break
+			if hasDriver then
+				break
+			end
+			count, first, length = 0, i + 1, 0
+		else
+			count = count + 1
+			length = (length and vehicleLength) and length + vehicleLength or nil
+			hasDriver = hasDriver or _API:trainGetName(entry.vehicle) == timetableID
 		end
-		count = count + 1
-		length = (length and vehicleLength) and length + vehicleLength or nil
 	end
-	if count == 0 then
+	if not hasDriver or (first > 1 and first + count - 1 < #consist) then
 		return nil, nil, #consist
 	end
 	return count, length, #consist

@@ -649,4 +649,28 @@ T.test("a train given its timetable standing at a later station of it than the f
 	assert(table.concat(commands, ",") == "Shunt 1 0", table.concat(commands, ","))
 end)
 
+T.test("the locomotive of a train is all its vehicles with a drive at the end the driver is at, whichever of them the driver is in", function()
+	setUp()
+	local count = require("lua.Shunting.OwnShuntingTask").countLocomotiveOf
+	local second = {name = "loco2", length = 15, engine = "DieselEngine"}
+	local function check(vehicles, expected, expectedLength)
+		consist = vehicles
+		local found, length, total = count("TME1")
+		assert(found == expected and length == expectedLength and total == #vehicles, string.format("%s vehicles, %s m", tostring(found), tostring(length)))
+	end
+	check({loco, car1, car2}, 1, 20)
+	check({car1, car2, loco}, 1, 20)
+	check({loco, second, car1}, 2, 35)
+	check({second, loco, car1, car2}, 2, 35)
+	check({car1, second, loco}, 2, 35)
+	check({car1, loco, second}, 2, 35)
+	check({loco}, 1, 20)
+	-- A locomotive without the driver at the other end is not a part of it.
+	check({loco, car1, second}, 1, 20)
+	check({second, car1, loco}, 1, 20)
+	-- Not at an end of the train: not taken for the cars, or the locomotive, at the other end.
+	check({car1, loco, car2}, nil, nil)
+	check({car1, loco, car2, second}, nil, nil)
+end)
+
 T.finish()

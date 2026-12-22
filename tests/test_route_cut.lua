@@ -186,4 +186,24 @@ T.test("the routes of a train are forgotten when its dispatcher no longer leads 
 	assert(#_Obj.setRoutes:getSemaphoresOf("IC1", st) == 0)
 end)
 
+T.test("a route of an electric train is set again only under the overhead line", function()
+	local before = station.tiles["7,2"].electrified
+	station.tiles["7,2"].electrified = false
+	local train = setup()
+	station.tiles["7,2"].electrified = before
+	local electric = true
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.isElectric = function() return electric end
+	-- The route into track 1, which has no overhead line, is to be set again.
+	train.steps[2] = {tile = _Obj:assertGetSchematic("ST"):assertGetTile(7, 2)}
+	train.pendingRoutes = {S_W = 1}
+	---@diagnostic disable-next-line: invisible
+	train:setPendingRoutes()
+	assert(train.pendingRoutes.S_W == 1 and not _Obj:assertGetTrack("T1").reserved, "an electric train is not led onto track 1")
+	electric = false
+	---@diagnostic disable-next-line: invisible
+	train:setPendingRoutes()
+	assert(train.pendingRoutes.S_W == nil and _Obj:assertGetTrack("T1").reserved, "another train is")
+end)
+
 T.finish()

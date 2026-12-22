@@ -2,6 +2,7 @@ local Class = require("lua.core.class")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Timetable = require("lua.core.Timetable")
+local Time = require("lua.core.Time")
 local Message = require("lua.core.Message")
 local TrainWays = require("lua.core.TrainWays")
 local TimetableFile = require("lua.core.TimetableFile")
@@ -244,16 +245,15 @@ function Circulations.checkMapWay(number, data)
 end
 
 ---Returns the given timetable of the file as a timetable of CORE, not issued, for planning: e.g. its way (see `TrainWays.getTarget()`).
+---Its times start at midnight: they only tell where the train stops, which is where it may change its direction (see `MapWaypoint.stops`).
 ---@param number string The number of the timetable.
 ---@param data table The timetable data.
 ---@return Timetable
 function Circulations.preview(number, data)
 	local preview = Timetable(number)
 	preview:setHeader(data.category, data.name, data.line)
-	if data.stations then
-		for i, station in ipairs(data.stations) do
-			preview:setStop(i, {name = station.name, track = station.track, speed = station.speed})
-		end
+	for i, entry in ipairs(TimetableFile.getEntries(data, Time.hm(0, 0))) do
+		preview:setStop(i, entry)
 	end
 	return preview
 end
@@ -854,7 +854,7 @@ function Circulations:startCirculation(circulation, state, times)
 		local schematic, exitID = Circulations.getSceneryEnd(circulation.start.sceneryEnd)
 		local entry, problem = nil, nil
 		if schematic and exitID then
-			entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, string.format("%d:%02d", start.h, start.m), data)
+			entry, problem = _Obj.entrySchedule:plan(schematic, exitID, number, start, data)
 		else
 			problem = Message("circulations.unknownSceneryEnd", {["end"] = tostring(circulation.start.sceneryEnd)})
 		end

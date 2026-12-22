@@ -356,9 +356,10 @@ function RunAround:update()
 		if not sent then
 			return
 		end
+		local cabChange = _Obj.trainTracker:startCabChange(self.timetableID)
 		self.move = self.move + 1
 		self.current = self.moves[self.move]
-		self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY
+		self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + cabChange
 	end
 end
 

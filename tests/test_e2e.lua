@@ -129,8 +129,9 @@ check("timetable ROJ1 exists and is a core Timetable", train ~= nil and train.ge
 check("header", train.category == "ROJ" and train.name == nil and train.line == nil)
 check("re-issued timetable has 2 stations, not 4", #train.stations == 2)
 local s1, s2 = train.stations[1], train.stations[2]
-check("stop 1 planned data", s1.name == "Siedlce" and s1.track == "1" and s1.arrival == Time.hm(10, 30) and s1.departure == Time.hm(10, 31) and s1.speed == nil and s1.km == nil and s1.tracks == nil)
-check("stop 2 planned data (UTF-8 name, km, speed, tracks, no departure)", s2.name == "Kotuń" and s2.track == nil and s2.arrival == Time.hm(10, 36) and s2.departure == nil and s2.speed == 100 and s2.km == 12.345 and s2.tracks == 1)
+-- The stopping time of the first station does not count: the train departs at the start.
+check("stop 1 planned data", s1.name == "Siedlce" and s1.track == "1" and s1.arrival == Time.hm(10, 30) and s1.departure == Time.hm(10, 30) and s1.speed == nil and s1.km == nil and s1.tracks == nil)
+check("stop 2 planned data (UTF-8 name, km, speed, tracks, no departure)", s2.name == "Kotuń" and s2.track == nil and s2.arrival == Time.hm(10, 35) and s2.departure == nil and s2.speed == 100 and s2.km == 12.345 and s2.tracks == 1)
 check("stop 1 progress: departed at 10:32", s1.arrivalAct == nil and s1.departureAct == Time.hm(10, 32))
 check("stop 2 progress: arrived at 10:37", s2.arrivalAct == Time.hm(10, 37) and s2.departureAct == nil)
 check("current stop is 2", train.currentStation == 2)

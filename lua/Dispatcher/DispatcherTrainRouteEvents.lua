@@ -140,7 +140,7 @@ function DispatcherTrain:setPendingRoutes()
 		local nextStep = self.steps[self.pendingRoutes[semaphoreID] + 1]
 		local tile = self.schematic.index:getSemaphore(semaphoreID)
 		local target = tile and nextStep and nextStep.tile.trackID and self.schematic:getPathTarget(nextStep.tile.trackID, PathMode.TRAIN)
-		local route = tile and target and self.schematic:pathfindTiles(tile, target, PathMode.TRAIN, true, nil, self:getHolderKey())
+		local route = tile and target and self.schematic:pathfindTiles(tile, target, PathMode.TRAIN, true, self:isElectric(), self:getHolderKey())
 		if not target then
 			_Log.write(string.format("The route from %s cannot be set again for train %s: its route is gone", semaphoreID, self.timetable.id), Severity.ERROR)
 			self.pendingRoutes[semaphoreID] = nil

@@ -33,7 +33,7 @@ EntrySchedule.SPAWN_TIMEOUT = SPAWN_TIMEOUT
 ---@field schematic Schematic The schematic of the end of the scenery.
 ---@field exitID string The ID of the end of the scenery on that schematic.
 ---@field data table The timetable data, as for the command `ttd`.
----@field startTime string The starting time of the timetable, e.g. `"10:30"`.
+---@field startTime string|Time The starting time of the timetable, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@field time Time When the train is put on the tracks, known once its trainset has been given (the time of the command until then).
 ---@field state "trainset"|"planned"|"spawned"
 ---@field name string? The timetable name of the trainset, from its header, e.g. `"rozklad"`.
@@ -132,7 +132,7 @@ end
 ---@param schematic Schematic The schematic of the end of the scenery.
 ---@param exitID string The ID of the end of the scenery.
 ---@param timetableID string The timetable ID of the train.
----@param startTime string The starting time of its timetable, e.g. `"10:30"`.
+---@param startTime string|Time The starting time of its timetable, e.g. `"10:30"`, see `ServerTimetable:new()`.
 ---@param data table The timetable data.
 ---@return SceneryEntry?, Message?
 function EntrySchedule:plan(schematic, exitID, timetableID, startTime, data)

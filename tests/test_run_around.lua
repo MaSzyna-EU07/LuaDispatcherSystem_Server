@@ -197,8 +197,10 @@ T.test("the locomotive goes around its train step by step, with time before each
 	assert(#commands == 0, "too early to change the direction")
 	wait(1)
 	assert(runAround.move == 2 and commands[1] == "loco:Change_direction 0 0", table.concat(commands, ","))
-	-- Time to change the cab.
-	wait(19)
+	-- Time to change the cab, which the train tracker knows of, as it turns the front of the locomotive around.
+	local cabChange = _Obj.trainTracker:getCabChangeTime("TME1")
+	assert(cabChange > 0 and _Obj.trainTracker:getCabChangeLeft("TME1") == cabChange, "the train tracker is told of the cab change")
+	wait(cabChange + 19)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP, "too early for the second route")
 	wait(1)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2, "move 2: shunting signal back through T2")
@@ -221,7 +223,8 @@ T.test("the locomotive goes around its train step by step, with time before each
 	assert(runAround.move == 3 and commands[1] == "loco:Change_direction 0 0", table.concat(commands, ","))
 	-- Move 3: back to the train, coupling to it.
 	commands = {}
-	wait(19)
+	assert(_Obj.trainTracker:getCabChangeLeft("TME1") == cabChange, "another cab change")
+	wait(cabChange + 19)
 	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.STOP, "too early for the third route")
 	wait(1)
 	assert(_Obj:assertGetSemaphore("S_A").speed == Speed.MS2 and _Obj:assertGetSwitch("W1").state == true, "move 3: straight to T1")

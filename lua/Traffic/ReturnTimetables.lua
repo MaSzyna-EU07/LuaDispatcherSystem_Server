@@ -63,7 +63,8 @@ function ReturnTimetables:new()
 	---The timetables which have finished their circulations whose trains the client has been told cannot be parked yet.
 	---@type table<ServerTimetable, true>
 	self.toldNotParked = setmetatable({}, {__mode = "k"})
-	---The finished timetables whose trains the client has been told cannot have their locomotives changed yet, with the text told, in English.
+	---The finished timetables whose trains the client has been told cannot have their locomotives changed, or be split, yet, with the text told,
+	---in English, see `:tellNotYet()`.
 	---@type table<ServerTimetable, string>
 	self.toldNotChanged = setmetatable({}, {__mode = "k"})
 	---The trains being split (see `:splitCars()`): the vehicle with the driver, how many vehicles were coupled to it before, and when
@@ -291,6 +292,18 @@ function ReturnTimetables:parkAtEnd(timetable, ending)
 	return true
 end
 
+---Tells the client why the train of the given finished timetable cannot have its locomotive changed, or be split, yet, as it is tried again:
+---once, and again when the problem changes, e.g. the train has stopped on its track, but no locomotive track can take the locomotive.
+---@private
+---@param timetable ServerTimetable The finished timetable.
+---@param message Message The message.
+function ReturnTimetables:tellNotYet(timetable, message)
+	if self.toldNotChanged[timetable] ~= tostring(message) then
+		self.toldNotChanged[timetable] = tostring(message)
+		_Com:notify(message, NotificationColor.ORANGE)
+	end
+end
+
 ---Starts changing the locomotive of the train of the given finished timetable, see `Objects:startLocoChange()`. Returns whether it has started:
 ---if it has not, e.g. as no locomotive track can take the locomotive now, it is tried again later, and the client is told once.
 ---@private
@@ -310,11 +323,8 @@ function ReturnTimetables:changeLocomotive(timetable, exchange)
 	else
 		started, problem = _Obj:startLocoChange(track, driver, id, exchange)
 	end
-	-- Told again when the problem changes, e.g. the train has stopped on its track, but no locomotive track can take the locomotive.
-	local message = Message("locoChange.notStarted", {train = id, problem = problem or Message("return.noDriver")})
-	if not started and self.toldNotChanged[timetable] ~= tostring(message) then
-		self.toldNotChanged[timetable] = tostring(message)
-		_Com:notify(message, NotificationColor.ORANGE)
+	if not started then
+		self:tellNotYet(timetable, Message("locoChange.notStarted", {train = id, problem = problem or Message("return.noDriver")}))
 	end
 	return started
 end
@@ -381,7 +391,8 @@ end
 ---its driver is told to uncouple the cars behind the groups going on (`Shunt <count> 0`, see `:findSplitCount()`), and once the train has split,
 ---the cars left wait on their track for the locomotive of their next timetable, if they have one (see `Circulations:setCarsWaiting()`), and the train
 ---gets its next timetable there (see `:issue()`). A train which cannot be split, or has not split within `SPLIT_TIMEOUT`, goes on whole:
----the client is told in red. Returns whether it is done with, and in how many seconds to call it again, if not.
+---the client is told in red. A train whose driver is not found is tried again later. Returns whether it is done with, and in how many seconds
+---to call it again, if not.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
 ---@param exchange CirculationExchange How the train is split.
@@ -401,6 +412,7 @@ function ReturnTimetables:splitCars(timetable, exchange)
 		local known = self.trains[timetable] or {}
 		local driver = known.driver and _API:trainGetName(known.driver) and known.driver or _Obj.trainTracker:findNamelessDriver(id)
 		if not driver then
+			self:tellNotYet(timetable, Message("split.notYet", {train = id, track = track.id, problem = Message("return.noDriver")}))
 			return false, nil
 		end
 		local count, length = self:findSplitCount(timetable, driver, track, exchange)

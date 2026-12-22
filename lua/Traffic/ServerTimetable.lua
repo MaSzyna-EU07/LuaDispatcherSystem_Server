@@ -34,19 +34,8 @@ function ServerTimetable:new(id, data, startTime, technical)
 	self:setHeader(data.category, data.name, data.line)
 
 	local start = type(startTime) == "table" and startTime or TimetableFile.getStartTimeForDay(_Time.timeToObj(startTime --[[@as string]]), _CurrentTime)
-	local times = TimetableFile.getStationTimes(data, start)
-	for i, stationData in ipairs(data.stations) do
-		---@type TimetableEntry
-		local station = {
-			name = stationData.name,
-			track = stationData.track,
-			speed = stationData.speed,
-			km = stationData.km,
-			tracks = stationData.tracks,
-			arrival = times[i].arrival,
-			departure = times[i].departure,
-		}
-		self:setStop(i, station)
+	for i, entry in ipairs(TimetableFile.getEntries(data, start)) do
+		self:setStop(i, entry)
 	end
 
 	_Log.write("- Stations:", Severity.DEBUG)

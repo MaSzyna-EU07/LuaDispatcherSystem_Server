@@ -259,15 +259,42 @@ T.test("a circulation starting through an end of the scenery is planned to come 
 	data.circulations[1].start = {sceneryEnd = "E W", trainset = "trainset none X 0 0 node -1 0 loco dynamic x y 0 headdriver 3 0 enddynamic endtrainset"}
 	local circulations = load(data)
 	local planned = {}
-	_Obj.entrySchedule.plan = function(_, schematic, exitID, number, startTime) table.insert(planned, string.format("%s %s %s %s", schematic.shortcut, exitID, number, startTime)) return {} end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.entrySchedule.plan = function(_, schematic, exitID, number, startTime) table.insert(planned, string.format("%s %s %s %s", schematic.shortcut, exitID, number, startTime:strDays())) return {} end
+	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.entrySchedule.setTrainset = function(_, trainset) table.insert(planned, trainset:sub(1, 8)) return {} end
 	_CurrentTime = Time.hm(9, 0)
 	withEnd({sceneryEndIn = true}, function()
 		circulations:update()
-		assert(table.concat(planned, "|") == "E W R1 9:40|trainset", table.concat(planned, "|"))
+		assert(table.concat(planned, "|") == "E W R1 d:0 09:40:00|trainset", table.concat(planned, "|"))
 		circulations:update()
 	end)
 	assert(#planned == 2, "once")
+	-- Its next timetable starts on the next day, more than 12 hours ahead: the day is told, as the nearest 05:00 has passed.
+	data.timetables.R2.start = "05:00+1"
+	circulations = load(data)
+	planned = {}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.entrySchedule.plan = function(_, _, _, number, startTime) table.insert(planned, number .. " " .. startTime:strDays()) return {} end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.entrySchedule.setTrainset = function() return {} end
+	_CurrentTime = Time.hm(14, 0)
+	withEnd({sceneryEndIn = true}, function() circulations:update() end)
+	_CurrentTime = Time.hm(9, 0)
+	assert(planned[1] == "R2 d:1 05:00:00", tostring(planned[1]))
+end)
+
+T.test("the preview of a timetable tells where the train stops, as the timetable issued does", function()
+	local data = timetable("09:40")
+	table.insert(data.stations, 2, {name = "B", travelTime = 5, stopTime = 2})
+	table.insert(data.stations, 3, {name = "C", travelTime = 5})
+	local preview = Circulations.preview("R1", data)
+	local function stops(i)
+		local entry = preview.stations[i]
+		return entry.arrival ~= nil and entry.departure ~= entry.arrival
+	end
+	assert(#preview.stations == 4 and stops(2) and not stops(3) and stops(4))
+	assert(preview.stations[1].track == "1" and preview.stations[1].speed == 100)
 end)
 
 T.test("a group of cars waiting for a train coming with other groups is taken at its first station, and the cars wait by station", function()

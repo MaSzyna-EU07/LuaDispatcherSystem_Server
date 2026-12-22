@@ -670,4 +670,24 @@ T.test("a train whose groups going on do not stand next to the locomotive, or wh
 	uncoupleAll()
 end)
 
+T.test("a train to be split whose driver is not found is tried again, and the client is told once", function()
+	local timetable, exchange = setUpSplit()
+	couple({loco, car1, car2})
+	local returns = _Obj.returnTimetables
+	local findNameless = _Obj.trainTracker.findNamelessDriver
+	loco.timetable = nil
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.findNamelessDriver = function() return nil end
+	commands, notifications = {}, {}
+	for _ = 1, 2 do
+		local done, delay = returns:splitCars(timetable, exchange)
+		assert(not done and delay == nil and #commands == 0)
+	end
+	assert(#notifications == 1 and notifications[1] == "Splitting A on T1 is not possible yet: its driver is not found; it is tried again", tostring(notifications[1]))
+	_Obj.trainTracker.findNamelessDriver = findNameless
+	loco.timetable = "A"
+	assert(not returns:splitCars(timetable, exchange) and commands[1] == "loco:Shunt 1 0", tostring(commands[1]))
+	uncoupleAll()
+end)
+
 T.finish()
