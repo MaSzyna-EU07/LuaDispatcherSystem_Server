@@ -28,21 +28,8 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string): RunAround
 local RunAround = ShuntingJob:derive("RunAround")
 
----How many seconds to wait after the locomotive has cleared the route of its move before changing its direction:
----the track circuits overlap, so the tracks behind it are freed before it has passed the semaphore it goes back from, and while it is still moving.
----Changing the direction of a moving locomotive stops it.
-local STOP_DELAY = 10
-
----How many seconds to wait after the locomotive has been uncoupled before setting the route of its first move: the driver goes on shunting
----then (see `RunAround:isUncoupled()`). The route is not set before `ShuntingJob.ROUTE_DELAY` after the start anyway.
-local UNCOUPLED_DELAY = 10
-
 ---How many seconds the train must have stood before its driver is told to uncouple the locomotive (see `RunAround:uncoupleOnceStanding()`).
 local STAND_TIME = 5
-
----How many seconds to wait after the locomotive has coupled to the cars before the direction of the train is found by the cab of its driver,
----who changes the cab right after coupling (see `RunAround:updateCoupling()`).
-local CAB_CHANGE_DELAY = 15
 
 ---Where the run-around of a train starts: the timetable ID of the train, and the schematic the run-around is planned on.
 ---@alias RunAroundStart {timetableID: string, schematic: Schematic}
@@ -312,42 +299,37 @@ function RunAround:update()
 			self.uncoupled = uncoupled
 			if uncoupled and self.uncouplingTold then
 				-- The driver has only just uncoupled the locomotive: they get the time to go on shunting.
-				self.routeAllowedAt = math.max(self.routeAllowedAt, _Ticks + UNCOUPLED_DELAY)
+				self.routeAllowedAt = math.max(self.routeAllowedAt, _Ticks + ShuntingJob.UNCOUPLED_DELAY)
 			end
 		end
-		if self.uncoupled and _Ticks >= self.routeAllowedAt then
-			self:setRoute(move)
-		end
-		return
-	end
-	if not move.done then
-		move.done = self:isMoveDone(move)
-		if not move.done then
-			self:checkSetOff(move)
+		if not self.uncoupled then
 			return
 		end
-		self:stopWatching(move)
-		self:releaseTarget(move)
+	end
+	if not move.done then
+		local arrived = self:advanceMove()
+		if not arrived then
+			return
+		end
 		-- The locomotive has left the track of the previous move: it is not held any longer.
 		local left = self.moves[self.move - 1]
 		if left then
 			self:releaseTrack(left.target)
 		end
 		if self.move == #self.moves then
-			self.state = "coupling"
+			self:startCoupling()
 			self:updateCoupling()
 			return
 		end
-		self.directionChangeAt = _Ticks + STOP_DELAY
+		self.directionChangeAt = _Ticks + ShuntingJob.STOP_DELAY
 		return
 	end
 	if _Ticks >= self.directionChangeAt then
 		-- The locomotive stands behind the switches: it goes back from here.
-		local sent = self:sendCommand(move.target, "Change_direction", 0, 0)
-		if not sent then
+		local cabChange = self:changeDirection(move.target)
+		if not cabChange then
 			return
 		end
-		local cabChange = _Obj.trainTracker:startCabChange(self.timetableID)
 		self.move = self.move + 1
 		self.current = self.moves[self.move]
 		self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + cabChange
@@ -361,8 +343,7 @@ end
 ---@private
 ---@return boolean
 function RunAround:isUncoupled()
-	local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-	if not self.consistLength or not length or length < self.consistLength then
+	if ShuntingJob.hasAtMostVehicles(self.timetableID, self.consistLength and self.consistLength - 1, 0, 0) then
 		return true
 	end
 	if not self.uncouplingTold then
@@ -373,7 +354,7 @@ function RunAround:isUncoupled()
 end
 
 ---Finishes the run-around once the locomotive has coupled to the cars (its consist has as many vehicles as at the start, see `consistLength`)
----and its driver has had `CAB_CHANGE_DELAY` to change the cab, as the coupling command tells them (see `:onRouteSet()`). The direction
+---and its driver has had `ShuntingJob.CAB_CHANGE_DELAY` to change the cab, as the coupling command tells them (see `:onRouteSet()`). The direction
 ---of the train is then found by the cab of the driver (see `TrainTracker:findDirectionByCab()`): the train tracker has seen the locomotive
 ---coming back to its cars, and may have missed the cab change, e.g. when it has come together with the coupling. So a driver who has not changed
 ---the cab is seen standing the wrong way, and is told to change it when the train is dispatched (see `DispatcherTrain:changeCabIfNeeded()`).
@@ -383,13 +364,12 @@ end
 function RunAround:updateCoupling()
 	if self.consistLength then
 		if not self.coupledAt then
-			local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-			if length and length < self.consistLength then
+			local coupled = self:waitForCoupling(self.consistLength - 1, 0)
+			if not coupled then
 				return
 			end
-			self.coupledAt = _Ticks
 		end
-		if _Ticks < self.coupledAt + CAB_CHANGE_DELAY then
+		if _Ticks < self.coupledAt + ShuntingJob.CAB_CHANGE_DELAY then
 			return
 		end
 	end

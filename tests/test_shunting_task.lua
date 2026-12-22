@@ -229,6 +229,21 @@ T.test("the locomotive takes the cars step by step: coupling, the move with them
 	assert(notifications[#notifications]:find("wróciła na TX", 1, true) or notifications[#notifications]:find("back on TX", 1, true), notifications[#notifications])
 end)
 
+T.test("no cab change is noted for a driver who has not been told to change the direction, as they are not found: the shunting stops", function()
+	setUp()
+	local task = assert(start())
+	local cabChanges = 0
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.startCabChange = function()
+		cabChanges = cabChanges + 1
+		return 15
+	end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.findDriverVehicle = function() return nil end
+	wait(2)
+	assert(task:isDone() and #commands == 0 and cabChanges == 0, task.state .. " " .. table.concat(commands, ",") .. " " .. cabChanges)
+end)
+
 T.test("the locomotive couples to passenger cars with the air pipe and the heating", function()
 	setUp()
 	local task = assert(start(true))
@@ -640,6 +655,7 @@ local function goToLastStep(task)
 	free("TH")
 	enter("TD", loco)
 	task.step, task.state, task.routeAllowedAt = #task.steps, "moving", _Ticks
+	task.current = task.steps[task.step].move
 	task.steps[task.step].directionChanged = true
 	commands = {}
 end

@@ -24,8 +24,6 @@ local LeaveCarsTask = Class:derive("LeaveCarsTask")
 
 ---How many seconds to wait for the cars to be uncoupled before the action is stopped.
 local CUT_LIMIT = 300
----How many seconds to wait for the uncoupling when the simulator does not tell the consists (see `API:canReadConsists()`).
-local BLIND_CUT_TIME = 30
 ---How many seconds the locomotive stands after the uncoupling before the action is done.
 local STAND_DELAY = 10
 
@@ -222,17 +220,10 @@ function LeaveCarsTask:start()
 end
 
 ---Waits until the cars have been uncoupled: the consist of the driver has as many vehicles as the locomotive and the cars it keeps
----(see `keptLength`), or `BLIND_CUT_TIME` without the consists known. Then tells the driver to stand.
+---(see `keptLength`), or `ShuntingJob.BLIND_COUPLING_TIME` without the consists known. Then tells the driver to stand.
 ---@private
 function LeaveCarsTask:updateCutting()
-	local length = self.keptLength and _Obj.trainTracker:getConsistLength(self.timetableID) or nil
-	local cut
-	if length then
-		cut = length <= assert(self.keptLength)
-	else
-		cut = _Ticks >= self.waitingSince + BLIND_CUT_TIME
-	end
-	if not cut then
+	if not ShuntingJob.hasAtMostVehicles(self.timetableID, self.keptLength, self.waitingSince, ShuntingJob.BLIND_COUPLING_TIME) then
 		if _Ticks >= self.waitingSince + CUT_LIMIT then
 			self:fail(Message("trainShunting.notLeft", {seconds = CUT_LIMIT}))
 		end
@@ -240,7 +231,7 @@ function LeaveCarsTask:updateCutting()
 	end
 	self.cutAt, self.state = _Ticks, "standing"
 	self:send("ShuntVelocity", 0, 0)
-	self:say(Message("trainShunting.left", {count = length and self.left or "?", kept = self.kept}))
+	self:say(Message("trainShunting.left", {count = self.keptLength and self.left or "?", kept = self.kept}))
 end
 
 return LeaveCarsTask

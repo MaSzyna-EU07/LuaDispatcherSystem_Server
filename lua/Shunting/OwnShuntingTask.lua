@@ -40,12 +40,6 @@ local Message = require("lua.core.Message")
 ---@overload fun(schematic: Schematic, trackID: string, timetableID: string, action: TrainShuntingAction, couplers: integer): OwnShuntingTask
 local OwnShuntingTask = ShuntingTask:derive("OwnShuntingTask")
 
----After how many seconds of waiting for the locomotive to couple to its train the client is told.
-local COUPLING_LIMIT = 300
----How many seconds to wait for the coupling to the train when the simulator does not tell the consists (see `API:canReadConsists()`).
-local BLIND_COUPLING_TIME = 30
----How many seconds the driver has to change the cab after coupling to the train, as the coupling command tells them, see `RunAround`.
-local CAB_CHANGE_DELAY = 15
 ---How many seconds after coupling the train pushed on into its track is looked at to stand at the earliest, see `:updatePushing()`.
 local PUSH_MIN_TIME = 10
 ---How many seconds the train pushed on into its track must have stood for the push to be over, see `:updatePushing()`.
@@ -293,14 +287,7 @@ end
 ---@param through string The track.
 ---@return boolean
 function OwnShuntingTask:arrivesThrough(step, through)
-	local move = step.move
-	local path = nil
-	if move.way then
-		path = move.way.path
-	else
-		local start = move.start and self.schematic.index:getSemaphore(move.start)
-		path = start and ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true) or nil
-	end
+	local path = self:findPathOfMove(step.move)
 	return path ~= nil and ShuntingJob.pathGoesThrough(path, through)
 end
 
@@ -323,17 +310,7 @@ end
 ---@param step ShuntingStep The step.
 ---@return boolean
 function OwnShuntingTask:acceptsBack(step)
-	local move = step.move
-	local arrival = nil
-	if move.way then
-		arrival = move.way.arrival
-	else
-		local start = move.start and self.schematic.index:getSemaphore(move.start)
-		if start then
-			local _
-			_, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true)
-		end
-	end
+	local _, arrival = self:findPathOfMove(step.move)
 	return arrival ~= nil and self:arrivesAtTrainEnd(arrival)
 end
 
@@ -385,7 +362,7 @@ function OwnShuntingTask:onRouteSet(move)
 end
 
 ---Waits until the locomotive has coupled to the cars (see `ShuntingTask:updateCoupling()`), or, on the last move, to its train: its consist
----has more vehicles than before (see `joinLength`), and then `CAB_CHANGE_DELAY`. Without the consists known, waits `BLIND_COUPLING_TIME`.
+---has more vehicles than before (see `joinLength` and `ShuntingJob:waitForCoupling()`), and then `ShuntingJob.CAB_CHANGE_DELAY`.
 ---The direction of the train is then found by the cab of the driver, as after a run-around (see `RunAround:updateCoupling()`), or else taken
 ---to be the one it has been before, and the action is done.
 ---@protected
@@ -395,28 +372,17 @@ function OwnShuntingTask:updateCoupling()
 		return
 	end
 	if not self.coupledAt then
-		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-		local coupled
-		if self.joinLength and length then
-			coupled = length > self.joinLength
-		else
-			coupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
-		end
+		local coupled = self:waitForCoupling(self.joinLength, ShuntingJob.BLIND_COUPLING_TIME)
 		if not coupled then
-			if not self.couplingTold and _Ticks >= self.waitingSince + COUPLING_LIMIT then
-				self.couplingTold = true
-				self:say(Message("shunting.notCoupled", {seconds = COUPLING_LIMIT}), NotificationColor.ORANGE)
-			end
 			return
 		end
-		self.coupledAt = _Ticks
 		self:say(Message("trainShunting.rejoined"))
 	end
 	if self.pushing then
 		self:updatePushing()
 		return
 	end
-	if _Ticks < self.coupledAt + CAB_CHANGE_DELAY then
+	if _Ticks < self.coupledAt + ShuntingJob.CAB_CHANGE_DELAY then
 		return
 	end
 	local tracker = _Obj.trainTracker
@@ -429,7 +395,7 @@ end
 
 ---Waits until the train, coupled to the cars brought to its front, has been pushed on into its track and has stood, at least `PUSH_MIN_TIME`
 ---after coupling, so that the driver has gone on (see `OwnShuntingTask`); then tells the driver to change the direction, and once they have had
----`CAB_CHANGE_DELAY` to change the cab, to wait as a train. The direction of the train is then found by the cab of the driver.
+---`ShuntingJob.CAB_CHANGE_DELAY` to change the cab, to wait as a train. The direction of the train is then found by the cab of the driver.
 ---@private
 function OwnShuntingTask:updatePushing()
 	local tracker = _Obj.trainTracker
@@ -437,15 +403,15 @@ function OwnShuntingTask:updatePushing()
 		if _Ticks < assert(self.coupledAt) + PUSH_MIN_TIME or not tracker:hasStood(self.timetableID, nil, PUSH_STAND_TIME) then
 			return
 		end
-		tracker:startCabChange(self.timetableID)
-		if not self:sendCommand(nil, "Change_direction", 0, 0) then
+		local cabChange = self:changeDirection()
+		if not cabChange then
 			return
 		end
 		self.turnedAt = _Ticks
 		self:say(Message("trainShunting.pushed"))
 		return
 	end
-	if _Ticks < self.turnedAt + CAB_CHANGE_DELAY then
+	if _Ticks < self.turnedAt + ShuntingJob.CAB_CHANGE_DELAY then
 		return
 	end
 	if not self:sendCommand(nil, "Shunt", -3, 0) then

@@ -380,6 +380,30 @@ T.test("a run-around at a station which is not in the timetable has the locomoti
 	assert(#commands == 1 and commands[1] == "loco:Shunt 0 0", "only the locomotive: " .. table.concat(commands, ","))
 end)
 
+T.test("the client is told once if the locomotive has not coupled to its cars again in time, and the run-around still waits for it", function()
+	setUp()
+	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getConsist = function() return consist end
+	_Obj:startRunAround(track("T1"))
+	local runAround = assert(_Obj:getRunAround("TME1"), notifications[1])
+	assert(runAround.consistLength == 3, tostring(runAround.consistLength))
+	-- Back on the track of its cars, but not coupled to them.
+	consist = {{vehicle = loco}}
+	---@diagnostic disable-next-line: invisible
+	runAround:startCoupling()
+	notifications = {}
+	wait(299)
+	assert(#notifications == 0 and runAround.state == "coupling", tostring(notifications[1]))
+	wait(100)
+	assert(#notifications == 1 and notifications[1]:find("has not coupled to the cars for 300 s", 1, true), tostring(notifications[1]))
+	consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}
+	wait(1)
+	assert(runAround.coupledAt == _Ticks and _Obj:getRunAround("TME1"), "coupled")
+	wait(15)
+	assert(_Obj:getRunAround("TME1") == nil and notifications[#notifications]:find("done", 1, true), notifications[#notifications])
+end)
+
 T.test("the commands go only to the locomotive of the train, not to another train on the same track, and the run-around stops without it", function()
 	createStation()
 	_Obj:addTimetable("TME1", {category = "TME", stations = {{name = "Start", stopTime = 1}, {name = "Far", travelTime = 30}}}, "10:00")

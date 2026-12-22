@@ -27,6 +27,20 @@ ShuntingJob.ROUTE_DELAY = 20
 ---to change the direction then stops with the semaphore at the entrance of that track behind the new front, so that it does not see it and
 ---goes back the way it has come.
 ShuntingJob.TURN_STAND_TIME = 5
+---How many seconds to wait after a move has cleared its route before changing the direction: the track circuits overlap, so the tracks behind
+---the train are freed before it has passed the semaphore it goes back from, and while it is still moving. Changing the direction of a moving
+---locomotive stops it.
+ShuntingJob.STOP_DELAY = 10
+---How many seconds to wait after the locomotive has been uncoupled before setting the route of its next move: the driver goes on shunting then.
+ShuntingJob.UNCOUPLED_DELAY = 10
+---How many seconds the driver has to change the cab after coupling to the cars of the train, as the coupling command tells them.
+ShuntingJob.CAB_CHANGE_DELAY = 15
+---How many seconds to wait for the coupling or the uncoupling when the simulator does not tell the consists (see `API:canReadConsists()`).
+ShuntingJob.BLIND_COUPLING_TIME = 30
+---After how many seconds of waiting for the locomotive to couple to the cars the client is told, see `:waitForCoupling()`.
+ShuntingJob.COUPLING_LIMIT = 300
+---The key of the message telling that the locomotive has not coupled to the cars, with `track` and `seconds`, see `:waitForCoupling()`.
+ShuntingJob.NOT_COUPLED = "shunting.notCoupled"
 ---The key of the message telling that a command has not been sent to the driver, with `command` and `problem`.
 ShuntingJob.CANNOT_SEND = "runAround.cannotSend"
 ---The key of the message telling that the train has not set off on a move whose route has been set, with `target` and `seconds`,
@@ -108,6 +122,12 @@ function ShuntingJob:new(schematic, trackID, timetableID)
 	self.afterTurn = nil
 	---Whether the train stands on the track it changes its direction on, going on from there by the current move, see `:startMove()`.
 	self.turned = false
+	---Since when the coupling or the uncoupling has been waited for, and when it has been seen, as `_Ticks`, and whether the client has been told
+	---that the locomotive has not coupled to the cars, see `:startCoupling()`, `:waitForCoupling()`.
+	self.waitingSince = 0
+	---@type integer?
+	self.coupledAt = nil
+	self.couplingTold = false
 end
 
 ---Returns a new move from the given semaphore, or the given way without a semaphore, to the given track.
@@ -306,6 +326,53 @@ function ShuntingJob.findMove(schematic, electrified, start, trackID, ignoreOccu
 	end
 end
 
+---Returns the path of the given move, whether its tracks are occupied or not, and where the front of the train arrives by it: of its way
+---without a semaphore, or else of its route from its semaphore, or `nil` if it has none.
+---@protected
+---@param move ShuntingMove The move.
+---@return Path?, TrainHead?
+function ShuntingJob:findPathOfMove(move)
+	if move.way then
+		return move.way.path, move.way.arrival
+	end
+	local start = move.start and self.schematic.index:getSemaphore(move.start)
+	if start then
+		return ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true)
+	end
+end
+
+---Returns the first way on accepted from a track a train changes its direction on, or `nil` if there is none: from each semaphore behind the train
+---on each track it can change its direction on, see `ShuntingJob.findReversal()` for them and for the parameters.
+---@param schematic Schematic
+---@param electrified boolean
+---@param start Tile
+---@param onTrack string
+---@param trackID string
+---@param holder TrackHoldHolder
+---@param holderID string
+---@param length number?
+---@param accept fun(via: string, tile: Tile): ShuntingTurn? Returns the way on from the given semaphore of the given track, if there is one.
+---@return ShuntingTurn?
+local function findTurn(schematic, electrified, start, onTrack, trackID, holder, holderID, length, accept)
+	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
+		local viaTrack = _Obj:getTrack(via)
+		local viaLength = _MapIndex:getTrackLength(via)
+		local tooShort = length ~= nil and viaLength ~= nil and length > viaLength
+		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not tooShort then
+			local _, arrival = ShuntingJob.findMove(schematic, electrified, start, via, false)
+			if arrival then
+				for j, tile in ipairs(ShuntingJob.getSemaphoresBehind(schematic, via, arrival)) do
+					local turn = accept(via, tile)
+					if turn then
+						return turn
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 ---Returns the way of a train from the given semaphore to the given track through a track it changes its direction on, as it cannot go there
 ---straight: that track and the semaphore it goes on from, or `nil` if there is none. The tracks changed the direction on are the free ones
 ---with a shunting target (see `ShuntingJob.getShuntingTracks()`), but the one the train stands on and the one it goes to, in their order,
@@ -329,24 +396,12 @@ function ShuntingJob.findReversal(schematic, electrified, start, onTrack, trackI
 	if not target then
 		return nil
 	end
-	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
-		local viaTrack = _Obj:getTrack(via)
-		local viaLength = _MapIndex:getTrackLength(via)
-		local arrival = nil
-		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
-			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
-			arrival = found
+	return findTurn(schematic, electrified, start, onTrack, trackID, holder, holderID, length, function(via, tile)
+		local path = ShuntingJob.findPath(electrified, tile, target, true)
+		if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
+			return {via = via, start = assert(tile.semaphoreID)}
 		end
-		if arrival then
-			for j, turn in ipairs(ShuntingJob.getStarts(schematic, via, arrival)) do
-				local path = not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true)
-				if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
-					return {via = via, start = assert(turn.tile.semaphoreID)}
-				end
-			end
-		end
-	end
-	return nil
+	end)
 end
 
 ---Returns the way of a train from the given semaphore to the given track through two tracks it changes its direction on, as it can go there
@@ -364,24 +419,12 @@ end
 ---@param length number? The length of the train, in meters, if known.
 ---@return ShuntingTurn?
 function ShuntingJob.findTwoReversals(schematic, electrified, start, onTrack, trackID, holder, holderID, through, length)
-	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
-		local viaTrack = _Obj:getTrack(via)
-		local viaLength = _MapIndex:getTrackLength(via)
-		local arrival = nil
-		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
-			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
-			arrival = found
+	return findTurn(schematic, electrified, start, onTrack, trackID, holder, holderID, length, function(via, tile)
+		local next = ShuntingJob.findReversal(schematic, electrified, tile, via, trackID, holder, holderID, through, true, length)
+		if next and next.via ~= onTrack then
+			return {via = via, start = assert(tile.semaphoreID), next = next}
 		end
-		if arrival then
-			for j, turn in ipairs(ShuntingJob.getStarts(schematic, via, arrival)) do
-				local next = not turn.ahead and ShuntingJob.findReversal(schematic, electrified, turn.tile, via, trackID, holder, holderID, through, true, length)
-				if next and next.via ~= onTrack then
-					return {via = via, start = assert(turn.tile.semaphoreID), next = next}
-				end
-			end
-		end
-	end
-	return nil
+	end)
 end
 
 ---Returns whether no track of the given path is occupied, but the given ones.
@@ -556,6 +599,54 @@ local function isSemaphoreFacing(tile, dir)
 	return tile.semaphoreID ~= nil and tile:isSemaphore() and not tile.semaphoreFake and tile:getSemaphoreDirection() == dir
 end
 
+---Returns the tiles the tracks go on to from the given tile, entered going in the given direction, in all directions of its switches, each
+---with the direction it is entered in.
+---@param tile Tile The tile.
+---@param dir integer The direction.
+---@return {tile: Tile, dir: integer}[]
+local function getNextTiles(tile, dir)
+	local results = {}
+	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
+		local neighbor = tile:getNeighbor(nextDir)
+		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
+			table.insert(results, {tile = neighbor, dir = nextDir})
+		end
+	end
+	return results
+end
+
+---Finds the way from the given tile, entered going in the given direction, through a switch zone (see `ShuntingJob.isZone()`) in all directions
+---of its switches, to a tile of the track looked for, and adds the tiles of the zone on it with the directions to the given list. Returns
+---that tile and the direction it is entered in, or `nil` if it is not reached.
+---@param tile Tile The tile.
+---@param dir integer The direction.
+---@param isTarget fun(tile: Tile): boolean Returns whether the given tile is on the track looked for.
+---@param stops fun(tile: Tile, dir: integer): boolean Returns whether the way ends at the given tile, entered going in the given direction.
+---@param path Path The list.
+---@param visited table<Tile, table<integer, true>>? The tiles gone through, by the directions they have been entered in.
+---@return Tile?, integer?
+local function findZonePath(tile, dir, isTarget, stops, path, visited)
+	visited = visited or {}
+	if isTarget(tile) then
+		return tile, dir
+	end
+	local dirs = visited[tile] or {}
+	if dirs[dir] or #path >= ZONE_LIMIT or not ShuntingJob.isZone(tile.schematic, tile.trackID) or stops(tile, dir) then
+		return nil
+	end
+	dirs[dir] = true
+	visited[tile] = dirs
+	for i, next in ipairs(getNextTiles(tile, dir)) do
+		table.insert(path, {tile = tile, dir1 = _Dir.invertDir(dir), dir2 = next.dir})
+		local found, foundDir = findZonePath(next.tile, next.dir, isTarget, stops, path, visited)
+		if found then
+			return found, foundDir
+		end
+		table.remove(path)
+	end
+	return nil
+end
+
 ---Follows the tracks from the given tile, entered going in the given direction, through a switch zone in all directions of its switches,
 ---and adds the semaphores facing the way it goes at the ends of the zone to the given list, with the first track of the zone. The semaphore
 ---on the tile entered first guards the track left, so it is not added.
@@ -577,11 +668,8 @@ local function followZone(tile, dir, depth, via, visited, results)
 		return
 	end
 	visited[tile] = true
-	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
-		local neighbor = tile:getNeighbor(nextDir)
-		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
-			followZone(neighbor, nextDir, depth + 1, via, visited, results)
-		end
+	for i, next in ipairs(getNextTiles(tile, dir)) do
+		followZone(next.tile, next.dir, depth + 1, via, visited, results)
 	end
 end
 
@@ -640,35 +728,13 @@ function ShuntingJob.getSemaphoresAhead(schematic, trackID, head)
 	return {}
 end
 
----Follows the tracks from the given tile, entered going in the given direction, through a switch zone (see `ShuntingJob.isZone()`) in all
----directions of its switches, without passing a semaphore facing that way, until the given track. Adds the tiles of the zone with
----the directions to the given list, and returns where the track is entered, or `nil` if it is not reached.
+---Returns whether a way through a switch zone ends at the given tile, entered going in the given direction: at a semaphore facing that way,
+---or at an exit.
 ---@param tile Tile The tile.
 ---@param dir integer The direction.
----@param targetID string The track.
----@param path Path The list.
----@param visited table<Tile, true> The tiles gone through.
----@return TrainHead?
-local function followWay(tile, dir, targetID, path, visited)
-	if tile.trackID == targetID then
-		return {track = targetID, tile = tile, dir = dir}
-	end
-	if isSemaphoreFacing(tile, dir) or #path >= ZONE_LIMIT or visited[tile] or tile:isExitPoint() or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
-		return nil
-	end
-	visited[tile] = true
-	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
-		local neighbor = tile:getNeighbor(nextDir)
-		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
-			table.insert(path, {tile = tile, dir1 = _Dir.invertDir(dir), dir2 = nextDir})
-			local arrival = followWay(neighbor, nextDir, targetID, path, visited)
-			if arrival then
-				return arrival
-			end
-			table.remove(path)
-		end
-	end
-	return nil
+---@return boolean
+local function endsWay(tile, dir)
+	return isSemaphoreFacing(tile, dir) or tile:isExitPoint()
 end
 
 ---Returns the first tile off the given track in front of a train standing on it as given, following the track with the switches as they are
@@ -715,8 +781,11 @@ function ShuntingJob.findSignallessWay(schematic, trackID, head, targetID)
 	table.sort(entries, function(a, b) return a.ahead and not b.ahead end)
 	for i, entry in ipairs(entries) do
 		local path = {}
-		local arrival = ShuntingJob.isZone(schematic, entry.tile.trackID) and followWay(entry.tile, entry.dir, targetID, path, {}) or nil
-		if arrival then
+		local tile, dir = nil, nil
+		if ShuntingJob.isZone(schematic, entry.tile.trackID) then
+			tile, dir = findZonePath(entry.tile, entry.dir, function(found) return found.trackID == targetID end, endsWay, path)
+		end
+		if tile then
 			local tracks, added = {}, {}
 			for j, node in ipairs(path) do
 				if not added[node.tile.trackID] then
@@ -724,7 +793,7 @@ function ShuntingJob.findSignallessWay(schematic, trackID, head, targetID)
 					table.insert(tracks, node.tile.trackID)
 				end
 			end
-			return {path = path, tracks = tracks, ahead = entry.ahead, arrival = arrival}
+			return {path = path, tracks = tracks, ahead = entry.ahead, arrival = {track = targetID, tile = tile, dir = dir}}
 		end
 	end
 	return nil
@@ -747,14 +816,120 @@ function ShuntingJob:startMove(start, target, turn)
 	end
 end
 
----Returns whether the given train, having arrived by the given move on a track it changes its direction on, has stood there for
----`TURN_STAND_TIME`, so that its driver may be told to change the direction.
+---Advances the current move, called every second: sets its route once it is allowed (see `routeAllowedAt`), and tells the client if the train
+---does not go (see `:checkSetOff()`). Once the train has cleared the route, its tracks are no longer watched; on a track the train changes
+---its direction on, the driver is told to change it once the train has stood there for `TURN_STAND_TIME`, and the move goes on from there
+---(see `:startMoveOn()`). Returns whether the train has arrived at the end of the whole move.
 ---@protected
----@param move ShuntingMove The move.
----@param trainID string The timetable ID of the train.
 ---@return boolean
-function ShuntingJob:hasStoodToTurn(move, trainID)
-	return _Obj.trainTracker:hasStood(trainID, move.target, ShuntingJob.TURN_STAND_TIME)
+function ShuntingJob:advanceMove()
+	local move = assert(self.current)
+	if not move.routeSet then
+		if _Ticks >= assert(self.routeAllowedAt) then
+			self:setRoute(move)
+		end
+		return false
+	end
+	if not self:isMoveDone(move) then
+		self:checkSetOff(move)
+		return false
+	end
+	if self.afterTurn and not _Obj.trainTracker:hasStood(self:getTrainID(), move.target, ShuntingJob.TURN_STAND_TIME) then
+		return false
+	end
+	move.done = true
+	self:stopWatching(move)
+	self:releaseTarget(move)
+	if move.way then
+		local stopped = self:stopOnWay(move)
+		if not stopped then
+			return false
+		end
+	end
+	if self.afterTurn then
+		local cabChange = self:changeDirection(move.target)
+		if cabChange then
+			self:onTurned(move.target)
+			self:startMoveOn(cabChange)
+		end
+		return false
+	end
+	return true
+end
+
+---Executed once the driver has been told to change the direction on the given track, on the way of a move, see `:advanceMove()`.
+---@protected
+---@param trackID string The track.
+function ShuntingJob:onTurned(trackID)
+end
+
+---Tells the driver to change the direction, standing on the given track. The train tracker is told of the cab change only once the driver has been
+---told (see `TrainTracker:startCabChange()`), as it takes the train to go the other way after it. Returns how many seconds the cab change takes
+---at most, or `nil` if the driver has not been told, so that the moves have stopped.
+---@protected
+---@param trackID string? The track the train stands on, see `:sendCommand()`.
+---@return integer?
+function ShuntingJob:changeDirection(trackID)
+	local sent = self:sendCommand(trackID, "Change_direction", 0, 0)
+	if not sent then
+		return nil
+	end
+	return _Obj.trainTracker:startCabChange(self:getTrainID())
+end
+
+---Returns whether the consist of the given train has more vehicles than the given number: with the number it has had before given, whether it has
+---coupled to others. Without either of the numbers known, returns whether the given time has passed.
+---@param timetableID string The timetable ID of the train.
+---@param count integer? The number of the vehicles before.
+---@param since integer Since when it has been waited for, as `_Ticks`.
+---@param blindTime integer How many seconds to wait without the numbers known.
+---@return boolean
+function ShuntingJob.hasMoreVehicles(timetableID, count, since, blindTime)
+	local length = _Obj.trainTracker:getConsistLength(timetableID)
+	if count and length then
+		return length > count
+	end
+	return _Ticks >= since + blindTime
+end
+
+---Returns whether the consist of the given train has at most the given number of vehicles: with the number of the ones which stay with it given,
+---whether the others have been uncoupled from it. It is not compared with what it has been before: given the number it has now, returns `true`.
+---Without either of the numbers known, returns whether the given time has passed.
+---@param timetableID string The timetable ID of the train.
+---@param count integer? The number of the vehicles which stay with it.
+---@param since integer Since when it has been waited for, as `_Ticks`.
+---@param blindTime integer How many seconds to wait without the numbers known.
+---@return boolean
+function ShuntingJob.hasAtMostVehicles(timetableID, count, since, blindTime)
+	local length = _Obj.trainTracker:getConsistLength(timetableID)
+	if count and length then
+		return length <= count
+	end
+	return _Ticks >= since + blindTime
+end
+
+---Starts waiting for the locomotive to couple to the cars at the end of its move, see `:waitForCoupling()`.
+---@protected
+function ShuntingJob:startCoupling()
+	self.state, self.waitingSince, self.coupledAt, self.couplingTold = "coupling", _Ticks, nil, false
+end
+
+---Waits until the locomotive has coupled to the cars (see `ShuntingJob.hasMoreVehicles()`), which is noted in `coupledAt`. The client is told once
+---if it takes `COUPLING_LIMIT`. Returns whether it has coupled now.
+---@protected
+---@param count integer? How many vehicles its consist has had before, if known.
+---@param blindTime integer How many seconds to wait without the consists known.
+---@return boolean
+function ShuntingJob:waitForCoupling(count, blindTime)
+	if ShuntingJob.hasMoreVehicles(self:getTrainID(), count, self.waitingSince, blindTime) then
+		self.coupledAt = _Ticks
+		return true
+	end
+	if not self.couplingTold and _Ticks >= self.waitingSince + ShuntingJob.COUPLING_LIMIT then
+		self.couplingTold = true
+		self:say(Message(self.NOT_COUPLED, {track = assert(self.current).target, seconds = ShuntingJob.COUPLING_LIMIT}), NotificationColor.ORANGE)
+	end
+	return false
 end
 
 ---Starts the rest of the move of `:startMove()` from the track the train has changed its direction on, its route allowed after the given
@@ -794,17 +969,36 @@ end
 ---Sends a command to the driver of the train, on the given track, and to no other vehicle (see `TrainCommands.findDriver()`).
 ---If it cannot be sent, e.g. as the train is not there, the moves stop, see `:tellNotSent()`. Returns whether it has been sent.
 ---@protected
----@param trackID string The track the driver is on.
+---@param trackID string? The track the driver is on, or `nil` for the track of this job.
 ---@param str string The command string.
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
 ---@return boolean
 function ShuntingJob:sendCommand(trackID, str, num1, num2)
-	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(trackID), str, num1, num2, self.timetableID)
+	local sent, problem = TrainCommands.send(_Obj:assertGetTrack(trackID or self.trackID), str, num1, num2, self.timetableID)
 	if not sent then
 		self:tellNotSent(str, num1, num2, problem)
 	end
 	return sent
+end
+
+---Sends a command to the given vehicle with the driver of the given train, for a class derived which finds the driver wherever the train is,
+---or stops the moves if the driver has not been found, see `:tellNotSent()`. Returns whether it has been sent.
+---@protected
+---@param driver TDynamicObject*? The vehicle with the driver, if found.
+---@param trainID string The train.
+---@param trackID string The track the train is on, for the log and the client.
+---@param str string The command string.
+---@param num1 number The first parameter.
+---@param num2 number The second parameter.
+---@return boolean
+function ShuntingJob:sendToDriver(driver, trainID, trackID, str, num1, num2)
+	if not driver then
+		self:tellNotSent(str, num1, num2, Message("track.noDriverOf", {train = trainID, track = trackID}))
+		return false
+	end
+	TrainCommands.sendTo(driver, trackID, str, num1, num2, trainID)
+	return true
 end
 
 ---Tells the client that the given command has not been sent, for the given reason, and stops the moves, as they would go on without the train.
@@ -886,11 +1080,8 @@ function ShuntingJob.addTracksBehind(startTile, tracks)
 		if depth >= ZONE_LIMIT or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
 			return
 		end
-		for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(inDir))) do
-			local neighbor = tile:getNeighbor(nextDir)
-			if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
-				follow(neighbor, nextDir, depth + 1)
-			end
+		for i, next in ipairs(getNextTiles(tile, inDir)) do
+			follow(next.tile, next.dir, depth + 1)
 		end
 	end
 	follow(first, dir, 0)
@@ -944,35 +1135,6 @@ function ShuntingJob:waitsForDriverBehind(move, startTile)
 	return false
 end
 
----Finds the way from a track the train is on back to the given semaphore tile through a switch zone (see `ShuntingJob.isZone()`), and adds
----the tiles of the zone on it to the given list. Returns whether there is one.
----@param trainID string The train.
----@param tile Tile The tile entered.
----@param dir integer The direction it is entered in, going back from the semaphore.
----@param path Path The tiles of the zone gone through, with the directions.
----@return boolean
-local function findZoneWay(trainID, tile, dir, path)
-	local track = tile.trackID and _Obj:getTrack(tile.trackID)
-	if track and _Obj.trainTracker:isOnTrack(trainID, track) then
-		return true
-	end
-	if #path >= ZONE_LIMIT or not ShuntingJob.isZone(tile.schematic, tile.trackID) then
-		return false
-	end
-	for i, nextDir in ipairs(tile:getPossibleTrackDirections(_Dir.invertDir(dir))) do
-		local neighbor = tile:getNeighbor(nextDir)
-		if neighbor and neighbor:hasTrackInDirection(_Dir.invertDir(nextDir)) then
-			table.insert(path, {tile = tile, dir1 = _Dir.invertDir(dir), dir2 = nextDir})
-			local found = findZoneWay(trainID, neighbor, nextDir, path)
-			if found then
-				return true
-			end
-			table.remove(path)
-		end
-	end
-	return false
-end
-
 ---Sets the switches of the switch zone between the track the train is on and the given semaphore (see `ShuntingJob.isZone()`) on the way
 ---from that track, if the track is left through one. Returns `false` if they cannot be set now: the zone is occupied by something else than
 ---the train, a part of another route, or a switch is forced; they are tried again on the next update.
@@ -982,8 +1144,16 @@ end
 function ShuntingJob:setZoneSwitches(startTile)
 	local dir = _Dir.invertDir(assert(startTile:getSemaphoreDirection()))
 	local first = startTile:getNeighbor(dir)
+	if not first or not ShuntingJob.isZone(self.schematic, first.trackID) then
+		return true
+	end
+	-- Going back from the semaphore, to a track the train is on.
+	local function isOnTrain(tile)
+		local track = tile.trackID and _Obj:getTrack(tile.trackID)
+		return track ~= nil and _Obj.trainTracker:isOnTrack(self:getTrainID(), track)
+	end
 	local path = {}
-	if not first or not ShuntingJob.isZone(self.schematic, first.trackID) or not findZoneWay(self:getTrainID(), first, dir, path) then
+	if not findZonePath(first, dir, isOnTrain, function() return false end, path) then
 		return true
 	end
 	return self:setSwitches(path)
@@ -1073,11 +1243,13 @@ function ShuntingJob:setWay(move)
 end
 
 ---Tells the driver to stop, once the given move along a way without a semaphore is done (see `:setWay()`), and releases its tracks.
----@protected
+---Returns whether the driver has been told; if not, the moves have stopped.
+---@private
 ---@param move ShuntingMove The move.
+---@return boolean
 function ShuntingJob:stopOnWay(move)
 	self:releaseWay()
-	self:sendCommand(self.trackID, "ShuntVelocity", 0, 0)
+	return self:sendCommand(self.trackID, "ShuntVelocity", 0, 0)
 end
 
 ---Releases the tracks reserved for a way without a semaphore (see `:setWay()`) which the train has not entered.

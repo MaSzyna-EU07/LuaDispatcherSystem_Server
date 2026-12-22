@@ -399,7 +399,7 @@ end
 ---Sends a command to the driver, see `ShuntingJob:sendCommand()`: to its vehicle, while the train has its timetable finished, as the driver has
 ---dropped its name then (see `:findDriver()`). A driver who is not found stops the parking.
 ---@protected
----@param trackID string The track the train is on.
+---@param trackID string? The track the train is on.
 ---@param str string The command string.
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
@@ -409,12 +409,7 @@ function Parking:sendCommand(trackID, str, num1, num2)
 		return ShuntingJob.sendCommand(self, trackID, str, num1, num2)
 	end
 	local driver = self:findDriver()
-	if not driver then
-		self:tellNotSent(str, num1, num2, Message("track.noDriverOf", {train = self.next.previousID, track = trackID}))
-		return false
-	end
-	TrainCommands.sendTo(driver, trackID, str, num1, num2, self.next.previousID)
-	return true
+	return self:sendToDriver(driver, self.next.previousID, trackID or self.trackID, str, num1, num2)
 end
 
 ---Starts the parking: the move to the parking track, after the driver has been told to wait for the signal, or changed the cab.
@@ -553,20 +548,6 @@ function Parking:planBack()
 	end
 end
 
----Tells the driver to change the cab, standing on the given track. Returns how many seconds the cab change takes, or `nil` if the driver
----has not been told.
----@private
----@param trackID string The track the train stands on.
----@return integer?
-function Parking:changeDirection(trackID)
-	local cabChange = _Obj.trainTracker:startCabChange(self:getTrainID())
-	local told = self:sendCommand(trackID, "Change_direction", 0, 0)
-	if not told then
-		return nil
-	end
-	return cabChange or 0
-end
-
 ---Advances the parking. Called every second.
 function Parking:update()
 	if self.state == "timetable" or self.state == "platform" then
@@ -593,27 +574,8 @@ function Parking:update()
 			self:giveTimetable(true)
 			return
 		end
-		if not move.routeSet then
-			if _Ticks >= self.routeAllowedAt then
-				self:setRoute(move)
-			end
-			return
-		end
-		if not self:isMoveDone(move) then
-			self:checkSetOff(move)
-			return
-		end
-		if self.afterTurn and not self:hasStoodToTurn(move, self:getTrainID()) then
-			return
-		end
-		self:stopWatching(move)
-		self:releaseTarget(move)
-		if self.afterTurn then
-			-- On the track the train changes its direction on: on from there, after the cab change.
-			local cabChange = self:changeDirection(move.target)
-			if cabChange then
-				self:startMoveOn(cabChange)
-			end
+		local arrived = self:advanceMove()
+		if not arrived then
 			return
 		end
 		if self.state == "out" and self.next and self.next.final then

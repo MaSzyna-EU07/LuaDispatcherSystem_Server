@@ -66,15 +66,8 @@ ShuntingTask.MOVE_MARGIN = 120
 ShuntingTask.UNKNOWN_TRACK_LENGTH = 150
 ShuntingTask.UNKNOWN_TRAIN_LENGTH = 100
 
----How many seconds to wait after a move has cleared its route before the next one: the locomotive may still be moving, and changing
----its direction then stops it, see `RunAround`.
-local STOP_DELAY = 10
 ---How many seconds to wait after the locomotive has coupled to the cars, or been uncoupled from them, before its next move.
 local COUPLING_DELAY = 10
----How many seconds to wait for the coupling or the uncoupling when the simulator does not tell the consists (see `API:canReadConsists()`).
-local BLIND_COUPLING_TIME = 30
----After how many seconds of waiting for the locomotive to couple to the cars the client is told.
-local COUPLING_LIMIT = 300
 ---How many seconds to wait for the direction of the locomotive to be known before the shunting stops.
 local DIRECTION_LIMIT = 60
 ---How many seconds to wait for the locomotive to be uncoupled from the cars which stay on their track before the shunting stops.
@@ -86,10 +79,6 @@ local EQUAL_PIECES_CHANCE = 0.75
 ---The options of a shunting: whether it takes as many cars as fit on the target track (`fill`), and whether it may take them in pieces
 ---when they fit on no head track (`pieces`).
 ---@alias ShuntingTaskOptions {fill: boolean?, pieces: boolean?}
-
----A step of the shunting kept to be done again for the next piece (see `pieces`): its semaphore or way, its target track, whether
----the driver changes the direction before it, and what it is for.
----@alias ShuntingStepTemplate {start: string?, target: string, way: ShuntingWay?, changeDirection: boolean, role: ShuntingStepRole}
 
 ---What a move of the shunting is for: to the cars (`fetch`), with them (`transfer`), back to the track the locomotive has come from (`back`),
 ---or alone to a track it changes its direction on, on the way to the cars or back (`reverse`).
@@ -114,6 +103,18 @@ local EQUAL_PIECES_CHANCE = 0.75
 ---@return ShuntingStep
 local function newStep(start, target, changeDirection, role)
 	return {move = ShuntingJob.newMove(assert(start.semaphoreID), target), changeDirection = changeDirection, role = role}
+end
+
+---Returns new steps the same as the given ones, not started yet, e.g. to do them again for the next piece: the steps are changed as they are done.
+---@param steps ShuntingStep[] The steps.
+---@return ShuntingStep[]
+local function copySteps(steps)
+	local copies = {}
+	for i, step in ipairs(steps) do
+		local move = step.move
+		copies[i] = {move = ShuntingJob.newMove(move.start, move.target, move.way), changeDirection = step.changeDirection, role = step.role}
+	end
+	return copies
 end
 
 ---Appends the given steps to the other given ones, and returns them.
@@ -254,7 +255,7 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, co
 	---@type integer?
 	self.total = nil
 	---The steps after the move to the cars, done again for each piece, and where the front of the locomotive arrives on the track of the cars.
-	---@type ShuntingStepTemplate[]?
+	---@type ShuntingStep[]?
 	self.template = nil
 	---@type Tile?
 	self.fetchTile = nil
@@ -288,15 +289,9 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, co
 	---When the driver may be told to change the direction before the current move, as `_Ticks`.
 	self.directionChangeAt = 0
 	---How many vehicles the consist of the locomotive has before it couples to the cars (see `TrainTracker:getConsist()`), or `nil` if it is
-	---not known: the coupling and the uncoupling are then waited for `BLIND_COUPLING_TIME`.
+	---not known: the coupling and the uncoupling are then waited for `ShuntingJob.BLIND_COUPLING_TIME`.
 	---@type integer?
 	self.consistLength = nil
-	---Since when the coupling or the uncoupling has been waited for, and when it has been seen, as `_Ticks`.
-	self.waitingSince = 0
-	---@type integer?
-	self.coupledAt = nil
-	---Whether the client has been told that the locomotive has not coupled to the cars.
-	self.couplingTold = false
 	---When the locomotive is told to uncouple from the cars, as `_Ticks`, and whether it has been told.
 	self.uncoupleAt = 0
 	self.uncoupleSent = false
@@ -467,14 +462,7 @@ end
 function ShuntingTask:measureSteps(steps)
 	local length = 0
 	for i, step in ipairs(steps) do
-		local move = step.move
-		local path = nil
-		if move.way then
-			path = move.way.path
-		else
-			local start = move.start and self.schematic.index:getSemaphore(move.start)
-			path = start and ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true) or nil
-		end
+		local path = self:findPathOfMove(step.move)
 		length = length + (path and #path or 0)
 	end
 	return length
@@ -622,12 +610,7 @@ function ShuntingTask:findBack(arrival, allowWay, allowReversal)
 	if not reversal or not self:acceptsBack(reversal.steps[#reversal.steps]) then
 		return nil
 	end
-	-- New steps each time, as the steps are changed as they are done.
-	local steps = {}
-	for i, step in ipairs(reversal.steps) do
-		table.insert(steps, {move = ShuntingJob.newMove(step.move.start, step.move.target), changeDirection = step.changeDirection, role = step.role})
-	end
-	return steps, reversal.via
+	return copySteps(reversal.steps), reversal.via
 end
 
 ---Returns whether the locomotive may go back home with the given step, the last one of the way back: any way, by default.
@@ -771,12 +754,8 @@ function ShuntingTask:plan()
 				local rest = self:arrivesAtTrainEnd(fetch.arrival) and self:findTransfer(fetch.arrival, pass >= 2, pass == 3)
 				if rest then
 					self.steps, self.fetchVia = fetch.steps, fetch.via
-					self.template, self.fetchTile = {}, fetch.arrival.tile
-					for k, step in ipairs(rest) do
-						table.insert(self.steps, step)
-						local move = step.move
-						table.insert(self.template, {start = move.start, target = move.target, way = move.way, changeDirection = step.changeDirection, role = step.role})
-					end
+					self.template, self.fetchTile = copySteps(rest), fetch.arrival.tile
+					appendSteps(self.steps, rest)
 					return true
 				end
 			end
@@ -801,9 +780,7 @@ function ShuntingTask:planPiece()
 			for j, fetch in ipairs(self:findFetches(start, pass == 2, self.to)) do
 				if fetch.arrival.tile == self.fetchTile then
 					self.steps, self.fetchVia = fetch.steps, fetch.via
-					for k, template in ipairs(assert(self.template)) do
-						table.insert(self.steps, {move = ShuntingJob.newMove(template.start, template.target, template.way), changeDirection = template.changeDirection, role = template.role})
-					end
+					appendSteps(self.steps, copySteps(assert(self.template)))
 					self.step = 0
 					return true
 				end
@@ -934,79 +911,55 @@ end
 function ShuntingTask:updateMove()
 	local step = self.steps[self.step]
 	local move = step.move
-	if not move.routeSet then
-		if step.changeDirection and not step.directionChanged then
-			if _Ticks < self.directionChangeAt then
-				return
-			end
-			local cabChange = _Obj.trainTracker:startCabChange(self.timetableID)
-			local sent = self:sendCommand(nil, "Change_direction", 0, 0)
-			if not sent then
-				return
-			end
-			step.directionChanged = true
-			self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + (cabChange or 0)
+	if not move.routeSet and step.changeDirection and not step.directionChanged then
+		if _Ticks < self.directionChangeAt then
 			return
 		end
-		if _Ticks >= self.routeAllowedAt then
-			self:setRoute(move)
+		local cabChange = self:changeDirection()
+		if cabChange then
+			step.directionChanged = true
+			self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + cabChange
 		end
 		return
 	end
-	self:releaseLeftReversal()
-	move.done = self:isMoveDone(move)
-	if not move.done then
-		self:checkSetOff(move)
-		return
+	if move.routeSet then
+		self:releaseLeftReversal()
 	end
-	self:stopWatching(move)
-	self:releaseTarget(move)
-	if move.way then
-		self:stopOnWay(move)
+	local arrived = self:advanceMove()
+	if not arrived then
+		return
 	end
 	self:releaseUnneeded(step)
 	local nextStep = self.steps[self.step + 1]
 	if step.role == "fetch" or self.joining then
 		-- To the cars, or with them to the ones on the target track: coupling to them.
-		self.state, self.waitingSince, self.coupledAt, self.couplingTold = "coupling", _Ticks, nil, false
+		self:startCoupling()
 	elseif step.role == "back" then
 		self.state, self.succeeded = "done", true
 		self:say(Message("shunting.done", {to = self.to, track = self.trackID}), NotificationColor.GREEN)
 	elseif step.role == "reverse" then
-		self:nextStep(STOP_DELAY)
+		self:nextStep(ShuntingJob.STOP_DELAY)
 	elseif nextStep.role == "back" or nextStep.role == "reverse" then
-		self.state, self.uncoupleAt, self.uncoupleSent = "uncoupling", _Ticks + STOP_DELAY, false
+		self.state, self.uncoupleAt, self.uncoupleSent = "uncoupling", _Ticks + ShuntingJob.STOP_DELAY, false
 	else
-		self:nextStep(STOP_DELAY)
+		self:nextStep(ShuntingJob.STOP_DELAY)
 	end
 end
 
 ---Waits until the locomotive has coupled to the cars, or the cars it has brought to the ones on the target track (see `joining`): its consist
----has more vehicles than before (see `consistLength`, `joinLength`), and then `COUPLING_DELAY`. Without the consists known,
----waits `BLIND_COUPLING_TIME`. The client is told once if it takes `COUPLING_LIMIT`. Then the locomotive is uncoupled from the cars which stay
----on their track, if only some are taken (see `:updateCutting()`), or from all the cars on the target track (see `:updateUncoupling()`).
+---has more vehicles than before (see `consistLength`, `joinLength` and `ShuntingJob:waitForCoupling()`), and then `COUPLING_DELAY`.
+---Then the locomotive is uncoupled from the cars which stay on their track, if only some are taken (see `:updateCutting()`), or from all the cars on the target track (see `:updateUncoupling()`).
 ---@protected
 function ShuntingTask:updateCoupling()
 	if not self.coupledAt then
-		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-		local before = self.joining and self.joinLength or self.consistLength
-		local coupled
-		if before and length then
-			coupled = length > before
-		else
-			coupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
-		end
+		local coupled = self:waitForCoupling(self.joining and self.joinLength or self.consistLength, ShuntingJob.BLIND_COUPLING_TIME)
 		if not coupled then
-			if not self.couplingTold and _Ticks >= self.waitingSince + COUPLING_LIMIT then
-				self.couplingTold = true
-				self:say(Message("shunting.notCoupled", {seconds = COUPLING_LIMIT}), NotificationColor.ORANGE)
-			end
 			return
 		end
-		self.coupledAt = _Ticks
 		if self.joining then
 			self:say(Message("shunting.joined", {to = self.to}))
 		else
+			local length = _Obj.trainTracker:getConsistLength(self.timetableID)
 			self.carsCoupled = (length and self.consistLength) and length - self.consistLength or nil
 			self:say(Message("shunting.coupled", {track = self.from}))
 			if self.piece == 1 and not self:countCars() then
@@ -1030,7 +983,7 @@ end
 ---Uncouples the locomotive with the given number of the cars nearest to it from the rest, which stays on their track (`Shunt <count> 0`):
 ---with the cars in front of it, the driver changes the direction first, so that it pulls them (see `Shunt` in MaSzyna `vehicle/ai/orders.cpp`).
 ---Waits until its consist has as many cars as taken (see `consistLength`), and then `COUPLING_DELAY`, telling the driver to stand meanwhile,
----as it goes on on its own. Without the consists known, waits `BLIND_COUPLING_TIME`. Stops the shunting after `CUT_LIMIT`.
+---as it goes on on its own. Without the consists known, waits `ShuntingJob.BLIND_COUPLING_TIME`. Stops the shunting after `CUT_LIMIT`.
 ---@private
 function ShuntingTask:updateCutting()
 	local count = assert(self.count)
@@ -1043,21 +996,18 @@ function ShuntingTask:updateCutting()
 		return
 	end
 	if not self.cutAt then
-		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-		local cut
-		if self.consistLength and length then
-			cut = length <= self.consistLength + count
-		else
-			cut = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
-		end
-		if not cut then
+		local kept = self.consistLength and self.consistLength + count
+		if not ShuntingJob.hasAtMostVehicles(self.timetableID, kept, self.waitingSince, ShuntingJob.BLIND_COUPLING_TIME) then
 			if _Ticks >= self.waitingSince + CUT_LIMIT then
 				self:fail(Message("shunting.notCut", {count = count, track = self.from, seconds = CUT_LIMIT}))
 			end
 			return
 		end
 		self.cutAt = _Ticks
-		self:sendCommand(nil, "ShuntVelocity", 0, 0)
+		local sent = self:sendCommand(nil, "ShuntVelocity", 0, 0)
+		if not sent then
+			return
+		end
 		self:say(Message("shunting.cut", {count = count, track = self.from}))
 	end
 	if _Ticks >= self.cutAt + COUPLING_DELAY then
@@ -1067,9 +1017,9 @@ function ShuntingTask:updateCutting()
 	end
 end
 
----Tells the locomotive standing with the cars on the target track to uncouple from them (`Shunt 0 0`), after `STOP_DELAY`, and waits until
----its consist has as many vehicles as before it has coupled to them (see `consistLength`), and then `COUPLING_DELAY`.
----Without the consists known, waits `BLIND_COUPLING_TIME`.
+---Tells the locomotive standing with the cars on the target track to uncouple from them (`Shunt 0 0`), after `ShuntingJob.STOP_DELAY`,
+---and waits until its consist has as many vehicles as before it has coupled to them (see `consistLength`), and then `COUPLING_DELAY`.
+---Without the consists known, waits `ShuntingJob.BLIND_COUPLING_TIME`.
 ---@private
 function ShuntingTask:updateUncoupling()
 	if not self.uncoupleSent then
@@ -1084,19 +1034,15 @@ function ShuntingTask:updateUncoupling()
 		return
 	end
 	if not self.coupledAt then
-		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-		local uncoupled
-		if self.consistLength and length then
-			uncoupled = length <= self.consistLength
-		else
-			uncoupled = _Ticks >= self.waitingSince + BLIND_COUPLING_TIME
-		end
-		if not uncoupled then
+		if not ShuntingJob.hasAtMostVehicles(self.timetableID, self.consistLength, self.waitingSince, ShuntingJob.BLIND_COUPLING_TIME) then
 			return
 		end
 		self.coupledAt = _Ticks
 		-- The driver goes on on its own after uncoupling, e.g. away from the cars it has pushed: it is told to stand until the next move.
-		self:sendCommand(nil, "ShuntVelocity", 0, 0)
+		local sent = self:sendCommand(nil, "ShuntVelocity", 0, 0)
+		if not sent then
+			return
+		end
 		self:say(Message("shunting.uncoupled", {to = self.to}))
 	end
 	if _Ticks >= self.coupledAt + COUPLING_DELAY then
@@ -1314,14 +1260,9 @@ end
 ---@param num2 number The second parameter.
 ---@return boolean
 function ShuntingTask:sendCommand(trackID, str, num1, num2)
-	local driver = _Obj.trainTracker:findDriverVehicle(self.timetableID)
-	if not driver then
-		self:tellNotSent(str, num1, num2, Message("track.noDriverOf", {train = self.timetableID, track = self.trackID}))
-		return false
-	end
-	local head = _Obj.trainTracker:getHead(self.timetableID)
-	TrainCommands.sendTo(driver, head and head.track or self.trackID, str, num1, num2)
-	return true
+	local tracker, id = _Obj.trainTracker, self.timetableID
+	local head = tracker:getHead(id)
+	return self:sendToDriver(tracker:findDriverVehicle(id), id, head and head.track or self.trackID, str, num1, num2)
 end
 
 return ShuntingTask

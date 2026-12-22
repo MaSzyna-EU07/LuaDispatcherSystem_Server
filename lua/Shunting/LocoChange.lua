@@ -39,17 +39,12 @@ local LocoChange = ShuntingJob:derive("LocoChange")
 
 ---How many seconds after the technical timetable the driver is told to uncouple the locomotive, so that the two commands do not come together.
 LocoChange.UNCOUPLE_DELAY = 10
----How many seconds to wait after the locomotive has been uncoupled before setting the route of its move out: the driver goes on shunting then.
-LocoChange.UNCOUPLED_DELAY = 10
 ---How many minutes before the start of its next timetable the locomotive comes to the cars, at random within them: the time to couple
 ---and to test the brakes.
 LocoChange.COME_LEAD = {min = 15, max = 25}
 ---How many seconds to wait before looking for the way to the cars again, when it is not free.
 LocoChange.RETRY_DELAY = 30
----How many seconds after the locomotive has coupled to the cars its driver gets the next timetable: the driver changes the cab first.
-LocoChange.CAB_CHANGE_DELAY = 15
----How many seconds the locomotive may stand at the cars without coupling to them before the client is told.
-LocoChange.COUPLING_LIMIT = 300
+LocoChange.NOT_COUPLED = "locoChange.notCoupled"
 
 ---The next timetable of the locomotive: its number, its data, when it starts, and whether it has cars (see `Circulations:hasCars()`).
 ---@alias LocoChangeNext {number: string, data: table, start: Time, cars: boolean}
@@ -172,7 +167,8 @@ function LocoChange:new(schematic, trackID, locomotive, driver, circulation, nex
 	---@type integer?
 	self.uncoupleAt = nil
 	self.uncoupleSent = false
-	---How many vehicles the consist has had when the locomotive has been told to uncouple or to couple, see `:isUncoupled()` and `:updateCoupling()`.
+	---How many vehicles the consist has had when the locomotive has been told to uncouple or to couple, see `:updateUncoupling()`
+	---and `:updateCoupling()`.
 	---@type integer?
 	self.consistLength = nil
 	---When the locomotive comes to the cars, once it waits on the locomotive track for them.
@@ -181,15 +177,8 @@ function LocoChange:new(schematic, trackID, locomotive, driver, circulation, nex
 	---The track the cars of the next timetable stand on, once the locomotive goes there.
 	---@type string?
 	self.carsTrack = nil
-	---When the locomotive has arrived at the cars, and when it has coupled to them, as `_Ticks`.
-	---@type integer?
-	self.arrivedAt = nil
-	---@type integer?
-	self.coupledAt = nil
-	---Whether the client has been told that there is no way to the cars, that the locomotive has not coupled, and that the next timetable
-	---has not been taken.
+	---Whether the client has been told that there is no way to the cars, and that the next timetable has not been taken.
 	self.toldNoWay = false
-	self.toldNotCoupled = false
 	self.toldNotTaken = false
 	---The train standing with the cars the client has been told the locomotive waits for, see `:findTrainWithCars()`.
 	---@type string?
@@ -320,7 +309,7 @@ function LocoChange:update()
 end
 
 ---Tells the driver to uncouple the locomotive at its time, and starts the move to the locomotive track once it has been uncoupled,
----see `:isUncoupled()`.
+---see `ShuntingJob.hasAtMostVehicles()`.
 ---@private
 function LocoChange:updateUncoupling()
 	if not self.uncoupleSent then
@@ -335,7 +324,8 @@ function LocoChange:updateUncoupling()
 		self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY
 		return
 	end
-	if not self:isUncoupled() then
+	-- Its consist is shorter than when its driver has been told to uncouple it.
+	if not ShuntingJob.hasAtMostVehicles(self.timetableID, self.consistLength and self.consistLength - 1, assert(self.routeAllowedAt), 0) then
 		return
 	end
 	local plan = self.outPlan
@@ -346,51 +336,18 @@ function LocoChange:updateUncoupling()
 	end
 	self.state = "out"
 	self:startMove(plan.start, plan.target, plan.turn)
-	self.routeAllowedAt = math.max(assert(self.routeAllowedAt), _Ticks + LocoChange.UNCOUPLED_DELAY)
+	self.routeAllowedAt = math.max(assert(self.routeAllowedAt), _Ticks + ShuntingJob.UNCOUPLED_DELAY)
 end
 
----Returns whether the locomotive has been uncoupled from the cars: its consist is shorter than when its driver has been told to uncouple it,
----or, if the train tracker cannot tell the consist, `ShuntingJob.ROUTE_DELAY` has passed since.
----@private
----@return boolean
-function LocoChange:isUncoupled()
-	local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-	if not self.consistLength or not length then
-		return _Ticks >= assert(self.routeAllowedAt)
-	end
-	return length < self.consistLength
-end
-
----Advances the move to the locomotive track or to the cars: its route is set once it is allowed, and once the locomotive has cleared it,
----it waits on the locomotive track, see `:arrive()`, or couples to the cars, see `:updateCoupling()`. Arrived at a track it changes
----its direction on, the driver changes it, and the move goes on from there.
+---Advances the move to the locomotive track or to the cars (see `ShuntingJob:advanceMove()`): then the locomotive waits on the locomotive track,
+---see `:arrive()`, or couples to the cars, see `:updateCoupling()`.
 ---@private
 function LocoChange:updateMove()
+	local arrived = self:advanceMove()
+	if not arrived then
+		return
+	end
 	local move = assert(self.current)
-	if not move.routeSet then
-		if _Ticks >= assert(self.routeAllowedAt) then
-			self:setRoute(move)
-		end
-		return
-	end
-	if not self:isMoveDone(move) then
-		self:checkSetOff(move)
-		return
-	end
-	if self.afterTurn and not self:hasStoodToTurn(move, self.timetableID) then
-		return
-	end
-	self:stopWatching(move)
-	self:releaseTarget(move)
-	if self.afterTurn then
-		self.trackID = move.target
-		local delay = _Obj.trainTracker:startCabChange(self.timetableID)
-		if not self:sendCommand(self.trackID, "Change_direction", 0, 0) then
-			return
-		end
-		self:startMoveOn(delay or 0)
-		return
-	end
 	if self.state == "out" then
 		self:releaseTrack(move.target)
 		local train = assert(self.train)
@@ -401,9 +358,15 @@ function LocoChange:updateMove()
 		self.trackID = move.target
 		self:arrive()
 	else
-		self.state = "coupling"
-		self.arrivedAt = _Ticks
+		self:startCoupling()
 	end
+end
+
+---The locomotive goes on from the track it has changed its direction on, see `ShuntingJob:onTurned()`.
+---@protected
+---@param trackID string The track.
+function LocoChange:onTurned(trackID)
+	self.trackID = trackID
 end
 
 ---Executed once the whole route of the given move has been set: on the way to the cars, the driver is told to couple to them, change the cab
@@ -487,11 +450,11 @@ function LocoChange:updateWaiting()
 	end
 	local cabChange = 0
 	if changeDirection then
-		local delay = _Obj.trainTracker:startCabChange(self.timetableID)
-		if not self:sendCommand(self.trackID, "Change_direction", 0, 0) then
+		local told = self:changeDirection(self.trackID)
+		if not told then
 			return
 		end
-		cabChange = delay or 0
+		cabChange = told
 	end
 	self.carsTrack = carsTrack
 	self.state = "coming"
@@ -555,21 +518,17 @@ function LocoChange:findWayToCars(carsTrack, next)
 end
 
 ---Gives the driver the next timetable once the locomotive has coupled to the cars (its consist is longer than when it has been told to couple)
----and the driver has had `CAB_CHANGE_DELAY` to change the cab. The client is told once if it has not coupled within `COUPLING_LIMIT`.
+---and the driver has had `ShuntingJob.CAB_CHANGE_DELAY` to change the cab. The client is told once if it has not coupled in time
+---(see `ShuntingJob:waitForCoupling()`).
 ---@private
 function LocoChange:updateCoupling()
 	if not self.coupledAt then
-		local length = _Obj.trainTracker:getConsistLength(self.timetableID)
-		if length and length <= (self.consistLength or 1) then
-			if not self.toldNotCoupled and _Ticks - assert(self.arrivedAt) >= LocoChange.COUPLING_LIMIT then
-				self.toldNotCoupled = true
-				self:say(Message("locoChange.notCoupled", {track = self.carsTrack}), NotificationColor.ORANGE)
-			end
+		local coupled = self:waitForCoupling(self.consistLength or 1, 0)
+		if not coupled then
 			return
 		end
-		self.coupledAt = _Ticks
 	end
-	if _Ticks < self.coupledAt + LocoChange.CAB_CHANGE_DELAY or _Ticks < (self.routeAllowedAt or 0) then
+	if _Ticks < self.coupledAt + ShuntingJob.CAB_CHANGE_DELAY or _Ticks < (self.routeAllowedAt or 0) then
 		return
 	end
 	self:giveTimetable(assert(self.carsTrack), false)
@@ -618,7 +577,7 @@ end
 ---Sends a command to the driver of the locomotive, wherever it is (see `TrainTracker:findDriverVehicle()`), or else to the vehicle it has been
 ---found in last. A driver who is not found stops the moves.
 ---@protected
----@param trackID string The track the locomotive is on, for the log.
+---@param trackID string? The track the locomotive is on, for the log.
 ---@param str string The command string.
 ---@param num1 number The first parameter.
 ---@param num2 number The second parameter.
@@ -628,13 +587,8 @@ function LocoChange:sendCommand(trackID, str, num1, num2)
 	if not driver and _API:trainGetName(self.driver) then
 		driver = self.driver
 	end
-	if not driver then
-		self:tellNotSent(str, num1, num2, Message("track.noDriverOf", {train = self.timetableID, track = trackID}))
-		return false
-	end
-	self.driver = driver
-	TrainCommands.sendTo(driver, trackID, str, num1, num2, self.timetableID)
-	return true
+	self.driver = driver or self.driver
+	return self:sendToDriver(driver, self.timetableID, trackID or self.trackID, str, num1, num2)
 end
 
 return LocoChange
