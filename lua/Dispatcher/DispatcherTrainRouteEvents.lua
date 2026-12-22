@@ -42,7 +42,8 @@ function DispatcherTrain:takeBackTo(semaphoreID, stepIndex)
 	if stepIndex >= self.step - 1 then
 		self.step = stepIndex
 		local step = self.steps[stepIndex]
-		step.resumeSemaphore = semaphoreID
+		local tile = self.schematic.index:getSemaphore(semaphoreID)
+		step.resumeSemaphore, step.resumeFrom = semaphoreID, tile and tile:getSemaphorePrevTrackID()
 	else
 		self.pendingRoutes[semaphoreID] = stepIndex
 	end

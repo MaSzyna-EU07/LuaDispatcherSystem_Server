@@ -47,7 +47,10 @@ local function reset()
 		semaphores[id] = {
 			id = id, stop = true, cleared = 0,
 			isStop = function(self) return self.stop end,
-			showsOnlySubstitute = function() return false end,
+			onlySubstitute = false,
+			showsOnlySubstitute = function(self) return self.onlySubstitute end,
+			getReservedTracks = function() return {} end,
+			unreserveAllTracks = function() end,
 			setW24 = function() end,
 			setW26 = function() end,
 			setSpeed = function(self) self.stop = false; self.cleared = self.cleared + 1 end,
@@ -115,6 +118,32 @@ T.test("a missing resume semaphore starts the step over", function()
 	train.steps[1].resumeSemaphore = "GONE"
 	assert(train:dispatchStep() == true)
 	assert(train.step == 2 and semaphores.S1.cleared == 1 and semaphores.S2.cleared == 1)
+end)
+
+T.test("a train taken back to a semaphore with only the substitute signal gets it once its front is right in front of it, not on another track", function()
+	local getHead = _Obj.trainTracker.getHead
+	local front = "A"
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getHead = function() return {track = front, dir = 1} end
+	-- The route has been set whole, or in part and then to its end, before it is cut at S2.
+	for _, inPart in ipairs({false, true}) do
+		reset()
+		front = "A"
+		local train = newTrain()
+		semaphores.S2.stop = not inPart
+		assert(train:dispatchStep() == not inPart)
+		semaphores.S2.stop = true
+		assert(not inPart or train:dispatchStep() == true)
+		assert(train.step == 2 and semaphores.S2.cleared == 1)
+		tracks.C.reserved, tracks.D.reserved = false, false
+		semaphores.S2.stop, semaphores.S2.onlySubstitute = true, true
+		train:onRouteCut("S2", "C")
+		assert(train.step == 1 and train.steps[1].resumeSemaphore == "S2" and train.steps[1].resumeFrom == "B", tostring(train.steps[1].resumeFrom))
+		assert(train:dispatchStep() == false and semaphores.S2.cleared == 1, "lit with the train still in front of S1")
+		front = "B"
+		assert(train:dispatchStep() == true and train.step == 2 and semaphores.S2.cleared == 2, "not lit with the train in front of S2")
+	end
+	_Obj.trainTracker.getHead = getHead
 end)
 
 T.test("setRoute reports how many itineraries have been dispatched", function()
