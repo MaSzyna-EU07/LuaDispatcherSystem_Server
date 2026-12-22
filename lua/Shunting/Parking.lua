@@ -111,6 +111,8 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except, fina
 	-- The semaphore in front of the train first, and then the ones behind it, going the other way.
 	local starts = ShuntingJob.getStarts(schematic, trackID, head)
 	local length = _Obj.trainTracker:getLength(timetableID)
+	-- Only over the electrified tracks for an electric train, see `ShuntingJob.findPath()`.
+	local electrified = _Obj.trainTracker:isElectric(timetableID) == true
 	local candidates = {}
 	for i, parkingTrack in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
 		if parkingTrack ~= trackID and not (except and except[parkingTrack]) and Parking.canTake(schematic, parkingTrack, carrier, length) then
@@ -120,22 +122,22 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except, fina
 	for i, parkingTrack in ipairs(candidates) do
 		local target = assert(schematic:getPathTarget(parkingTrack, PathMode.SHUNT))
 		for j, start in ipairs(starts) do
-			local path = ShuntingJob.findPath(start.tile, target)
+			local path = ShuntingJob.findPath(electrified, start.tile, target)
 			local arrival = path and ShuntingJob.getArrival(path, parkingTrack)
-			if arrival and (final or Parking.canComeBack(schematic, parkingTrack, arrival, trackID, timetableID, length)) then
+			if arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length)) then
 				return {parkingTrack = parkingTrack, start = start.tile.semaphoreID, changeDirection = not start.ahead}
 			end
 		end
 	end
 	for i, parkingTrack in ipairs(candidates) do
 		for j, start in ipairs(starts) do
-			local turn = ShuntingJob.findReversal(schematic, start.tile, trackID, parkingTrack, TrackHoldHolder.PARKING, timetableID, nil, true, length)
+			local turn = ShuntingJob.findReversal(schematic, electrified, start.tile, trackID, parkingTrack, TrackHoldHolder.PARKING, timetableID, nil, true, length)
 			local turnStart = turn and schematic.index:getSemaphore(turn.start)
 			local _, arrival = nil, nil
 			if turnStart then
-				_, arrival = ShuntingJob.findMove(schematic, turnStart, parkingTrack, true)
+				_, arrival = ShuntingJob.findMove(schematic, electrified, turnStart, parkingTrack, true)
 			end
-			if turn and arrival and (final or Parking.canComeBack(schematic, parkingTrack, arrival, trackID, timetableID, length)) then
+			if turn and arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length)) then
 				return {parkingTrack = parkingTrack, start = start.tile.semaphoreID, changeDirection = not start.ahead, turn = turn}
 			end
 		end
@@ -146,18 +148,19 @@ end
 ---Returns whether the train arriving on the given parking track as given can come back from there to the given track: straight, the way it has
 ---come (see `ShuntingJob.findReturn()`), or through a track it changes its direction on (see `ShuntingJob.findReversal()`).
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param parkingTrack string The parking track.
 ---@param arrival TrainHead Where the train arrives on it.
 ---@param backTrack string The track it comes back to.
 ---@param timetableID string The timetable ID of the train, as the train tracker knows it.
 ---@param length number? The length of the train, in meters, if known.
 ---@return boolean
-function Parking.canComeBack(schematic, parkingTrack, arrival, backTrack, timetableID, length)
-	if ShuntingJob.findReturn(schematic, parkingTrack, arrival, backTrack) then
+function Parking.canComeBack(schematic, electrified, parkingTrack, arrival, backTrack, timetableID, length)
+	if ShuntingJob.findReturn(schematic, electrified, parkingTrack, arrival, backTrack) then
 		return true
 	end
 	for i, start in ipairs(ShuntingJob.getStarts(schematic, parkingTrack, arrival)) do
-		if ShuntingJob.findReversal(schematic, start.tile, parkingTrack, backTrack, TrackHoldHolder.PARKING, timetableID, nil, true, length) then
+		if ShuntingJob.findReversal(schematic, electrified, start.tile, parkingTrack, backTrack, TrackHoldHolder.PARKING, timetableID, nil, true, length) then
 			return true
 		end
 	end
@@ -167,19 +170,20 @@ end
 ---Returns whether a shunting move of a train standing on the given track as given could go to the given track at all, were every track free:
 ---straight, or through a track it changes its direction on, long enough for the train, if both lengths are known.
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param trackID string The track the train stands on.
 ---@param head TrainHead Where the front of the train is.
 ---@param targetTrack string The track to go to.
 ---@param length number? The length of the train, in meters, if known.
 ---@return boolean
-function Parking.isWayPossible(schematic, trackID, head, targetTrack, length)
+function Parking.isWayPossible(schematic, electrified, trackID, head, targetTrack, length)
 	local target = schematic:getPathTarget(targetTrack, PathMode.SHUNT)
 	if not target then
 		return false
 	end
 	local starts = ShuntingJob.getStarts(schematic, trackID, head)
 	for i, start in ipairs(starts) do
-		if ShuntingJob.findPath(start.tile, target, true) then
+		if ShuntingJob.findPath(electrified, start.tile, target, true) then
 			return true
 		end
 	end
@@ -187,9 +191,9 @@ function Parking.isWayPossible(schematic, trackID, head, targetTrack, length)
 		local viaLength = _MapIndex:getTrackLength(via)
 		if not (length and viaLength and length > viaLength) then
 			for j, start in ipairs(starts) do
-				local _, arrival = ShuntingJob.findMove(schematic, start.tile, via, true)
+				local _, arrival = ShuntingJob.findMove(schematic, electrified, start.tile, via, true)
 				for k, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-					if not turn.ahead and ShuntingJob.findPath(turn.tile, target, true) then
+					if not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true) then
 						return true
 					end
 				end
@@ -644,13 +648,13 @@ function Parking:findWayBack(head)
 	end
 	local starts = ShuntingJob.getStarts(self.schematic, self.plan.parkingTrack, head)
 	for i, start in ipairs(starts) do
-		if ShuntingJob.findPath(start.tile, target) then
+		if ShuntingJob.findPath(self:isElectrified(), start.tile, target) then
 			return start.tile, head.tile ~= nil and not start.ahead, nil
 		end
 	end
 	local length = _Obj.trainTracker:getLength(self.timetableID)
 	for i, start in ipairs(starts) do
-		local turn = ShuntingJob.findReversal(self.schematic, start.tile, self.plan.parkingTrack, self.trackID, TrackHoldHolder.PARKING, self.timetableID, nil, true, length)
+		local turn = ShuntingJob.findReversal(self.schematic, self:isElectrified(), start.tile, self.plan.parkingTrack, self.trackID, TrackHoldHolder.PARKING, self.timetableID, nil, true, length)
 		if turn then
 			return start.tile, head.tile ~= nil and not start.ahead, turn
 		end
@@ -680,7 +684,7 @@ function Parking:goBack()
 	if not start then
 		self.routeAllowedAt = _Ticks + RETRY_DELAY
 		if head and head.track == self.plan.parkingTrack
-			and not Parking.isWayPossible(self.schematic, self.plan.parkingTrack, head, self.trackID, _Obj.trainTracker:getLength(self.timetableID)) then
+			and not Parking.isWayPossible(self.schematic, self:isElectrified(), self.plan.parkingTrack, head, self.trackID, _Obj.trainTracker:getLength(self.timetableID)) then
 			-- Not a way taken for a while: the schematic has none at all.
 			if not self.toldNoWayAtAll then
 				self.toldNoWayAtAll = true

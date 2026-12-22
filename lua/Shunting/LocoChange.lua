@@ -1,4 +1,5 @@
 local ShuntingJob = require("lua.Shunting.ShuntingJob")
+local TimetableFile = require("lua.core.TimetableFile")
 local Parking = require("lua.Shunting.Parking")
 local PathMode = require("lua.core.Enums.PathMode")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
@@ -92,13 +93,14 @@ end
 ---the locomotive goes to straight is taken first; otherwise one it goes to through a track it changes its direction on, which is returned too
 ---(see `ShuntingJob.findReversal()`).
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param start Tile The semaphore the locomotive starts from.
 ---@param carrier string? The carrier of the locomotive.
 ---@param onTrack string The track the locomotive stands on.
 ---@param holderID string The ID of the locomotive, as the holder of the tracks.
 ---@param leavesTrack boolean Whether the locomotive leaves the track it stands on free, see `ShuntingJob.findReversal()`.
 ---@return string?, ShuntingTurn?
-function LocoChange.findLocoTrack(schematic, start, carrier, onTrack, holderID, leavesTrack)
+function LocoChange.findLocoTrack(schematic, electrified, start, carrier, onTrack, holderID, leavesTrack)
 	local anyLoco = false
 	for trackID, data in pairs(schematic.index.tracks) do
 		anyLoco = anyLoco or data.loco == true
@@ -107,14 +109,14 @@ function LocoChange.findLocoTrack(schematic, start, carrier, onTrack, holderID, 
 	for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
 		if LocoChange.canTake(schematic, trackID, carrier, anyLoco) then
 			local target = assert(schematic:getPathTarget(trackID, PathMode.SHUNT))
-			if ShuntingJob.findPath(start, target) then
+			if ShuntingJob.findPath(electrified, start, target) then
 				return trackID, nil
 			end
 			table.insert(candidates, trackID)
 		end
 	end
 	for i, trackID in ipairs(candidates) do
-		local turn = ShuntingJob.findReversal(schematic, start, onTrack, trackID, TrackHoldHolder.SHUNTING, holderID, nil, leavesTrack)
+		local turn = ShuntingJob.findReversal(schematic, electrified, start, onTrack, trackID, TrackHoldHolder.SHUNTING, holderID, nil, leavesTrack)
 		if turn then
 			return trackID, turn
 		end
@@ -273,7 +275,7 @@ function LocoChange:startFromTrain(previousID, carsNext, alone)
 	local toCars = alone and self.next ~= nil and self.next.cars and _Obj.circulations:getWaitingCars(self.next.number) ~= nil
 	local target, turn = nil, nil
 	if not staysHere and not toCars then
-		target, turn = LocoChange.findLocoTrack(self.schematic, start, self.carrier, self.trackID, self.timetableID, alone)
+		target, turn = LocoChange.findLocoTrack(self.schematic, self:isElectrified(), start, self.carrier, self.trackID, self.timetableID, alone)
 	end
 	if not staysHere and not target and not alone then
 		return false, Message("locoChange.noLocoTrack")
@@ -418,7 +420,7 @@ function LocoChange:updateMove()
 		local train = assert(self.train)
 		if train.carsNext then
 			-- Only now, with the locomotive gone, so that the next one does not come while it is still there.
-			_Obj.circulations:setCarsWaiting(train.carsNext, train.track)
+			_Obj.circulations:setCarsWaiting(train.carsNext, train.track, TimetableFile.getTimetableOrigin(train.id))
 		end
 		self.trackID = move.target
 		self:arrive()
@@ -556,20 +558,20 @@ function LocoChange:findWayToCars(carsTrack, next)
 	end
 	local through = LocoChange.findLeavingEnd(self.schematic, carsTrack, next.number, next.data)
 	for i, start in ipairs(starts) do
-		local path = ShuntingJob.findPath(start.tile, target)
+		local path = ShuntingJob.findPath(self:isElectrified(), start.tile, target)
 		if path and (not through or ShuntingJob.pathGoesThrough(path, through)) then
 			return start.tile, not start.ahead, nil, nil
 		end
 	end
 	-- Through a track it changes its direction on, and then through two of them.
 	for i, start in ipairs(starts) do
-		local turn = ShuntingJob.findReversal(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through, true)
+		local turn = ShuntingJob.findReversal(self.schematic, self:isElectrified(), start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through, true)
 		if turn then
 			return start.tile, not start.ahead, nil, turn
 		end
 	end
 	for i, start in ipairs(starts) do
-		local turn = ShuntingJob.findTwoReversals(self.schematic, start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through)
+		local turn = ShuntingJob.findTwoReversals(self.schematic, self:isElectrified(), start.tile, self.trackID, carsTrack, TrackHoldHolder.SHUNTING, self.timetableID, through)
 		if turn then
 			return start.tile, not start.ahead, nil, turn
 		end
@@ -597,7 +599,7 @@ function LocoChange:getStarts(target)
 	end
 	local starts = ShuntingJob.getStarts(self.schematic, self.trackID, {track = self.trackID})
 	for i, start in ipairs(starts) do
-		local path = ShuntingJob.findMove(self.schematic, start.tile, target, true)
+		local path = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, target, true)
 		start.ahead = start.via == towards or (path ~= nil and ShuntingJob.getFirstTrackOff(path, self.trackID) == towards)
 	end
 	table.sort(starts, function(a, b) return a.ahead and not b.ahead end)

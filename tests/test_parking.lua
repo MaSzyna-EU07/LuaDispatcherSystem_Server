@@ -661,8 +661,8 @@ T.test("a parking track without a way back takes only a train which has finished
 	local findReturn, findReversal = ShuntingJob.findReturn, ShuntingJob.findReversal
 	ShuntingJob.findReturn = function() return nil end
 	-- Not through a track it changes its direction on either, but on the way there.
-	ShuntingJob.findReversal = function(s, start, onTrack, ...)
-		return onTrack == "T1" and findReversal(s, start, onTrack, ...) or nil
+	ShuntingJob.findReversal = function(s, electrified, start, onTrack, ...)
+		return onTrack == "T1" and findReversal(s, electrified, start, onTrack, ...) or nil
 	end
 	local during, final = Parking.findPlan(schematic, "T1", "TME1", nil), Parking.findPlan(schematic, "T1", "TME1", nil, nil, true)
 	ShuntingJob.findReturn, ShuntingJob.findReversal = findReturn, findReversal

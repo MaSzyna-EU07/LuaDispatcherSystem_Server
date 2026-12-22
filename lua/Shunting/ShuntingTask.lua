@@ -399,7 +399,7 @@ end
 ---2. pulling them back the way it has come, straight to the target track, and going on from there through its other end, unless cars stand
 ---   on the target track: the locomotive would run into them;
 ---3. pulling them back to a free head track, also the one the locomotive has come from, and pushing them from there to the target track,
----   going back the way it has come.
+---   going back the way it has come: of the head tracks they fit on, the one of the shortest moves (see `:measureSteps()`).
 ---The occupancy of the tracks is ignored, as the cars and the locomotive move meanwhile: the routes are set only when they are free.
 ---If allowed, the locomotive may pull them, and go back alone, without a semaphore (see `ShuntingWay`), where no route leads.
 ---The cars are brought to a train standing on the target track only from the end away from its front (see `:arrivesAtTrainEnd()`).
@@ -412,7 +412,7 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 	self.viaHead, self.backVia = nil, nil
 	-- 1. Pushing them on.
 	for i, ahead in ipairs(self:leavesCars() and {} or ShuntingJob.getSemaphoresAhead(schematic, self.from, arrival)) do
-		local _, arrivalTo = ShuntingJob.findMove(schematic, ahead.tile, self.to, true)
+		local _, arrivalTo = ShuntingJob.findMove(schematic, self:isElectrified(), ahead.tile, self.to, true)
 		if arrivalTo and self:arrivesAtTrainEnd(arrivalTo) then
 			local back, backVia = self:findBack(arrivalTo, allowWay, allowReversal)
 			if back then
@@ -426,16 +426,16 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 	local pullsTo = (target and target.occupied) and {} or self:findPulls(arrival, self.to, allowWay)
 	for i, pull in ipairs(pullsTo) do
 		for j, onward in ipairs(ShuntingJob.getSemaphoresAhead(schematic, self.to, pull.arrival)) do
-			local back = ShuntingJob.findMove(schematic, onward.tile, self.trackID, true) and newStep(onward.tile, self.trackID, false, "back")
+			local back = ShuntingJob.findMove(schematic, self:isElectrified(), onward.tile, self.trackID, true) and newStep(onward.tile, self.trackID, false, "back")
 			if back and self:acceptsBack(back) then
 				return {pull.step, back}
 			end
 		end
 	end
 	-- 3. Pulling them to a head track, and pushing them from there. The track of the locomotive is free by then, as it has left it for the cars.
-	-- The first head track they fit on, or else the longest one, if they may be taken in pieces, or as many of them as fit there.
+	-- The head track of the shortest moves of the ones they fit on, or else the longest one, if they may be taken in pieces, or as many of them as fit there.
 	local except = {[self.from] = true, [self.to] = true}
-	local longest = nil
+	local longest, shortest = nil, nil
 	for j, head in ipairs(ShuntingJob.getShuntingTracks(schematic, except)) do
 		local headTrack = _Obj:getTrack(head)
 		local held = _Obj.trackHolds:getOthers(head, TrackHoldHolder.SHUNTING, self.timetableID)
@@ -450,14 +450,19 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 		if steps then
 			local space = ShuntingLength.getSpace(head, head == self.trackID)
 			if not space or not self.groupLength or self.groupLength <= space then
-				self.viaHead, self.backVia = head, backVia
-				return steps
+				local length = self:measureSteps(steps)
+				if not shortest or length < shortest.length then
+					shortest = {steps = steps, head = head, backVia = backVia, length = length}
+				end
 			elseif not longest or space > longest.space then
 				longest = {steps = steps, space = space, head = head, backVia = backVia}
 			end
 		end
 	end
-	if not longest then
+	if shortest then
+		self.viaHead, self.backVia = shortest.head, shortest.backVia
+		return shortest.steps
+	elseif not longest then
 		return nil
 	elseif self.pieces or self.fill then
 		self.headTrack, self.headSpace = longest.head, longest.space
@@ -468,6 +473,27 @@ function ShuntingTask:findTransfer(arrival, allowWay, allowReversal)
 	end
 	self.lengthProblem = Message("shunting.noHeadTrack", {length = ShuntingLength.round(assert(self.groupLength)), track = longest.head, space = ShuntingLength.round(longest.space)})
 	return nil
+end
+
+---Returns how long the moves of the given steps are, in the tiles of their paths, whether the tracks are occupied or not: the ones of the ways
+---without a semaphore as they are found, and the others from their semaphores.
+---@private
+---@param steps ShuntingStep[] The steps.
+---@return integer
+function ShuntingTask:measureSteps(steps)
+	local length = 0
+	for i, step in ipairs(steps) do
+		local move = step.move
+		local path = nil
+		if move.way then
+			path = move.way.path
+		else
+			local start = move.start and self.schematic.index:getSemaphore(move.start)
+			path = start and ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true) or nil
+		end
+		length = length + (path and #path or 0)
+	end
+	return length
 end
 
 ---Returns the steps of pulling the cars back from their track, where the front of the locomotive arrives as given, to the given head track,
@@ -482,7 +508,7 @@ end
 function ShuntingTask:findThroughHead(arrival, head, allowWay, allowReversal)
 	for i, pull in ipairs(self:findPulls(arrival, head, allowWay)) do
 		for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(self.schematic, head, pull.arrival)) do
-			local _, arrivalTo = ShuntingJob.findMove(self.schematic, start2, self.to, true)
+			local _, arrivalTo = ShuntingJob.findMove(self.schematic, self:isElectrified(), start2, self.to, true)
 			if arrivalTo and self:arrivesAtTrainEnd(arrivalTo) then
 				local back, backVia = self:findBack(arrivalTo, allowWay, allowReversal)
 				if back then
@@ -559,7 +585,7 @@ end
 function ShuntingTask:findPulls(arrival, trackID, allowWay)
 	local pulls = {}
 	for i, start in ipairs(ShuntingJob.getSemaphoresBehind(self.schematic, self.from, arrival)) do
-		local _, arrivalTo = ShuntingJob.findMove(self.schematic, start, trackID, true)
+		local _, arrivalTo = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, trackID, true)
 		if arrivalTo then
 			table.insert(pulls, {step = newStep(start, trackID, true, "transfer"), arrival = arrivalTo})
 		end
@@ -581,7 +607,7 @@ end
 ---@param allowReversal boolean Whether the way may go through a track the locomotive changes its direction on.
 ---@return ShuntingStep[]?, string?
 function ShuntingTask:findBack(arrival, allowWay, allowReversal)
-	local back = ShuntingJob.findReturn(self.schematic, self.to, arrival, self.trackID, nil, true)
+	local back = ShuntingJob.findReturn(self.schematic, self:isElectrified(), self.to, arrival, self.trackID, nil, true)
 	local backStep = back and newStep(back, self.trackID, true, "back")
 	if backStep and self:acceptsBack(backStep) then
 		return {backStep}
@@ -646,13 +672,13 @@ function ShuntingTask:findReversals(start, changeDirection, onTrack, trackID, ro
 		local viaTrack = _Obj:getTrack(via)
 		local pathVia, arrivalVia, turn, path, arrival = nil, nil, nil, nil, nil
 		if not (viaTrack and viaTrack.occupied) then
-			pathVia, arrivalVia = ShuntingJob.findMove(self.schematic, start, via, true)
+			pathVia, arrivalVia = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, via, true)
 		end
 		if arrivalVia then
-			turn = ShuntingJob.findReturn(self.schematic, via, arrivalVia, trackID, nil, true)
+			turn = ShuntingJob.findReturn(self.schematic, self:isElectrified(), via, arrivalVia, trackID, nil, true)
 		end
 		if turn then
-			path, arrival = ShuntingJob.findMove(self.schematic, turn, trackID, true)
+			path, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), turn, trackID, true)
 		end
 		if turn and arrival then
 			local held = _Obj.trackHolds:getOthers(via, TrackHoldHolder.SHUNTING, self.timetableID)
@@ -679,7 +705,7 @@ end
 ---@return {steps: ShuntingStep[], arrival: TrainHead, via: string?}[]
 function ShuntingTask:findFetches(start, allowReversal, onTrack)
 	local fetches = {}
-	local _, arrival = ShuntingJob.findMove(self.schematic, start.tile, self.from, true)
+	local _, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, self.from, true)
 	if arrival then
 		table.insert(fetches, {steps = {newStep(start.tile, self.from, not start.ahead, "fetch")}, arrival = arrival})
 	end
@@ -711,7 +737,7 @@ function ShuntingTask:getStartsOn(trackID, target)
 	-- With no tile, the semaphores of the track, and the ones past the switch zones it is left through, all taken as behind it.
 	local starts = ShuntingJob.getStarts(self.schematic, trackID, {track = trackID})
 	for i, start in ipairs(starts) do
-		local path = ShuntingJob.findMove(self.schematic, start.tile, target, true)
+		local path = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, target, true)
 		start.ahead = start.via == towards or (path ~= nil and ShuntingJob.getFirstTrackOff(path, trackID) == towards)
 	end
 	table.sort(starts, function(a, b) return a.ahead and not b.ahead end)

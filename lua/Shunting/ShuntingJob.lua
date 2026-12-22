@@ -148,6 +148,13 @@ function ShuntingJob:releaseHolds()
 	_Obj.trackHolds:releaseAll(holder, id)
 end
 
+---Returns whether the train of this job takes its power from the overhead line, so that it goes only over the electrified tracks
+---(see `TrainTracker:isElectric()`); not if it is not known.
+---@return boolean
+function ShuntingJob:isElectrified()
+	return _Obj.trainTracker:isElectric(self:getTrainID()) == true
+end
+
 ---Executed once the whole route of the given move has been set.
 ---@protected
 ---@param move ShuntingMove The move.
@@ -177,15 +184,18 @@ function ShuntingJob:say(text, color)
 end
 
 ---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account unless told otherwise,
----or `nil` if there is none.
+---or `nil` if there is none. For a train taking its power from the overhead line, only over the electrified tracks, as the routes of its moves
+---are set (see `:setRoute()`), so that e.g. an electric locomotive does not change its direction on a track without the overhead line.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `:isElectrified()`.
 ---@param startTile Tile The semaphore tile to start from.
 ---@param targetTile Tile The target tile.
 ---@param ignoreOccupied boolean? Whether the track occupancy is ignored, e.g. to tell whether the moves are possible at all.
 ---@return Path?
-function ShuntingJob.findPath(startTile, targetTile, ignoreOccupied)
+function ShuntingJob.findPath(electrified, startTile, targetTile, ignoreOccupied)
 	local pathfinder = Pathfinder(startTile, targetTile)
 	pathfinder:setMode(PathMode.SHUNT)
 	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
+	pathfinder:setElectrified(electrified)
 	return pathfinder:findPath()
 end
 
@@ -206,13 +216,14 @@ end
 ---Returns the shunting path of the train from the given semaphore to the given track, and where its front arrives on that track.
 ---Returns `nil` if there is no such path.
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param start Tile The semaphore tile to start from.
 ---@param trackID string The track to go to.
 ---@param ignoreOccupied boolean Whether the track occupancy is ignored.
 ---@return Path?, TrainHead?
-function ShuntingJob.findMove(schematic, start, trackID, ignoreOccupied)
+function ShuntingJob.findMove(schematic, electrified, start, trackID, ignoreOccupied)
 	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
-	local path = target and ShuntingJob.findPath(start, target, ignoreOccupied)
+	local path = target and ShuntingJob.findPath(electrified, start, target, ignoreOccupied)
 	local arrival = path and ShuntingJob.getArrival(path, trackID)
 	if arrival then
 		return path, arrival
@@ -227,6 +238,7 @@ end
 ---(see `LocoChange.findLeavingEnd()`). The way on is free but for the track it goes to, e.g. the one of the cars a locomotive couples to,
 ---and the track the train stands on, if it leaves nothing there, as it has left it by then.
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param start Tile The semaphore the train starts from.
 ---@param onTrack string The track it stands on.
 ---@param trackID string The track it goes to.
@@ -236,7 +248,7 @@ end
 ---@param leavesTrack boolean Whether the train leaves the track it stands on free, e.g. a locomotive come alone, not leaving cars there.
 ---@param length number? The length of the train, in meters, if known.
 ---@return ShuntingTurn?
-function ShuntingJob.findReversal(schematic, start, onTrack, trackID, holder, holderID, through, leavesTrack, length)
+function ShuntingJob.findReversal(schematic, electrified, start, onTrack, trackID, holder, holderID, through, leavesTrack, length)
 	local target = schematic:getPathTarget(trackID, PathMode.SHUNT)
 	if not target then
 		return nil
@@ -246,11 +258,11 @@ function ShuntingJob.findReversal(schematic, start, onTrack, trackID, holder, ho
 		local viaLength = _MapIndex:getTrackLength(via)
 		local arrival = nil
 		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
-			local _, found = ShuntingJob.findMove(schematic, start, via, false)
+			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
 			arrival = found
 		end
 		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-			local path = not turn.ahead and ShuntingJob.findPath(turn.tile, target, true)
+			local path = not turn.ahead and ShuntingJob.findPath(electrified, turn.tile, target, true)
 			if path and (not through or ShuntingJob.pathGoesThrough(path, through)) and ShuntingJob.isPathFree(path, trackID, leavesTrack and onTrack or nil) then
 				return {via = via, start = assert(turn.tile.semaphoreID)}
 			end
@@ -264,6 +276,7 @@ end
 ---the first of them with the semaphore it goes on from, and the second one as `next`, or `nil` if there is none. The first one is chosen
 ---as the one of `ShuntingJob.findReversal()`, and the way on from there as that function finds it, with the given track to go through.
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param start Tile The semaphore the train starts from.
 ---@param onTrack string The track it stands on.
 ---@param trackID string The track it goes to.
@@ -272,17 +285,17 @@ end
 ---@param through string? The track the way to the given one goes through, if any.
 ---@param length number? The length of the train, in meters, if known.
 ---@return ShuntingTurn?
-function ShuntingJob.findTwoReversals(schematic, start, onTrack, trackID, holder, holderID, through, length)
+function ShuntingJob.findTwoReversals(schematic, electrified, start, onTrack, trackID, holder, holderID, through, length)
 	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
 		local viaTrack = _Obj:getTrack(via)
 		local viaLength = _MapIndex:getTrackLength(via)
 		local arrival = nil
 		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (length and viaLength and length > viaLength) then
-			local _, found = ShuntingJob.findMove(schematic, start, via, false)
+			local _, found = ShuntingJob.findMove(schematic, electrified, start, via, false)
 			arrival = found
 		end
 		for j, turn in ipairs(arrival and ShuntingJob.getStarts(schematic, via, arrival) or {}) do
-			local next = not turn.ahead and ShuntingJob.findReversal(schematic, turn.tile, via, trackID, holder, holderID, through, true, length)
+			local next = not turn.ahead and ShuntingJob.findReversal(schematic, electrified, turn.tile, via, trackID, holder, holderID, through, true, length)
 			if next and next.via ~= onTrack then
 				return {via = via, start = assert(turn.tile.semaphoreID), next = next}
 			end
@@ -395,19 +408,20 @@ end
 ---Returns the semaphore on the given track behind a train arrived there as given, from which it can go back to the given track, through
 ---the given one, if any, or `nil` if there is none.
 ---@param schematic Schematic The schematic.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param trackID string The track the train is on.
 ---@param arrival TrainHead Where the train has arrived on it.
 ---@param backTrack string The track to go back to.
 ---@param through string? The track the way back goes through, e.g. the one a train has arrived from, to come to its other end.
 ---@param ignoreOccupied boolean? Whether the track occupancy is ignored, see `ShuntingJob.findPath()`.
 ---@return Tile?
-function ShuntingJob.findReturn(schematic, trackID, arrival, backTrack, through, ignoreOccupied)
+function ShuntingJob.findReturn(schematic, electrified, trackID, arrival, backTrack, through, ignoreOccupied)
 	local target = schematic:getPathTarget(backTrack, PathMode.SHUNT)
 	if not target then
 		return nil
 	end
 	for i, start in ipairs(ShuntingJob.getStarts(schematic, trackID, arrival)) do
-		local path = not start.ahead and ShuntingJob.findPath(start.tile, target, ignoreOccupied)
+		local path = not start.ahead and ShuntingJob.findPath(electrified, start.tile, target, ignoreOccupied)
 		if path and (not through or start.via == through or ShuntingJob.pathGoesThrough(path, through)) then
 			return start.tile
 		end
@@ -711,8 +725,7 @@ function ShuntingJob:setRoute(move)
 	end
 	local startTile = move.start and self.schematic.index:getSemaphore(move.start)
 	local target = self.schematic:getPathTarget(move.target, PathMode.SHUNT)
-	local electric = _Obj.trainTracker:isElectric(self:getTrainID()) == true
-	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, electric, self:getHolderKey())
+	local route = startTile and target and self.schematic:pathfindTiles(startTile, target, PathMode.SHUNT, false, self:isElectrified(), self:getHolderKey())
 	if not route or self:waitsForDriverBehind(move, startTile) or not self:mayUseRoute(route, move.target) then
 		return
 	end

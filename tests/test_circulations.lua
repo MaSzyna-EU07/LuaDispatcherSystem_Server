@@ -291,9 +291,9 @@ T.test("a group of cars waiting for a train coming with other groups is taken at
 	assert(_Obj.circulations:getJoin("R2", 1) == nil)
 	-- The cars wait by station: the ones at D for R2 are not the ones at its first station, A.
 	circulations = _Obj.circulations
-	circulations:setCarsWaiting("R1", "TD")
+	circulations:setCarsWaiting("R1", "TD", "start TA")
 	assert(circulations:getWaitingCars("R1") == nil and circulations:getWaitingCars("R1", "D") == "TD")
-	circulations:setCarsWaiting("R1", "TA")
+	circulations:setCarsWaiting("R1", "TA", "start TA")
 	assert(circulations:getWaitingCars("R1") == "TA")
 	circulations:takeCars("R1", "D")
 	assert(circulations:getWaitingCars("R1", "D") == nil and circulations:getWaitingCars("R1") == "TA")
@@ -307,6 +307,38 @@ T.test("a group of cars waiting for a train coming with other groups is taken at
 	assert(_Obj.circulations:getJoin("R4", 2) == "D" and not _Obj.circulations:hasCars("R4"))
 	_Obj.circulations:update()
 	assert(_Obj.circulations:getWaitingCars("R4", "D") == "TD")
+end)
+
+T.test("groups of cars from several trains waiting at one station are taken one by one, the ones leaving the train first taken first", function()
+	-- R2 starts at D. G3 has come by Q and goes on with L to R3; G2 has come by P and ends with R2: G2 is taken first, to be at the end.
+	local data = {version = 1, timetables = {R1 = timetable("09:00"), R2 = timetable("10:10", true), R3 = timetable("11:00"), P = timetable("08:00"), Q = timetable("08:30")},
+		circulations = {
+			{id = "L", part = "locomotive", start = {track = "TA"}, timetables = {"R1", "R2", "R3"}},
+			{id = "G1", part = "cars", start = {track = "TA"}, timetables = {"R1", "R2"}},
+			{id = "G3", part = "cars", start = {track = "TA"}, timetables = {"Q", "R2", "R3"}},
+			{id = "G2", part = "cars", start = {track = "TA"}, timetables = {"P", "R2"}},
+			{id = "LP", part = "locomotive", start = {track = "TA"}, timetables = {"P"}},
+			{id = "LQ", part = "locomotive", start = {track = "TA"}, timetables = {"Q"}},
+		}}
+	load(data)
+	local station, origins = _Obj.circulations:getJoin("R2", 1)
+	assert(station == "D" and table.concat(origins, ",") == "timetable P,timetable Q", table.concat(origins, ","))
+	-- L comes alone: to G2 first, and then G3 joins.
+	data.circulations[2].timetables = {"R1"}
+	load(data)
+	local circulations = _Obj.circulations
+	station, origins = circulations:getJoin("R2", 1)
+	assert(station == "D" and table.concat(origins, ",") == "timetable Q", table.concat(origins, ","))
+	-- G3 waits already, but the locomotive comes to G2 only.
+	circulations:setCarsWaiting("R2", "TD", "timetable Q")
+	assert(circulations:getWaitingCars("R2") == nil and circulations:getWaitingCars("R2", nil, "timetable Q") == "TD")
+	-- On a track of no station known: at any.
+	circulations:setCarsWaiting("R2", "TZ", "timetable P")
+	assert(circulations:getWaitingCars("R2") == "TZ" and circulations:getWaitingCars("R2", nil, "timetable Q") == "TD")
+	circulations:takeCars("R2")
+	assert(circulations:getWaitingCars("R2") == nil and circulations:getWaitingCars("R2", nil, "timetable Q") == "TD")
+	circulations:takeCars("R2", nil, "timetable Q")
+	assert(circulations.waitingCars.R2 == nil)
 end)
 
 T.test("a timetable finished gets the next one of its circulation at its time in the file, however short the layover, instead of its mirror", function()

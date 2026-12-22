@@ -1,4 +1,5 @@
 local OwnShuntingTask = require("lua.Shunting.OwnShuntingTask")
+local TimetableFile = require("lua.core.TimetableFile")
 local Severity = require("lua.core.Utils.LogSeverity")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
@@ -131,7 +132,7 @@ function LeaveCarsTask:update()
 		self.state, self.succeeded = "done", true
 		local split = self.split
 		if split and self.left > 0 then
-			_Obj.circulations:setCarsWaiting(split.carsNext, self.trackID)
+			_Obj.circulations:setCarsWaiting(split.carsNext, self.trackID, TimetableFile.getTimetableOrigin(self.timetableID))
 			local text = Message("split.done", {track = self.trackID, next = split.carsNext})
 			_Com:notify(Message("split.message", {train = self.timetableID, track = self.trackID, text = text}), NotificationColor.GREEN)
 		end

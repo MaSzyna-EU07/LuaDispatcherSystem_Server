@@ -131,12 +131,13 @@ end
 ---forward to a track X, back through another track to a track Y, and back from Y to the train, coming to it from the side it has arrived from,
 ---through the track it has come from (`head.from`). Returns `nil` and why if there are no such moves.
 ---@param schematic Schematic The schematic the run-around is planned on.
+---@param electrified boolean Whether the train goes only over electrified tracks, see `ShuntingJob.findPath()`.
 ---@param trackID string The track the train is standing on.
 ---@param head TrainHead Where the front of the train is: on that track, with `tile` and `from` known.
 ---@param ignoreOccupied boolean Whether the track occupancy is ignored, to tell whether a run-around is possible there at all.
 ---@param holder string? The key of the holder the moves are for (see `TrackHold.getKey()`): the tracks held for others are not chosen as X and Y.
 ---@return RunAroundMoves?, Message?
-function RunAround.findMoves(schematic, trackID, head, ignoreOccupied, holder)
+function RunAround.findMoves(schematic, electrified, trackID, head, ignoreOccupied, holder)
 	if head.track ~= trackID or not head.tile or not head.from then
 		return nil, Message("runAround.directionUnknown")
 	end
@@ -154,15 +155,15 @@ function RunAround.findMoves(schematic, trackID, head, ignoreOccupied, holder)
 	for i, x in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true})) do
 		local path1, arrivalX = nil, nil
 		if not isHeld(x) then
-			path1, arrivalX = ShuntingJob.findMove(schematic, start1, x, ignoreOccupied)
+			path1, arrivalX = ShuntingJob.findMove(schematic, electrified, start1, x, ignoreOccupied)
 		end
 		if path1 and arrivalX then
 			-- Back from X to a track Y, and from Y to the train, coming from the side it has arrived from.
 			for j, y in ipairs(ShuntingJob.getShuntingTracks(schematic, {[trackID] = true, [x] = true})) do
 				if not isHeld(y) then
 					for k, start2 in ipairs(ShuntingJob.getSemaphoresBehind(schematic, x, arrivalX)) do
-						local _, arrivalY = ShuntingJob.findMove(schematic, start2, y, ignoreOccupied)
-						local start3 = arrivalY and ShuntingJob.findReturn(schematic, y, arrivalY, trackID, head.from, ignoreOccupied)
+						local _, arrivalY = ShuntingJob.findMove(schematic, electrified, start2, y, ignoreOccupied)
+						local start3 = arrivalY and ShuntingJob.findReturn(schematic, electrified, y, arrivalY, trackID, head.from, ignoreOccupied)
 						if start3 then
 							return {start1 = start1, x = x, start2 = start2, y = y, start3 = start3, farEnd = ShuntingJob.getFirstTrackOff(path1, trackID)}
 						end
@@ -228,7 +229,7 @@ function RunAround.isPossibleOn(schematic, fromTile, trackID, head, allowReverse
 	if not arrival then
 		return nil
 	end
-	return RunAround.findMoves(schematic, trackID, arrival, true) ~= nil
+	return RunAround.findMoves(schematic, electrified, trackID, arrival, true) ~= nil
 end
 
 ---Returns the message about this run-around which tells the given one.
@@ -255,7 +256,7 @@ function RunAround:plan()
 	if not head then
 		return false, Message("runAround.directionUnknown")
 	end
-	local moves, problem = RunAround.findMoves(self.schematic, self.trackID, head, false, self:getHolderKey())
+	local moves, problem = RunAround.findMoves(self.schematic, self:isElectrified(), self.trackID, head, false, self:getHolderKey())
 	if not moves then
 		return false, problem
 	end

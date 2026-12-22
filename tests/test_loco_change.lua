@@ -216,7 +216,7 @@ end)
 
 T.test("the new locomotive comes to the cars before the departure, couples, and gets the timetable", function()
 	setUp()
-	_Obj.circulations:setCarsWaiting("B", "T1")
+	_Obj.circulations:setCarsWaiting("B", "T1", "timetable A")
 	-- The locomotive L2 stands on TA, having come there from the east: it faces the end of the tracks.
 	loco2.timetable = "loco2"
 	enter("TW1", loco2)
@@ -329,7 +329,7 @@ T.test("the new locomotive waits while it cannot come to the cars through the en
 	local schematic = _Obj:assertGetSchematic("ST")
 	local data = fileData()
 	assert(LocoChange.findLeavingEnd(schematic, "T1", "B", data.timetables.B) == "TW2", tostring(LocoChange.findLeavingEnd(schematic, "T1", "B", data.timetables.B)))
-	_Obj.circulations:setCarsWaiting("B", "T1")
+	_Obj.circulations:setCarsWaiting("B", "T1", "timetable A")
 	track("T1"):removeVehicle(loco)
 	loco2.timetable = "loco2"
 	enter("TW1", loco2)
@@ -388,7 +388,7 @@ T.test("the new locomotive comes from a dead-end track to the far end of the car
 		["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true},
 	})
 	local data = fileData()
-	_Obj.circulations:setCarsWaiting("B", "T1")
+	_Obj.circulations:setCarsWaiting("B", "T1", "timetable A")
 	track("T1"):removeVehicle(loco)
 	-- The locomotive L2 stands on D, having come there from the west: it faces the end of the track.
 	loco2.timetable = "loco2"
@@ -522,12 +522,12 @@ T.test("a locomotive come alone to cars which wait already goes to them at once,
 	_Obj.circulations:setData(data)
 	-- The cars of B on TA, behind the locomotive standing on T1, facing east.
 	enter("TA", car1)
-	_Obj.circulations:setCarsWaiting("B", "TA")
+	_Obj.circulations:setCarsWaiting("B", "TA", "start TA")
 	local schematic = _Obj:assertGetSchematic("ST")
 	-- Through TX, back to TA, over T1, which it has left by then, to the cars on TA.
-	local turn = ShuntingJob.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, true)
+	local turn = ShuntingJob.findReversal(schematic, false, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, true)
 	assert(turn and turn.via == "TX" and turn.start == "S_X", "the cars do not block their own track")
-	assert(ShuntingJob.findReversal(schematic, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, false) == nil,
+	assert(ShuntingJob.findReversal(schematic, false, assert(schematic.index:getSemaphore("S_1E")), "T1", "TA", TrackHoldHolder.SHUNTING, "loco", nil, false) == nil,
 		"not over its own track, if it leaves cars there")
 	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A"))))
 	local change = assert(_Obj.locoChanges.loco)

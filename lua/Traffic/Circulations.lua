@@ -29,8 +29,9 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---timetable than its locomotive has the locomotive changed after it (see `:getExchange()`, `LocoChange`). A timetable may have several circulations
 ---of cars, each of a group: where some go on with the locomotive and the others do not, the train is split (see `ReturnTimetables:splitCars()`),
 ---also at a station on its way, where the next timetable of a group starts (see `:getSplitOnTheWay()`, `TrainShunting`). A group waiting
----for a train which comes with other groups is taken by it with its own locomotive (see `:getJoin()`): at its first station, or at a station
----on its way, where the timetable of the group before ends.
+---for a train is taken by it with its own locomotive (see `:getJoin()`): at its first station, or at a station on its way, where the timetable
+---of the group before ends; the groups from several trains or starts one after another, the ones leaving the train first taken first
+---(see `TimetableFile.orderOrigins()`).
 ---The cars of a circulation starting on a track, and the ones left by their locomotive, wait there for the locomotive of their next timetable
 ---(see `:getWaitingCars()`), or for the train taking them.
 ---@class Circulations : Class
@@ -62,9 +63,9 @@ function Circulations:new()
 	---of the timetable.
 	---@type table<string, {circulation: Circulation, index: integer}[]>
 	self.carsByTimetable = {}
-	---The tracks the cars wait on for the locomotive or the train of their next timetable, keyed by its number and then by the station
-	---(`"?"` if not known), see `:getWaitingCars()`.
-	---@type table<string, table<string, string>>
+	---The tracks the cars wait on for the locomotive or the train of their next timetable, keyed by its number, then by the station
+	---(`"?"` if not known), and then by where they come from (see `TimetableFile.getOrigin()`), see `:getWaitingCars()`.
+	---@type table<string, table<string, table<string, string>>>
 	self.waitingCars = {}
 	---The times of the timetables of each circulation, keyed by its ID, once found, see `:getTimes()`.
 	---@type table<string, CirculationTimes>
@@ -371,31 +372,52 @@ function Circulations:getGroups(timetableID)
 	return groups
 end
 
----Returns the station where the train of the given timetable takes a group of cars waiting for it at its station of the given index,
----with its own locomotive (see `TrainShunting`): on the way, where the timetable of the group before ends (see `TimetableFile.findJoinStation()`),
----or at its first station, if the locomotive brings other groups (see `TimetableFile.findStartJoins()`). Returns `nil` if none joins there.
+---Returns the station where the train of the given timetable takes groups of cars waiting for it at its station of the given index,
+---with its own locomotive (see `TrainShunting`), and where they come from, in the order they are taken (see `TimetableFile.orderOrigins()`):
+---on the way, where the timetable of a group before ends (see `TimetableFile.findJoinStation()`), or at its first station, from elsewhere
+---than the locomotive, but the ones it comes to alone (see `TimetableFile.findStartJoins()`). Returns `nil` if none joins there.
 ---@param timetableID string The number of the timetable.
 ---@param index integer The index of the station.
----@return string?
+---@return string?, string[]
 function Circulations:getJoin(timetableID, index)
 	local place = self.byTimetable[timetableID]
 	local data = self.timetables[timetableID]
 	if not place or not data or TimetableFile.getPart(place.circulation) ~= "locomotive" then
-		return nil
+		return nil, {}
 	end
 	local groups = self:getGroups(timetableID)
 	local station = data.stations[index] and data.stations[index].name
+	local locoNext = place.circulation.timetables[place.index + 1]
+	local joining = {}
 	if index == 1 then
-		local joins = TimetableFile.findStartJoins(self.timetables, timetableID, TimetableFile.getOrigin(place.circulation, place.index), groups)
-		return #joins > 0 and station or nil
-	end
-	local _, _, joins = TimetableFile.findSplits(self.timetables, timetableID, nil, groups)
-	for i, join in ipairs(joins) do
-		if join.index == index then
-			return station
+		joining = TimetableFile.findStartJoins(self.timetables, timetableID, TimetableFile.getOrigin(place.circulation, place.index), groups, locoNext)
+	else
+		for i, group in ipairs(groups) do
+			if TimetableFile.findGroupJoin(self.timetables, timetableID, group) == index then
+				table.insert(joining, group)
+			end
 		end
 	end
-	return nil
+	if #joining == 0 or not station then
+		return nil, {}
+	end
+	return station, TimetableFile.orderOrigins(self.timetables, timetableID, locoNext, joining)
+end
+
+---Returns where the cars the locomotive of the given timetable comes to alone at its first station come from (see `TimetableFile.findStartJoins()`),
+---or `nil` if it brings some itself, or has no circulation.
+---@private
+---@param timetableID string The number of the timetable.
+---@return string?
+function Circulations:getFirstOrigin(timetableID)
+	local place = self.byTimetable[timetableID]
+	if not place or TimetableFile.getPart(place.circulation) ~= "locomotive" then
+		return nil
+	end
+	local locoNext = place.circulation.timetables[place.index + 1]
+	local _, first = TimetableFile.findStartJoins(self.timetables, timetableID, TimetableFile.getOrigin(place.circulation, place.index),
+		self:getGroups(timetableID), locoNext)
+	return first
 end
 
 ---Returns the names of the vehicles of the given groups of cars, one after another, in lower case as the simulator gives them,
@@ -554,45 +576,73 @@ function Circulations:getStartPartner(circulation, number)
 	return nil
 end
 
----Notes that the cars of the given timetable wait on the given track for its locomotive (see `LocoChange`), or for its train taking them
----(see `:getJoin()`), at the station of that track.
+---Notes that the cars of the given timetable, coming from the given place (see `TimetableFile.getOrigin()`), wait on the given track
+---for its locomotive (see `LocoChange`), or for its train taking them (see `:getJoin()`), at the station of that track.
 ---@param timetableID string The number of the timetable.
 ---@param trackID string The track.
-function Circulations:setCarsWaiting(timetableID, trackID)
+---@param origin string Where they come from.
+function Circulations:setCarsWaiting(timetableID, trackID, origin)
 	local waiting = self.waitingCars[timetableID] or {}
 	self.waitingCars[timetableID] = waiting
-	waiting[_MapIndex:getStationForTrack(trackID) or "?"] = trackID
+	local station = _MapIndex:getStationForTrack(trackID) or "?"
+	waiting[station] = waiting[station] or {}
+	waiting[station][origin] = trackID
 end
 
----Returns the track the cars of the given timetable wait on at the given station, or at its first one, for its locomotive, or `nil` if they do not
----wait there yet. The cars on a track of no station known count at any.
+---Returns the cars of the given timetable waiting at the given station, or at its first one, by where they come from, and the key of the station
+---they are kept by: the cars on a track of no station known count at any. Where they come from is the given place, or else the one the locomotive
+---comes to alone at the first station (see `:getFirstOrigin()`), or else any of them. Returns `nil` if they do not wait there.
+---@private
 ---@param timetableID string The number of the timetable.
 ---@param station string? The station, if not the first one.
----@return string?
-function Circulations:getWaitingCars(timetableID, station)
+---@param origin string? Where they come from, if known.
+---@return string?, string?
+function Circulations:findWaiting(timetableID, station, origin)
 	local waiting = self.waitingCars[timetableID]
 	if not waiting then
 		return nil
 	end
 	local data = self.timetables[timetableID]
 	station = station or (data and data.stations and data.stations[1] and data.stations[1].name)
-	return (station and waiting[station]) or waiting["?"]
+	origin = origin or self:getFirstOrigin(timetableID)
+	for i, key in ipairs({station or "?", "?"}) do
+		local atStation = waiting[key]
+		if atStation and origin and atStation[origin] then
+			return key, origin
+		elseif atStation and not origin and next(atStation) then
+			return key, _Utils.tableGetSortedKeys(atStation)[1]
+		end
+	end
+	return nil
 end
 
----Notes that the locomotive or the train of the given timetable has taken its cars at the given station, or at its first one.
+---Returns the track the cars of the given timetable wait on at the given station, or at its first one, for its locomotive or its train,
+---or `nil` if they do not wait there yet (see `:findWaiting()`).
 ---@param timetableID string The number of the timetable.
 ---@param station string? The station, if not the first one.
-function Circulations:takeCars(timetableID, station)
-	local waiting = self.waitingCars[timetableID]
-	if not waiting then
+---@param origin string? Where they come from (see `TimetableFile.getOrigin()`), if known.
+---@return string?
+function Circulations:getWaitingCars(timetableID, station, origin)
+	local key, found = self:findWaiting(timetableID, station, origin)
+	if not key or not found then
+		return nil
+	end
+	return self.waitingCars[timetableID][key][found]
+end
+
+---Notes that the locomotive or the train of the given timetable has taken its cars at the given station, or at its first one, see `:findWaiting()`.
+---@param timetableID string The number of the timetable.
+---@param station string? The station, if not the first one.
+---@param origin string? Where they come from (see `TimetableFile.getOrigin()`), if known.
+function Circulations:takeCars(timetableID, station, origin)
+	local key, found = self:findWaiting(timetableID, station, origin)
+	if not key or not found then
 		return
 	end
-	local data = self.timetables[timetableID]
-	station = station or (data and data.stations and data.stations[1] and data.stations[1].name)
-	if station and waiting[station] then
-		waiting[station] = nil
-	else
-		waiting["?"] = nil
+	local waiting = self.waitingCars[timetableID]
+	waiting[key][found] = nil
+	if next(waiting[key]) == nil then
+		waiting[key] = nil
 	end
 	if next(waiting) == nil then
 		self.waitingCars[timetableID] = nil
@@ -812,7 +862,7 @@ function Circulations:startCirculation(circulation, state, times)
 		-- No driver: the cars wait there for the locomotive of their timetable, unless it starts coupled to them, see `:getStartPartner()`.
 		state.done = true
 		if not self:getStartPartner(circulation, number) then
-			self:setCarsWaiting(number, circulation.start.track)
+			self:setCarsWaiting(number, circulation.start.track, TimetableFile.getOrigin(circulation, state.index))
 			_Com:notify(Message("circulations.carsWait", {circulation = id, train = number, track = tostring(circulation.start.track)}), NotificationColor.GREEN)
 		end
 		return

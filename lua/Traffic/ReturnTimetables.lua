@@ -432,7 +432,7 @@ function ReturnTimetables:splitCars(timetable, exchange)
 		end
 	end
 	if exchange.carsNext then
-		_Obj.circulations:setCarsWaiting(exchange.carsNext, track.id)
+		_Obj.circulations:setCarsWaiting(exchange.carsNext, track.id, TimetableFile.getTimetableOrigin(id))
 		tell(Message("split.done", {track = track.id, next = exchange.carsNext}), NotificationColor.GREEN)
 	else
 		tell(Message("split.doneEnd", {track = track.id}), NotificationColor.GREEN)

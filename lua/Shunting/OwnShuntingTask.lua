@@ -11,8 +11,10 @@ local Message = require("lua.core.Message")
 ---the given number of the cars at the end of the train, or all of them with `true`, on the track it stands on (`leave`, see `LeaveCarsTask`).
 ---Taking the cars waiting for the train at the station (`join`, see `Circulations:getJoin()`) picks up all of them from the track they wait on,
 ---known once they wait there. A pickup knows the track next to the track of the cars at the end the train leaves it through (`through`),
----if it can be told, for a locomotive without cars, which comes to them from there (see `OwnShuntingTask`).
----@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?, join: {train: string, station: string}?, through: string?}
+---if it can be told, for a locomotive without cars, which comes to them from there (see `OwnShuntingTask`). A locomotive without cars taking
+---two groups one after another takes the second one first, and brings it to the first one, on their track (`onto`), the action taking
+---the first one done with it (`chained`), see `TrainShunting`.
+---@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?, join: {train: string, station: string, origin: string}?, through: string?, onto: string?, chained: TrainShuntingAction?}
 
 ---One action of the shunting of a train with its own locomotive at its stop (see `TrainShunting`), done the way a shunting locomotive takes
 ---the cars (see `ShuntingTask`). The locomotive is at the front of its train, and it is there again once the action has been done:
@@ -21,7 +23,9 @@ local Message = require("lua.core.Message")
 ---  leaves them there, coupled to the cars standing there if told so, and goes back to the front of its train;
 ---- picking up: the locomotive is uncoupled from its train (`Shunt 0 0`), goes to the cars, couples to them, and brings them to the front
 ---  of the train, so that they are between it and the rest of the train. A locomotive without cars (see `alone`) only goes to them,
----  coming through the end the train leaves their track through (see `through`), so that it leads them, and the train goes on from there.
+---  coming through the end the train leaves their track through (see `through`), so that it leads them, and the train goes on from there;
+---  or, taking two groups, it goes to the second one, and brings it to the first one (see `onto`), at the end the train leaves their track through,
+---  as to the front of a train, so that the second group is between it and the first one.
 ---The last move comes to the front of the train (see `frontArrival`), and its driver is told to couple to the cars standing there, change
 ---the direction away from them and wait as a train (`Shunt -3 -<couplers>`), as after a run-around (see `RunAround`). With the cars picked up
 ---brought to the front, the driver is told instead to couple and go on (`Shunt -1 <couplers>`), pushing the whole train on into its track
@@ -54,8 +58,9 @@ local PUSH_STAND_TIME = 5
 ---@param couplers integer The couplers the locomotive couples to the cars with, see `ShuntingTask.FREIGHT_COUPLERS`.
 function OwnShuntingTask:new(schematic, trackID, timetableID, action, couplers)
 	local drop = action.drop ~= nil
+	local onto = not drop and action.onto or nil
 	local from = drop and trackID or assert(action.pickup)
-	local to = drop and assert(action.to) or trackID
+	local to = drop and assert(action.to) or onto or trackID
 	local count = drop and action.drop or action.count
 	-- The cars picked up are always coupled to the train.
 	local couple = not drop or action.couple == true
@@ -84,6 +89,10 @@ function OwnShuntingTask:new(schematic, trackID, timetableID, action, couplers)
 	self.through = action.through
 	---Whether the locomotive is the whole train, and picks up the cars without coming back (see `:planAlone()`).
 	self.alone = false
+	---The track of the cars the locomotive without cars brings the ones picked up to, coming through the end the train leaves it
+	---through (see `through`), if it does, see `OwnShuntingTask`.
+	---@type string?
+	self.onto = onto
 	---How many vehicles the consist of the train has, if known (see `:countLocomotive()`).
 	---@type integer?
 	self.consistCount = nil
@@ -105,6 +114,16 @@ end
 ---@return boolean?
 function OwnShuntingTask:findTrainEnd()
 	if self.trainEnd then
+		return true
+	end
+	if self.onto then
+		-- The cars the locomotive brings the others to stand there as the train: their front is at the end the train leaves through.
+		local front = self.through and self.schematic.index:getBoundary(self.through, self.onto)
+		if not front then
+			return nil
+		end
+		self.frontArrival = {track = self.onto, from = self.through, tile = front.tile, dir = front.dir}
+		self.trainEnd = {track = self.onto, tile = front.tile}
 		return true
 	end
 	local head = _Obj.trainTracker:getHead(self.timetableID)
@@ -187,7 +206,7 @@ end
 
 ---Plans the moves, see `OwnShuntingTask`: dropping the cars, as if the locomotive had come to them from the front of the train, or picking
 ---them up as a shunting locomotive standing at the front of the train would (see `ShuntingTask:plan()`), leaving it only the way it faces:
----the cars of the train stand behind it. By routes first, then with ways without a semaphore, and only then with the locomotive alone going
+---the cars of the train stand behind it; a locomotive without cars bringing them to others (see `onto`) either way. By routes first, then with ways without a semaphore, and only then with the locomotive alone going
 ---through a track it changes its direction on. Returns `false` and why if they cannot be planned; `nil` if the direction of the train
 ---is not known yet.
 ---@return boolean?, Message?
@@ -197,7 +216,7 @@ function OwnShuntingTask:plan()
 		return nil, Message("shunting.trainDirectionUnknown", {train = self.timetableID})
 	end
 	self:countLocomotive()
-	if not self.drop and self.locomotiveCount and self.consistCount == self.locomotiveCount then
+	if not self.drop and not self.onto and self.locomotiveCount and self.consistCount == self.locomotiveCount then
 		return self:planAlone()
 	end
 	local lengthProblem = self:checkLengths()
@@ -220,19 +239,22 @@ function OwnShuntingTask:plan()
 	end
 	for pass = 1, 3 do
 		for i, start in ipairs(starts) do
-			for j, fetch in ipairs(start.ahead and self:findFetches(start, pass == 3, self.trackID) or {}) do
-				local rest = self:findTransfer(fetch.arrival, pass >= 2, pass == 3)
-				if rest then
-					self.steps, self.fetchVia = fetch.steps, fetch.via
-					for k, step in ipairs(rest) do
-						table.insert(self.steps, step)
+			-- A locomotive without cars goes either way.
+			if start.ahead or self.onto then
+				for j, fetch in ipairs(self:findFetches(start, pass == 3, self.trackID)) do
+					local rest = self:findTransfer(fetch.arrival, pass >= 2, pass == 3)
+					if rest then
+						self.steps, self.fetchVia = fetch.steps, fetch.via
+						for k, step in ipairs(rest) do
+							table.insert(self.steps, step)
+						end
+						return true
 					end
-					return true
 				end
 			end
 		end
 	end
-	return false, self.lengthProblem or Message("trainShunting.noWayPickup", {from = self.from, track = self.trackID})
+	return false, self.lengthProblem or Message("trainShunting.noWayPickup", {from = self.from, track = self.to})
 end
 
 ---Plans the moves of a locomotive without cars picking them up (see `alone`): to the cars, coming through the end the train leaves their track
@@ -273,7 +295,7 @@ function OwnShuntingTask:arrivesThrough(step, through)
 		path = move.way.path
 	else
 		local start = move.start and self.schematic.index:getSemaphore(move.start)
-		path = start and ShuntingJob.findMove(self.schematic, start, move.target, true) or nil
+		path = start and ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true) or nil
 	end
 	return path ~= nil and ShuntingJob.pathGoesThrough(path, through)
 end
@@ -305,7 +327,7 @@ function OwnShuntingTask:acceptsBack(step)
 		local start = move.start and self.schematic.index:getSemaphore(move.start)
 		if start then
 			local _
-			_, arrival = ShuntingJob.findMove(self.schematic, start, move.target, true)
+			_, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, move.target, true)
 		end
 	end
 	return arrival ~= nil and self:arrivesAtTrainEnd(arrival)
@@ -322,7 +344,7 @@ function OwnShuntingTask:updatePlanning()
 	self.touched = true
 	-- Its own vehicles: the cars are counted from them on, see `ShuntingTask.consistLength`.
 	self.consistLength = self.locomotiveCount
-	if self.alone then
+	if self.alone or self.onto then
 		-- Nothing to uncouple: it goes to the cars at once.
 		return
 	end
