@@ -1674,12 +1674,14 @@ end
 
 ---Returns the train of this schematic which needs a track of the given route of this train first, and when it is expected to leave:
 --- - if this train is still coming, a train which leaves before this one comes in, by `CLEARING_TIME` and `CLEARING_MARGIN` at least,
----   so that it clears that track in time. This train comes in after its running time from where it is to its entrance semaphore
----   (see `TrainWays.getDistanceToEntrance()`, `Overtaking.KM_PER_SEMAPHORE`);
+---   so that it clears that track in time, see `:getComingTime()`. The route is set as late as this only while such a train waits,
+---   so a train which gets ready later than expected may still leave first;
 --- - if this train stands on this schematic, a more important train (see `Timetable:getPriority()`) which leaves within `STANDING_LOOKAHEAD`,
 ---   e.g. a passenger train about to turn around, so that a freight train waiting there does not take its way out just before it.
 ---The trains leaving are:
 --- - the ones standing here, ready to leave at their departure times, on their next routes;
+--- - for a train coming in, also the ones busy at their stops here (see `:isBusyAtStop()`). How long they are busy yet is not known,
+---   but the train coming in waits for them only as long as it is not held up itself;
 --- - the ones whose timetables end here and which turn around (see `ReturnTimetables`), once they come in, at their expected
 ---   return departures (see `ReturnTimetables.predictStart()`), on their ways back out, see `:getReturnExit()`.
 ---The trains which wait to let this one pass do not count (see `:getTrainsWaitingForThis()`). Returns `nil` if no train leaves first,
@@ -1693,12 +1695,11 @@ function DispatcherTrain:getTrainLeavingFirst(route)
 	if self.entered then
 		latest, priority = _CurrentTime:getInt() + STANDING_LOOKAHEAD, self.timetable:getPriority() + 1
 	elseif self.approachExit then
-		local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, self.approachExit)
-		if not distance then
+		local coming = self:getComingTime()
+		if not coming then
 			return nil
 		end
-		local arrival = _CurrentTime:getInt() + Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
-		latest = arrival - CLEARING_TIME - CLEARING_MARGIN
+		latest = _CurrentTime:getInt() + coming - CLEARING_TIME - CLEARING_MARGIN
 	else
 		return nil
 	end
@@ -1708,7 +1709,7 @@ function DispatcherTrain:getTrainLeavingFirst(route)
 	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
 		local other = dispatcher.trains[id]
 		if other ~= self and not waiting[id] and (not priority or other.timetable:getPriority() >= priority) then
-			local way, departure = other:getWayLeaving()
+			local way, departure = other:getWayLeaving(not self.entered)
 			-- A train late leaves now.
 			local leaves = departure and (departure:getInt() > _CurrentTime:getInt() and departure or _CurrentTime)
 			if way and leaves and leaves:getInt() <= latest then
@@ -1724,6 +1725,51 @@ function DispatcherTrain:getTrainLeavingFirst(route)
 	return nil
 end
 
+---Returns in how many seconds this train, still coming, gets to its entrance semaphore at the earliest: after its running time from where it is
+---(see `TrainWays.getDistanceToEntrance()`, `Overtaking.KM_PER_SEMAPHORE`) and the time it stands at the stations before this schematic
+---(see `Overtaking.getStoppingTime()`), and not before it departs from the last of these stations it waits at for its departure
+---(see `ServerTimetable.waitsForDeparture()`): it runs slower than its maximum speed, which its running time is counted by, most of all between
+---stops close to each other. Returns `nil` if its distance is not known.
+---@private
+---@return number?
+function DispatcherTrain:getComingTime()
+	local exitIn = assert(self.approachExit)
+	local distance = TrainWays.getDistanceToEntrance(self.timetable, self.schematic, exitIn)
+	if not distance then
+		return nil
+	end
+	local time = Overtaking.getRunningTime(self.timetable, (distance + 1) * Overtaking.KM_PER_SEMAPHORE)
+	local before = TrainWays.getSchematicsBefore(self.timetable, self.schematic, exitIn)
+	if not before then
+		return time
+	end
+	local schematics = {}
+	for schematic, _ in pairs(before) do
+		table.insert(schematics, schematic)
+	end
+	time = time + Overtaking.getStoppingTime(self.timetable, schematics)
+	for i, entry in ipairs(self.timetable.stations) do
+		if not entry.departureAct and ServerTimetable.waitsForDeparture(self.timetable, entry) and before[_MapIndex:getSchematicForStation(entry.name)] then
+			time = math.max(time, entry.departure:getInt() - _CurrentTime:getInt())
+		end
+	end
+	return time
+end
+
+---Returns whether this train stands at its stop here and cannot leave yet, as it shunts with its own locomotive (see `TrainShunting`),
+---its locomotive is running around it (see `RunAround`), or its driver is changing the cab (see `TrainTracker:getCabChangeLeft()`), e.g. after
+---that. Its front may be on any track then, or at the other end than the one it leaves by. The train may have been planned only now, after
+---its locomotive has come back, so it may not be known yet as one which has entered.
+---@private
+---@return boolean
+function DispatcherTrain:isBusyAtStop()
+	if not self.steps[self.step].entry or not (self.entered or self:isOnSchematic()) then
+		return false
+	end
+	local id = self.timetable.id
+	return _Obj:getRunAround(id) ~= nil or _Obj:holdsForTrainShunting(self.timetable) or _Obj.trainTracker:getCabChangeLeft(id) ~= nil
+end
+
 ---Returns the route this train, standing on this schematic, leaves by next, and its departure time: its next route (see `:findRoute()`)
 ---at the departure from its current stop, or now if it does not stop; or, if its timetable ends here and it turns around
 ---(see `ReturnTimetables`), once its route onto its final track has been set, the way back from its final track out through the exit of its return (see `:getReturnExit()`), at its expected
@@ -1733,8 +1779,10 @@ end
 ---its exit would not let it on (see `LineTraffic:canEnter()`), e.g. as the train coming in by that way is on it, so that the two trains
 ---do not wait for each other.
 ---@private
+---@param busyToo boolean Whether this train counts by its best way out while it is busy at its stop (see `:isBusyAtStop()`), wherever its
+---locomotive is, and whether that way is free or not.
 ---@return Route?, Time?
-function DispatcherTrain:getWayLeaving()
+function DispatcherTrain:getWayLeaving(busyToo)
 	local timetable = self.timetable
 	if self.step == #self.steps then
 		-- A train turning around here counts once it comes in: its route onto its final track has been set.
@@ -1758,12 +1806,17 @@ function DispatcherTrain:getWayLeaving()
 		return way, way and ReturnTimetables.predictStart(timetable)
 	end
 	local step = self.steps[self.step]
-	local track = step.tile:getTrack()
-	if not self.entered or not track or not self:isOnTrack(track) then
-		return nil
-	end
 	local nextTile = self.steps[self.step + 1].tile
 	if nextTile.warpID and not DispatcherTrain.canLeaveThrough(nextTile) then
+		return nil
+	end
+	if busyToo and self:isBusyAtStop() then
+		-- As if no track was taken, and by any semaphore, as its locomotive may be anywhere on the station.
+		local way = self.schematic:pathfind(step.tile.trackID, nextTile.trackID, PathMode.TRAIN, true, nil, nil, self:isElectric())
+		return way, way and assert(step.entry).departure
+	end
+	local track = step.tile:getTrack()
+	if not track or not self:isOnTrack(track) then
 		return nil
 	end
 	local resumeTile = step.resumeSemaphore and self.schematic.index:getSemaphore(step.resumeSemaphore)

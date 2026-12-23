@@ -36,9 +36,16 @@ end
 local distance = 9
 ---@diagnostic disable-next-line: duplicate-set-field
 TrainWays.getDistanceToEntrance = function() return distance end
+-- The schematics A1 goes through before the station, `nil` if they are not known.
+---@type table<Schematic, true>?
+local before = nil
+---@diagnostic disable-next-line: duplicate-set-field
+TrainWays.getSchematicsBefore = function() return before end
 local dispatcher = {trains = {}}
 local schematic = {shortcut = "ST", dispatcher = dispatcher}
-local timetable = {id = "A1", getRunningTime = function(_, km) return km / 40 * 3600 end, getPriority = function() return 2 end}
+local timetable = {id = "A1", getRunningTime = function(_, km) return km / 40 * 3600 end, getPriority = function() return 2 end,
+	stations = {{name = "H1", arrival = Time.hm(10, 5), departure = Time.hm(10, 8)}, {name = "H2", arrival = Time.hm(10, 12), departure = Time.hm(10, 14)}},
+	getStoppingTime = require("lua.core.Timetable").getStoppingTime}
 local train = DispatcherTrain(schematic, timetable)
 train.approachExit = "W"
 dispatcher.trains.A1 = train
@@ -78,6 +85,80 @@ T.test("it does not wait for a train leaving by other tracks, or after it comes 
 	assert(train:getTrainLeavingFirst(route("X1")) == nil, "it waits to let A1 pass")
 	others({B1 = leaving(nil, nil)})
 	assert(train:getTrainLeavingFirst(route("X1")) == nil, "it does not leave")
+end)
+
+T.test("the time a train coming in stands at the stations on its way counts: a train leaving meanwhile goes first", function()
+	local h1, h2 = {index = {stations = {H1 = {}}}}, {index = {stations = {H2 = {}, H3 = {}}}}
+	_MapIndex = {getSchematicForStation = function(_, name) return name == "H1" and h1 or h2 end}
+	distance = 9 -- it runs for 1170 s, and stands for 3 minutes at H1 and for 2 minutes at H2
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 1170)})
+	before = nil
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "no stops known: it comes in after 1170 s")
+	before = {[h1] = true, [h2] = true}
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "it comes in after 1470 s")
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 1470 - 119)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "it would clear the track less than a minute before A1 comes in")
+	-- However near it is, it does not come in before its departure from H2 at 10:14.
+	distance = 2
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 12 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "two minutes before that departure")
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 13 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "a minute before that departure")
+	before = {[h1] = true}
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 7 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "H2 is not before the station: it waits only at H1, until 10:08")
+	-- Once it has left the stations, it is as near as it runs.
+	before = {[h1] = true, [h2] = true}
+	local stations = timetable.stations
+	stations[1].departureAct, stations[2].departureAct = Time.hm(10, 8), Time.hm(10, 14)
+	others({B1 = leaving(route("T1", "X1"), _CurrentTime + 5 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "it comes in after 351 s")
+	stations[1].departureAct, stations[2].departureAct = nil, nil
+	before, distance = nil, 9
+end)
+
+---Returns a train standing at the station on T1, which leaves over X1 at the given time, while its locomotive is away on another track.
+local function withLocomotiveAway(departure)
+	local b = DispatcherTrain({shortcut = "ST", dispatcher = dispatcher, pathfind = function(_, from, to, _, ignoreOccupied)
+		assert(from == "T1" and to == "X2" and ignoreOccupied, "its best way out")
+		return route("X1", "X2")
+	end}, {id = "B1", getPriority = function() return 1 end})
+	b.entered = true
+	b.steps = {{tile = {trackID = "T1", getTrack = function() return {id = "T1"} end}, entry = {name = "S", departure = departure}}, {tile = {trackID = "X2"}}}
+	return b
+end
+
+T.test("a train shunting at its stop, with its locomotive running around it, or changing its cab, leaves before a train coming in later", function()
+	local shunting, runAround, cabChangeLeft = true, nil, nil
+	_Obj = {holdsForTrainShunting = function() return shunting end, getRunAround = function() return runAround end,
+		trainTracker = {isOnTrack = function() return false end, isElectric = function() return false end,
+			getCabChangeLeft = function() return cabChangeLeft end, isOnSchematic = function() return true end}}
+	others({B1 = withLocomotiveAway(_CurrentTime + 3 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "it shunts")
+	assert(train:getTrainLeavingFirst(route("X3")) == nil, "no track in common")
+	shunting, runAround = false, {}
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "its locomotive runs around it")
+	runAround, cabChangeLeft = nil, 43
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "its driver changes the cab")
+	dispatcher.trains.B1.entered = false
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "planned again only now, after its locomotive has come back")
+	runAround, cabChangeLeft = {}, nil
+	-- Late: it leaves as soon as it is ready, but A1 is not held up by it.
+	others({B1 = withLocomotiveAway(_CurrentTime - 10 * 60)})
+	assert(train:getTrainLeavingFirst(route("X1")) == "B1", "late")
+	distance = 0 -- A1 comes in after 117 s
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "A1 is near: it is not held up")
+	distance = 9
+	-- A train standing here does not wait for it, as it is not known for how long.
+	train.entered = true
+	local getPriority = timetable.getPriority
+	---@diagnostic disable-next-line: duplicate-set-field
+	timetable.getPriority = function() return 0 end
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "A1 stands here")
+	timetable.getPriority = getPriority
+	train.entered = false
+	runAround = nil
+	assert(train:getTrainLeavingFirst(route("X1")) == nil, "its locomotive has gone away")
 end)
 
 T.test("a train standing here lets only a more important train go first, and only one leaving soon", function()
