@@ -155,4 +155,36 @@ T.test("a train given its timetable again is checked again, and a cab change und
 	assert(_Obj.trainTracker:getCabChangeLeft("TMS1") == nil and not _Obj.trainTracker.directionUnknownTold["TMS1"])
 end)
 
+T.test("a train whose cab change is seen only when the dispatcher registers it gets its plan from the end it goes from now", function()
+	-- TMS3 on T1 of ST, with its driver in the cab facing west: (0 l3 1)-(0 c3).
+	live.setName("l3", "TMS3")
+	live.setName("c3", false)
+	live.setVehicleData("l3", 16, "DieselEngine")
+	live.setVehicleData("c3", 20, "None")
+	live.setCabs("l3", true, true, 0)
+	live.setCabs("c3", false, false, nil)
+	live.couple("l3", 1, "c3", 0, 3)
+	live.couple("l3", 0)
+	live.couple("c3", 1)
+	live.setNextIsolated("l3", 0, "SA")
+	live.setNextIsolated("c3", 1, "TX")
+	for _, vehicle in ipairs({"l3", "c3"}) do
+		live.fire("t1:inc", vehicle)
+	end
+	live.fire("t1:busy", "l3")
+	_Obj:addTimetable("TMS3", {stations = {{name = "Station", speed = 70}, {name = "Fin", travelTime = 10}}}, "10:00")
+	local st = _Obj:assertGetSchematic("ST")
+	local head = assert(_Obj.trainTracker:getHead("TMS3"))
+	assert(_Obj.trainTracker:getConsist("TMS3") and head.from == "TX", "going west: from " .. tostring(head.from))
+	-- The driver is in the other cab now, which nobody has looked at yet.
+	st.dispatcher:removeTrain("TMS3")
+	live.setCabs("l3", true, true, 1)
+	_Ticks = _Ticks + 1
+	st.dispatcher:registerTrain(assert(st.index:getTrack("T1")).tiles[1], _Obj:assertGetTimetable("TMS3"), true)
+	head = assert(_Obj.trainTracker:getHead("TMS3"))
+	assert(head.from == "SA", "going east: from " .. tostring(head.from))
+	local first = st.dispatcher.trains["TMS3"].steps[1].tile
+	assert(first == head.tile, "the plan starts from " .. first:getLocation())
+end)
+
 T.finish()

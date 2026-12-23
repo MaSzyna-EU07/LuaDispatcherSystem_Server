@@ -1395,7 +1395,8 @@ end
 
 ---Returns what the coupling of the vehicle with the driver of the given train with the rest of its consist has joined when it has been
 ---seen last (see `:getConsist()`), as the bits of the couplings, e.g. `99`, or `nil` if it has not been seen. The ones left while it is being
----uncoupled do not count (see `:noteDriverCouplings()`). It is remembered after the vehicle has been uncoupled, e.g. for the locomotive to couple to the other end of its train in the same way.
+---uncoupled do not count (see `:noteDriverCouplings()`). It is remembered after the vehicle has been uncoupled, e.g. for the locomotive
+---to couple to the other end of its train in the same way.
 ---@param timetableID string The timetable ID of the train.
 ---@return integer?
 function TrainTracker:getDriverCouplings(timetableID)

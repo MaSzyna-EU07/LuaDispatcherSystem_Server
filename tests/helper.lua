@@ -63,6 +63,7 @@ function helper.simpleTrainTracker()
 	function tracker:getChange() return 0 end
 	function tracker:hasFrontEnteredSince() return false end
 	function tracker:isElectric() return nil end
+	function tracker:getConsist() return nil end
 	function tracker:getDriverCouplings() return nil end
 	function tracker:canReverse() return nil end
 	function tracker:canLead() return nil end

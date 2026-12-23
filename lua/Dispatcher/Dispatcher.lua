@@ -231,6 +231,11 @@ function Dispatcher:registerTrain(tile, timetable, standing)
 	if self.trains[timetable.id] or timetable:isFinished() then
 		return
 	end
+	if standing then
+		-- Read before the front of the train is taken: a cab change seen only now turns it around (see `TrainTracker:hasTurnedAround()`),
+		-- and the plan would start from the wrong end of the train, as if it stood the wrong way.
+		_Obj.trainTracker:getConsist(timetable.id)
+	end
 	local train = DispatcherTrain(self.schematic, timetable)
 	train:plan(standing and train:getFrontTile(tile) or tile)
 	self.trains[timetable.id] = train
