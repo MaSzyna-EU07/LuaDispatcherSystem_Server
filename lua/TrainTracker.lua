@@ -100,6 +100,10 @@ function TrainTracker:new()
 	---keyed by the timetable ID, see `:getDriverCouplings()`.
 	---@type table<string, integer>
 	self.driverCouplings = {}
+	---The vehicle the vehicle with the driver of each train has been seen coupled to last, keyed by the timetable ID, none while it is uncoupled,
+	---see `:noteDriverCouplings()`.
+	---@type table<string, TDynamicObject*>
+	self.driverCoupledTo = {}
 	---Whether the consist of each train has been found to start behind the driver's vehicle (on the side of its rear end) last,
 	---keyed by the timetable ID, see `:orderByDirection()`.
 	---@type table<string, boolean>
@@ -850,7 +854,8 @@ function TrainTracker:getConsist(timetableID)
 		for i, entry in ipairs(consist) do
 			set[entry.vehicle] = true
 		end
-		self.driverCouplings[timetableID] = aheadCouplings or behindCouplings or self.driverCouplings[timetableID]
+		local coupled = ahead[1] or behind[1]
+		self:noteDriverCouplings(timetableID, coupled and coupled.vehicle, aheadCouplings or behindCouplings)
 	end
 	self.consistCache[timetableID] = {consist = consist, set = set, tick = _Ticks, change = self.changes}
 	if consist then
@@ -866,6 +871,22 @@ function TrainTracker:getConsist(timetableID)
 	end
 	self.consistCache[timetableID].head = self:getHeadKey(timetableID)
 	return consist
+end
+
+---Notes what the coupling of the vehicle with the driver of the given train joins, see `:getDriverCouplings()`. A vehicle being uncoupled
+---loses its couplings one by one: the simulator tells e.g. `3`, then `1` with the air pipe off already, and then none. So while it stays
+---coupled to the same vehicle, fewer couplings than before do not count, as it would couple again without the air pipe.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@param coupledTo TDynamicObject*? The vehicle it is coupled to, or `nil` if it is uncoupled.
+---@param couplings integer? What the coupling joins, as the bits of the couplings, or `nil` if it is uncoupled.
+function TrainTracker:noteDriverCouplings(timetableID, coupledTo, couplings)
+	local known = self.driverCouplings[timetableID]
+	local uncoupling = known ~= nil and couplings ~= nil and couplings < known and coupledTo == self.driverCoupledTo[timetableID]
+	if couplings and not uncoupling then
+		self.driverCouplings[timetableID] = couplings
+	end
+	self.driverCoupledTo[timetableID] = coupledTo
 end
 
 ---Returns the front of the given train as one text, `track|from`, to tell whether it has changed, or `nil` if it is not known.
@@ -1373,8 +1394,8 @@ function TrainTracker:isElectric(timetableID)
 end
 
 ---Returns what the coupling of the vehicle with the driver of the given train with the rest of its consist has joined when it has been
----seen last (see `:getConsist()`), as the bits of the couplings, e.g. `99`, or `nil` if it has not been seen. It is remembered after the
----vehicle has been uncoupled, e.g. for the locomotive to couple to the other end of its train in the same way.
+---seen last (see `:getConsist()`), as the bits of the couplings, e.g. `99`, or `nil` if it has not been seen. The ones left while it is being
+---uncoupled do not count (see `:noteDriverCouplings()`). It is remembered after the vehicle has been uncoupled, e.g. for the locomotive to couple to the other end of its train in the same way.
 ---@param timetableID string The timetable ID of the train.
 ---@return integer?
 function TrainTracker:getDriverCouplings(timetableID)

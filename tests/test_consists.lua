@@ -80,6 +80,14 @@ T.test("a car standing alone on a track is known to be a part of its train by th
 	assert(table.concat(tracker:getTrainsOnTrack(_Obj:assertGetTrack("T3")), ",") == "TMS1")
 end)
 
+T.test("the couplings left while the locomotive is being uncoupled do not count", function()
+	-- The air pipe and the rest are off already, the coupler is not yet.
+	live.couple("loco", 1, "car1", 0, 1)
+	live.tick()
+	assert(names(tracker:getConsist("TMS1")) == "loco,car1,car2<", names(tracker:getConsist("TMS1")))
+	assert(tracker:getDriverCouplings("TMS1") == 99, tostring(tracker:getDriverCouplings("TMS1")))
+end)
+
 T.test("the couplings of the locomotive are remembered after it has been uncoupled", function()
 	live.couple("loco", 1)
 	live.tick()
@@ -89,6 +97,15 @@ T.test("the couplings of the locomotive are remembered after it has been uncoupl
 end)
 
 local data = live.getLog()
+
+T.test("the couplings of a locomotive coupled again count anew, also when they are fewer than before", function()
+	live.couple("loco", 1, "car1", 0, 1)
+	live.tick()
+	assert(tracker:getDriverCouplings("TMS1") == 1, tostring(tracker:getDriverCouplings("TMS1")))
+	live.couple("loco", 1, "car1", 0, 3)
+	live.tick()
+	assert(tracker:getDriverCouplings("TMS1") == 3, "the air pipe is coupled after the coupler: " .. tostring(tracker:getDriverCouplings("TMS1")))
+end)
 
 T.test("the log file holds the answers of the simulator and the consists told to the client", function()
 	local counts, consists = {}, {}
