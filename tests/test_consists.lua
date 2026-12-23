@@ -62,6 +62,37 @@ T.test("the consist is read from the couplers in its order, with the vehicles tu
 	assert(tracker:getDriverCouplings("TMS1") == 99)
 end)
 
+T.test("a train asked about by its dispatcher alone has stood, however long the time between two ticks of the dispatcher is", function()
+	-- The longest time between two ticks, as the dispatcher asks the simulator for.
+	local createLoopEvent, createCallback = _CreateLoopEvent, _CreateCallback
+	local longest = nil
+	---@diagnostic disable-next-line: duplicate-set-field
+	_CreateLoopEvent = function(_, _, delay, randomDelay) longest = delay + (randomDelay or 0) end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_CreateCallback = function() end
+	require("lua.Dispatcher.Dispatcher")({shortcut = "X"})
+	_CreateLoopEvent, _CreateCallback = createLoopEvent, createCallback
+	assert(longest and longest >= 5, tostring(longest))
+	local api, ticks, standing = _API, _Ticks, true
+	_API = setmetatable({canReadVelocity = function() return true end, vehicleIsStanding = function() return standing end}, {__index = api})
+	local function ask(after)
+		_Ticks = _Ticks + after
+		return tracker:hasStood("TMS1", nil, 5)
+	end
+	local first, second = ask(0), ask(longest)
+	standing = false
+	local moving = ask(1)
+	standing = true
+	local stopped, stood = ask(1), ask(5)
+	-- Not asked for long: it may have gone somewhere meanwhile.
+	local forgotten = ask(10 * longest)
+	_API, _Ticks = api, ticks
+	tracker.standing = {}
+	assert(not first and second, "stood between two ticks of the dispatcher")
+	assert(not moving and not stopped and stood, "counted anew after it has moved")
+	assert(not forgotten, "counted anew after a long time without a question")
+end)
+
 T.test("an electric train gets no route over a track without the overhead line", function()
 	local station = _Obj:assertGetSchematic("ST")
 	assert(station:pathfind("T1", "T3", PathMode.TRAIN, true) ~= nil, "a train which is not electric")

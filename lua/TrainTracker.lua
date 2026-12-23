@@ -135,8 +135,9 @@ function TrainTracker:new()
 end
 
 ---How many seconds may pass between two questions whether a train has stood (see `TrainTracker:hasStood()`) for it to be taken to have stood
----all the time between them: more than the 5 s between two ticks of a dispatcher (see `Dispatcher:tick()`).
-local STANDING_ASKED_GAP = 15
+---all the time between them: more than the 5 to 30 s between two ticks of a dispatcher (see `Dispatcher:tick()`), as otherwise a train which
+---only its dispatcher asks about would be taken to have only just stopped after each longer one, and might never be told to change the cab.
+local STANDING_ASKED_GAP = 35
 
 ---Executed when the front of the given train has entered the given track, once the track has counted its vehicle (see `:onVehicleEnter()`).
 ---The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already, e.g. by the cars
