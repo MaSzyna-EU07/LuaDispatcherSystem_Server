@@ -565,6 +565,13 @@ function Parking:planBack()
 	end
 end
 
+---Does nothing, see `ShuntingJob:goPastStop()`: the train coming back to the platform is to become a train at the W4 there, and a driver told to
+---go on shunting at a W4 would not look at it any more. On its way to the parking track, the train has its timetable finished.
+---@protected
+---@param move ShuntingMove The move.
+function Parking:goPastStop(move)
+end
+
 ---Advances the parking. Called every second.
 function Parking:update()
 	if self.state == "timetable" or self.state == "platform" then

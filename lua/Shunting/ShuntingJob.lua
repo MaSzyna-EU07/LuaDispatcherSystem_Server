@@ -59,6 +59,9 @@ ShuntingJob.STANDING = "runAround.standing"
 ---How many seconds the train may go on along a move without entering or leaving a track of its route, or else the client is told,
 ---see `:checkSetOff()`. Longer than `SET_OFF_LIMIT`, as a slow train may go over a long track for a while.
 ShuntingJob.STANDING_LIMIT = 300
+---How many seconds the train must have stood on its way on a track of its next stop for its driver to be told to go on shunting there, see
+---`:goPastStop()`.
+ShuntingJob.STOP_STAND_TIME = 10
 ---How many seconds a move may wait for a driver of another train behind a semaphore before the client is told, see `:waitsForDriverBehind()`.
 ShuntingJob.BEHIND_LIMIT = 600
 
@@ -69,9 +72,10 @@ ShuntingJob.BEHIND_LIMIT = 600
 ---has last gone on (`progressAt`: a part of its route set, a track of it entered or left), how many of the tracks it has passed are free
 ---(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`. On a track it changes
 ---its direction on, when it has cleared its way there (`clearedAt`), and whether it has been seen to that it stops there (`stopSent`), see
----`ShuntingJob:stopForTurn()`. While it waits for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`):
+---`ShuntingJob:stopForTurn()`. Whether the driver has been told to couple to the cars at its end (`coupling`), and the track the driver has been
+---told to go on shunting on (`toldOn`), see `ShuntingJob:goPastStop()`. While it waits for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`):
 ---the name of that train (`behind`), since when (`behindSince`), and whether the client has been told (`behindTold`).
----@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, clearedAt: integer?, stopSent: boolean?, behind: string?, behindSince: integer?, behindTold: boolean?}
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, clearedAt: integer?, stopSent: boolean?, coupling: boolean?, toldOn: string?, behind: string?, behindSince: integer?, behindTold: boolean?}
 
 ---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
 ---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
@@ -828,7 +832,7 @@ function ShuntingJob:startMove(start, target, turn)
 end
 
 ---Advances the current move, called every second: sets its route once it is allowed (see `routeAllowedAt`), and tells the client if the train
----does not go (see `:checkSetOff()`). Once the train has cleared the route, its tracks are no longer watched; on a track the train changes
+---does not go (see `:checkSetOff()`), and the driver to go on past the W4 of the next stop (see `:goPastStop()`). Once the train has cleared the route, its tracks are no longer watched; on a track the train changes
 ---its direction on, the driver is told to stop if no semaphore stops the train (see `:stopForTurn()`), and to change the direction once the train
 ---has stood there for `TURN_STAND_TIME`, and the move goes on from there
 ---(see `:startMoveOn()`). Returns whether the train has arrived at the end of the whole move.
@@ -844,6 +848,7 @@ function ShuntingJob:advanceMove()
 	end
 	if not self:isMoveDone(move) then
 		self:checkSetOff(move)
+		self:goPastStop(move)
 		return false
 	end
 	if self.afterTurn and not _Obj.trainTracker:hasStood(self:getTrainID(), move.target, ShuntingJob.TURN_STAND_TIME) then
@@ -1032,7 +1037,18 @@ function ShuntingJob:sendCommand(trackID, str, num1, num2)
 	if not sent then
 		self:tellNotSent(str, num1, num2, problem)
 	end
+	self:noteCoupling(str, num2)
 	return sent
+end
+
+---Notes whether the driver goes on the current move told to couple to the cars at its end, by the given command sent, see `:goPastStop()`.
+---@private
+---@param str string The command string.
+---@param num2 number The second parameter: the couplers, or 0.
+function ShuntingJob:noteCoupling(str, num2)
+	if self.current and str == "Shunt" then
+		self.current.coupling = num2 ~= 0
+	end
 end
 
 ---Sends a command to the given vehicle with the driver of the given train, for a class derived which finds the driver wherever the train is,
@@ -1051,6 +1067,7 @@ function ShuntingJob:sendToDriver(driver, trainID, trackID, str, num1, num2)
 		return false
 	end
 	TrainCommands.sendTo(driver, trackID, str, num1, num2, trainID)
+	self:noteCoupling(str, num2)
 	return true
 end
 
@@ -1378,6 +1395,35 @@ function ShuntingJob:checkSetOff(move)
 		move.stoppedTold = true
 		self:say(Message(self.STANDING, {target = move.target, seconds = self.STANDING_LIMIT}), NotificationColor.ORANGE)
 	end
+end
+
+---Tells the driver to go on shunting (`Shunt -1 0`), once on each track, if the train has stood for `STOP_STAND_TIME` on its way on a track of
+---the station it stops at next: a driver told to shunt while standing at the W4 of that stop does not look at it any more, but one told so on
+---a track without a W4, e.g. a freight track, stops at the one of a platform track on the way, and drives as a train again (MaSzyna
+---`shuntAtStop`). A driver told to couple to the cars at the end of the move does not look at the W4, and would not couple after the command.
+---The driver does not wait for a signal (`-2`), as the whole route is set: with the last one behind, the train may still stand on the switches.
+---
+---TODO: This is a workaround: a real locomotive would not stop there at all. To be removed once the simulator does not look at the W4 while the
+---driver shunts by a command, wherever the command has been given, until told to drive as a train again.
+---@protected
+---@param move ShuntingMove The move, whose route is set.
+function ShuntingJob:goPastStop(move)
+	if move.coupling or not move.setOff or not _API:canReadVelocity() then
+		return
+	end
+	local trainID, tracker = self:getTrainID(), _Obj.trainTracker
+	local head, timetable = tracker:getHead(trainID), _Obj:getTimetable(trainID)
+	local stop = timetable and not timetable:isFinished() and timetable.stations[timetable.currentStation]
+	if not head or not stop or move.toldOn == head.track or _MapIndex:getStationForTrack(head.track) ~= stop.name then
+		return
+	end
+	local stood = tracker:hasStood(trainID, head.track, ShuntingJob.STOP_STAND_TIME)
+	if not stood then
+		return
+	end
+	move.toldOn = head.track
+	_Log.write(string.format("%s stands on %s on its way to %s: its driver is told to go on shunting", trainID, head.track, move.target), Severity.INFO)
+	self:sendCommand(head.track, "Shunt", -1, 0)
 end
 
 ---Returns whether the train is on the target track of the given move, as the train tracker knows it.

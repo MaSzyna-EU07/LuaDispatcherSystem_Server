@@ -35,7 +35,8 @@ TrainShunting.RETRY = 30
 ---then the one leaving the groups of cars which go on to another timetable from there (`split`, see `Circulations:getSplitOnTheWay()`),
 ---all the cars but the ones of the groups going on in the train, which the locomotive keeps, and then the ones taking the groups waiting
 ---there for the train (`join`, see `Circulations:getJoin()`), one for each train or start they come from, in the order they are taken,
----each coming between the locomotive and the rest of the train. A locomotive without cars, taking two groups waiting already, takes the second
+---each at the end of the train it can be left from (`place`, see `TimetableFile.orderJoins()`), most often between the locomotive and the rest
+---of the train. A locomotive without cars, taking two groups waiting already, takes the second
 ---one first, and brings it to the first one, which saves it the moves of coming to the first one and leaving it again (see `onto`).
 ---@param timetable Timetable The timetable.
 ---@param index integer The index of the station.
@@ -54,13 +55,13 @@ function TrainShunting.getActions(timetable, index)
 	if split then
 		table.insert(list, {leave = true, split = split})
 	end
-	local station, origins = nil, nil
+	local station, origins, places = nil, {}, {}
 	if _Obj.circulations then
-		station, origins = _Obj.circulations:getJoin(timetable.id, index)
+		station, origins, places = _Obj.circulations:getJoin(timetable.id, index)
 	end
-	if station and origins then
+	if station then
 		for i, origin in ipairs(origins) do
-			table.insert(list, {join = {train = timetable.id, station = station, origin = origin}})
+			table.insert(list, {join = {train = timetable.id, station = station, origin = origin}, place = places[origin]})
 		end
 	end
 	if #list == 0 then
@@ -269,6 +270,7 @@ function TrainShunting:startAction()
 	self.started = true
 	if not action.drop then
 		action.through = self:findLeavingEnd(assert(schematic), action.onto or other)
+		self:findPlace(action, assert(schematic))
 	end
 	local task = OwnShuntingTask(assert(schematic), self.trackID, self.timetableID, action, ShuntingJob.getCouplersOf(self.timetableID, self.timetable))
 	-- Tried again quietly, see `:onFailed()`.
@@ -279,6 +281,25 @@ function TrainShunting:startAction()
 		task:holdTrack(action.onto, TrackHoldReason.SHUNTING_TARGET)
 	end
 	self.task, self.state = task, "running"
+end
+
+---Finds at which end of the train the cars of the given action are put, by the end of the train it has to be (`place`) and the one its locomotive
+---is at now: at the other one than the locomotive (`atRear`), and whether the locomotive has to be run around the train after that (`runAround`),
+---as the train leaves its track through the end the locomotive is at (see `:findLeavingEnd()`; if it cannot be told, it is taken to be that end).
+---A train changing its direction here leaves through the other one, so the cars which have to be at its rear end come next to the locomotive.
+---@private
+---@param action TrainShuntingAction The action.
+---@param schematic Schematic The schematic.
+function TrainShunting:findPlace(action, schematic)
+	action.atRear, action.runAround = nil, nil
+	if not action.place then
+		return
+	end
+	local head = _Obj.trainTracker:getHead(self.timetableID)
+	local leavingEnd = self:findLeavingEnd(schematic, self.trackID)
+	local turns = head ~= nil and leavingEnd ~= nil and head.track == self.trackID and head.from == leavingEnd
+	action.atRear = (action.place == "rear") ~= turns
+	action.runAround = action.atRear and not turns
 end
 
 ---Has the given action taking the cars waiting for the train take the ones of the next action too, if the locomotive is without cars,

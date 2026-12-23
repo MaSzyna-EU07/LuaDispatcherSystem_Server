@@ -31,8 +31,8 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---of cars, each of a group: where some go on with the locomotive and the others do not, the train is split (see `ReturnTimetables:splitCars()`),
 ---also at a station on its way, where the next timetable of a group starts (see `:getSplitOnTheWay()`, `TrainShunting`). A group waiting
 ---for a train is taken by it with its own locomotive (see `:getJoin()`): at its first station, or at a station on its way, where the timetable
----of the group before ends; the groups from several trains or starts one after another, the ones leaving the train first taken first
----(see `TimetableFile.orderOrigins()`).
+---of the group before ends; the groups from several trains or starts one after another, each at the end of the train it can be left from
+---(see `TimetableFile.orderJoins()`).
 ---The cars of a circulation starting on a track, and the ones left by their locomotive, wait there for the locomotive of their next timetable
 ---(see `:getWaitingCars()`), or for the train taking them.
 ---@class Circulations : Class
@@ -379,17 +379,18 @@ function Circulations:getGroups(timetableID)
 end
 
 ---Returns the station where the train of the given timetable takes groups of cars waiting for it at its station of the given index,
----with its own locomotive (see `TrainShunting`), and where they come from, in the order they are taken (see `TimetableFile.orderOrigins()`):
----on the way, where the timetable of a group before ends (see `TimetableFile.findJoinStation()`), or at its first station, from elsewhere
----than the locomotive, but the ones it comes to alone (see `TimetableFile.findStartJoins()`). Returns `nil` if none joins there.
+---with its own locomotive (see `TrainShunting`), and where they come from, in the order they are taken, and at which end of the train the ones
+---from each of these places are put, if it matters (see `TimetableFile.orderJoins()`): on the way, where the timetable of a group before ends
+---(see `TimetableFile.findJoinStation()`), or at its first station, from elsewhere than the locomotive, but the ones it comes to alone
+---(see `TimetableFile.findStartJoins()`). Returns `nil` if none joins there.
 ---@param timetableID string The number of the timetable.
 ---@param index integer The index of the station.
----@return string?, string[]
+---@return string?, string[], table<string, TimetableJoinPlace>
 function Circulations:getJoin(timetableID, index)
 	local place = self.byTimetable[timetableID]
 	local data = self.timetables[timetableID]
 	if not place or not data or TimetableFile.getPart(place.circulation) ~= "locomotive" then
-		return nil, {}
+		return nil, {}, {}
 	end
 	local groups = self:getGroups(timetableID)
 	local station = data.stations[index] and data.stations[index].name
@@ -405,9 +406,13 @@ function Circulations:getJoin(timetableID, index)
 		end
 	end
 	if #joining == 0 or not station then
-		return nil, {}
+		return nil, {}, {}
 	end
-	return station, TimetableFile.orderOrigins(self.timetables, timetableID, locoNext, joining)
+	local timetable = _Obj:getTimetable(timetableID) --[[@as ServerTimetable?]]
+	local origins, places = TimetableFile.orderJoins(self.timetables, timetableID, index, locoNext, groups, joining, function(i)
+		return timetable ~= nil and timetable:turnsAt(i)
+	end)
+	return station, origins, places
 end
 
 ---Returns where the cars the locomotive of the given timetable comes to alone at its first station come from (see `TimetableFile.findStartJoins()`),

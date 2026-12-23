@@ -368,6 +368,28 @@ T.test("groups of cars from several trains waiting at one station are taken one 
 	assert(circulations.waitingCars.R2 == nil)
 end)
 
+T.test("a group joining a train at its start is put at its rear if it stays at the end while the train's own cars go on, and the other way", function()
+	-- L brings G1 to D by R1, and goes on by R2 and R3. G2, come by P, joins at D.
+	local data = {version = 1, timetables = {R1 = timetable("09:00"), R2 = timetable("10:10", true), R3 = timetable("11:00"), P = timetable("08:00")},
+		circulations = {
+			{id = "L", part = "locomotive", start = {track = "TA"}, timetables = {"R1", "R2", "R3"}},
+			{id = "G1", part = "cars", start = {track = "TA"}, timetables = {"R1", "R2", "R3"}},
+			{id = "G2", part = "cars", start = {track = "TA"}, timetables = {"P", "R2"}},
+			{id = "LP", part = "locomotive", start = {track = "TA"}, timetables = {"P"}},
+		}}
+	local function getPlace()
+		load(data)
+		local _, origins, places = _Obj.circulations:getJoin("R2", 1)
+		assert(#origins == 1 and origins[1] == "timetable P", table.concat(origins, ","))
+		return places["timetable P"]
+	end
+	assert(getPlace() == "rear", tostring(getPlace()))
+	data.circulations[2].timetables, data.circulations[3].timetables = {"R1", "R2"}, {"P", "R2", "R3"}
+	assert(getPlace() == "front", tostring(getPlace()))
+	data.circulations[2].timetables = {"R1", "R2", "R3"}
+	assert(getPlace() == nil, "all go on: anywhere")
+end)
+
 T.test("a timetable finished gets the next one of its circulation at its time in the file, however short the layover, instead of its mirror", function()
 	local circulations = load(file())
 	_CurrentTime = Time.hm(9, 0)

@@ -71,9 +71,10 @@ local timetable
 ---Creates the station with the train TME1 standing on T1, having arrived from the west at 10:11: the locomotive is at its east end,
 ---with two cars behind it. Its timetable has the given shunting at the station, where it stops for 20 minutes.
 ---@param shunting table? The actions, if any.
-local function setUp(shunting)
+---@param stationTiles table? The tiles of another station, with the same tracks T1 and TW1.
+local function setUp(shunting, stationTiles)
 	_Obj = Objects()
-	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = 15, h = 2, tiles = tiles})
+	_Obj:addSchematic("ST"):reload({name = "Station", shortcut = "ST", w = stationTiles and 17 or 15, h = stationTiles and 3 or 2, tiles = stationTiles or tiles})
 	_MapIndex:generate(_Obj:getSchematics())
 	timetable = _Obj:addTimetable("TME1", {category = "TME", stations = {
 		{name = "Start", stopTime = 1},
@@ -624,6 +625,234 @@ T.test("a locomotive without cars taking two groups takes the second one first, 
 	assert(_Obj.circulations.waitingCars.TME1 == nil, "both taken")
 	local texts = table.concat(notifications, "|")
 	assert(texts:find("Taking the cars for TME1 on TA: done", 1, true) and texts:find("Taking the cars for TME1 on T1: done", 1, true), texts)
+end)
+
+---Returns the tiles of a station with the track T3 next to T1 from the other side, and, if told so, T2 around both of them.
+---   y=1:                 /T2 ═ T2 ═ T2 ═ T2 ═ T2 ═ T2 ═ T2\
+---   y=2:  TA  TA*  >    W1   W3   <   T1  T1*  T1  T1   >   W4   W2   <   TX  TX*  TX
+---   y=3:                       \  <   T3*  T3   >   /
+---        (x=1..2)  x3   x4   x5   x6  (x=7..10)        x11  x12  x13  x14  (x=15..17)
+local function tilesWithT3(withT2)
+	local result = {
+		["1,2"] = {id = "track-", trackID = "TA"},
+		["2,2"] = {id = "track-", trackID = "TA", shuntTarget = true},
+		["3,2"] = {id = "semaphore3", trackID = "TW1", semaphoreID = "S_A", semaphoreAllowShunt = true},
+		["4,2"] = {id = withT2 and "switchL7" or "track-", trackID = "TW1", switchID = withT2 and "W1" or nil},
+		["5,2"] = {id = "switchR7", trackID = "TW1", switchID = "W3"},
+		["6,2"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_1W", semaphoreAllowShunt = true},
+		["7,2"] = {id = "track-", trackID = "T1"},
+		["8,2"] = {id = "track-", trackID = "T1", shuntTarget = true, stationName = "Station", stationTrack = "1"},
+		["9,2"] = {id = "track-", trackID = "T1"},
+		["10,2"] = {id = "track-", trackID = "T1"},
+		["11,2"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_1E", semaphoreAllowShunt = true},
+		["12,2"] = {id = "switchL3", trackID = "TW2", switchID = "W4"},
+		["13,2"] = {id = withT2 and "switchR3" or "track-", trackID = "TW2", switchID = withT2 and "W2" or nil},
+		["14,2"] = {id = "semaphore7", trackID = "TW2", semaphoreID = "S_X", semaphoreAllowShunt = true},
+		["15,2"] = {id = "track-", trackID = "TX"},
+		["16,2"] = {id = "track-", trackID = "TX", shuntTarget = true},
+		["17,2"] = {id = "track-", trackID = "TX"},
+		["6,3"] = {id = "curve3", trackID = "TW1"},
+		["7,3"] = {id = "semaphore7", trackID = "TW1", semaphoreID = "S_3W", semaphoreAllowShunt = true},
+		["8,3"] = {id = "track-", trackID = "T3", shuntTarget = true, stationName = "Station", stationTrack = "3"},
+		["9,3"] = {id = "track-", trackID = "T3"},
+		["10,3"] = {id = "semaphore3", trackID = "TW2", semaphoreID = "S_3E", semaphoreAllowShunt = true},
+		["11,3"] = {id = "curve2", trackID = "TW2"},
+	}
+	for x = 5, withT2 and 12 or 0 do
+		result[x .. ",1"] = {id = x == 5 and "curve6" or x == 12 and "curve7" or "track-", trackID = "T2"}
+	end
+	return result
+end
+
+---Creates such a station with TME1 on T1, going on through the given end of its tracks, and car3 waiting for it on T3, left there by P1:
+---the group of car3 is put at the given end of the train.
+---@param stationTiles table? The tiles of the station, if changed.
+local function setUpPlace(withT2, place, leavingEnd, stationTiles)
+	setUp(nil, stationTiles or tilesWithT3(withT2))
+	enter("T3", car3)
+	-- The front of the train is where it goes on, the locomotive at the east end.
+	_Obj.trainTracker:setHead("TME1", track("T1"), "TW1")
+	local TrainShunting = require("lua.Shunting.TrainShunting") --[[@as table]]
+	local getActions, findLeavingEnd = rawget(TrainShunting, "getActions"), rawget(TrainShunting, "findLeavingEnd")
+	rawset(TrainShunting, "getActions", function() return {{join = {train = "TME1", station = "Station", origin = "timetable P1"}, place = place}} end)
+	rawset(TrainShunting, "findLeavingEnd", function() return leavingEnd end)
+	_Obj.circulations:setCarsWaiting("TME1", "T3", "timetable P1")
+	_CurrentTime = Time.hms(10, 12, 30)
+	return function()
+		rawset(TrainShunting, "getActions", getActions)
+		rawset(TrainShunting, "findLeavingEnd", findLeavingEnd)
+	end
+end
+
+T.test("a group leaving the train first is put at its rear: the locomotive goes around the train to it, and can be run around it back then", function()
+	local restore = setUpPlace(true, "rear", "TW2")
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	-- To the west end through TX and T2, to the cars, out with them to TA, and pushing them to the west end of the train.
+	assert(describeSteps(task) == "S_1E>TX S_X>TA< S_A>T3< S_3W>TA< S_A>T1<", describeSteps(task))
+	assert(table.concat(notifications, "|"):find("the cars from T3 go to the end of the train on T1 away from the locomotive", 1, true), notifications[#notifications])
+	assert(holdOf("TX"):find("TME1", 1, true) and holdOf("TA"):find("TME1", 1, true) and holdOf("T3"):find("TME1", 1, true), holdOf("TX") .. ", " .. holdOf("TA"))
+	wait(1)
+	assert(commands[1] == "Shunt 0 0" and #commands == 1, table.concat(commands, ","))
+	consist = {loco}
+	assert(untilRoute("S_1E"), "move 1: to TX")
+	go(task.steps[1].move, "TW2")
+	assert(untilRoute("S_X"), "move 2: around the train to TA")
+	go(task.steps[2].move, "TW1")
+	free("TX")
+	assert(untilRoute("S_A"), "move 3: to the cars")
+	assert(commands[#commands] == "Shunt -2 3", table.concat(commands, ","))
+	assert(holdOf("TX") == "-", "left: " .. holdOf("TX"))
+	assert(task.steps[3].move.coupling and not task.steps[2].move.coupling, "told to couple on this move only")
+	go(task.steps[3].move, "TW1")
+	free("TA")
+	consist = {loco, car3}
+	assert(untilRoute("S_3W"), "move 4: with the cars to TA")
+	go(task.steps[4].move, "TW1")
+	free("T3")
+	commands = {}
+	assert(untilRoute("S_A"), "move 5: pushing the cars to the rear end of the train")
+	assert(commands[#commands] == "Shunt -1 3", table.concat(commands, ","))
+	go(task.steps[5].move, "TW1")
+	free("TA")
+	consist = {loco, car3, car2, car1}
+	commands = {}
+	wait(40)
+	assert(commands[1] == "Change_direction 0 0" and commands[2] == "Shunt -3 0", table.concat(commands, ","))
+	assert(_Obj.trainShuntings.TME1 == nil and _Obj.circulations:getWaitingCars("TME1", "Station") == nil, "done, and taken")
+	assert(_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 == nil, "the train gets a new plan")
+	-- The locomotive faces the west end now: it can be run around the train to the east end, which its dispatcher does.
+	_Obj.trainTracker:setHead("TME1", track("T1"), "TW2")
+	assert(_Obj:startRunAround(track("T1")), notifications[#notifications])
+	local texts = {}
+	for i, move in ipairs(_Obj:getRunAround("TME1").moves) do
+		texts[i] = move.start .. ">" .. move.target
+	end
+	assert(table.concat(texts, " ") == "S_1W>TA S_A>TX S_X>T1", table.concat(texts, " "))
+	restore()
+end)
+
+T.test("a locomotive stopped by the W4 of its next stop on its way through a platform track is told to go on shunting, but not on its way to cars", function()
+	-- As in session 2026-12-23 18-33 (TME109508 at Mińsk Mazowiecki): uncoupled on a track without a W4, and stopped by the one of track 2.
+	local stationTiles = tilesWithT3(true)
+	stationTiles["8,1"] = {id = "track-", trackID = "T2", stationName = "Station", stationTrack = "2"}
+	local restore = setUpPlace(true, "rear", "TW2", stationTiles)
+	local standing = true
+	rawset(_API, "canReadVelocity", function() return true end)
+	rawset(_API, "vehicleIsStanding", function() return standing end)
+	wait(20)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	consist = {loco}
+	assert(untilRoute("S_1E"), "move 1: to TX")
+	go(task.steps[1].move, "TW2")
+	assert(untilRoute("S_X"), "move 2: around the train to TA")
+	commands = {}
+	wait(30)
+	assert(#commands == 0, "it has not set off yet: " .. table.concat(commands, ","))
+	-- Onto T2, still moving, then standing there.
+	standing = false
+	enter("TW2", loco)
+	enter("T2", loco)
+	free("TX")
+	free("TW2")
+	_Obj.trainTracker:setHead("TME1", track("T2"), "TW2")
+	wait(30)
+	assert(#commands == 0, "still moving: " .. table.concat(commands, ","))
+	standing = true
+	wait(10)
+	assert(#commands == 0, "it has not stood long enough: " .. table.concat(commands, ","))
+	wait(1)
+	assert(#commands == 1 and commands[1] == "Shunt -1 0", table.concat(commands, ","))
+	wait(100)
+	assert(#commands == 1, "told once: " .. table.concat(commands, ","))
+	-- A driver told to couple is not told anything else, which would take the coupling back.
+	local move = task.steps[2].move
+	move.toldOn, move.coupling = nil, true
+	wait(30)
+	assert(#commands == 1, "on its way to cars: " .. table.concat(commands, ","))
+	-- Nor at a station which is not the next stop.
+	move.coupling, timetable.currentStation = nil, 3
+	wait(30)
+	assert(#commands == 1, "no W4 of its stop: " .. table.concat(commands, ","))
+	rawset(_API, "canReadVelocity", nil)
+	rawset(_API, "vehicleIsStanding", nil)
+	restore()
+end)
+
+T.test("where the locomotive cannot be run around the train, the whole train backs to the group, and goes on from its track", function()
+	local restore = setUpPlace(false, "rear", "TW2")
+	wait(12)
+	local shunting = assert(_Obj:getTrainShunting("TME1"))
+	local task = assert(shunting.task, notifications[#notifications])
+	assert(describeSteps(task) == "S_1E>TX S_X>T3<", describeSteps(task))
+	assert(table.concat(notifications, "|"):find("the whole train goes to TX and backs from there to the cars on T3", 1, true), notifications[#notifications])
+	-- Nothing is uncoupled: the driver is told to shunt, waiting for a signal.
+	assert(commands[1] == "Shunt -2 0" and #commands == 1, table.concat(commands, ","))
+	assert(untilRoute("S_1E"), "move 1: the train to TX")
+	for i, car in ipairs({car1, car2}) do
+		track("T1"):removeVehicle(car)
+		enter("TX", car)
+	end
+	go(task.steps[1].move, "TW2")
+	free("T1")
+	commands = {}
+	assert(untilRoute("S_X"), "move 2: back to the cars")
+	assert(commands[1] == "Change_direction 0 0" and commands[2] == "Shunt -1 3" and #commands == 2, table.concat(commands, ","))
+	go(task.steps[2].move, "TW2")
+	free("TX")
+	consist = {loco, car1, car2, car3}
+	commands = {}
+	wait(40)
+	assert(commands[1] == "Change_direction 0 0" and commands[2] == "Shunt -3 0", "pushed on into the track, and a train again: " .. table.concat(commands, ","))
+	assert(_Obj.trainShuntings.TME1 == nil and shunting.trackID == "T3", "it stands on T3 now: " .. shunting.trackID)
+	assert(_Obj.circulations:getWaitingCars("TME1", "Station") == nil, "taken")
+	assert(holdOf("T3") == "-" and holdOf("TX") == "-" and holdOf("T1") == "-", holdOf("T3") .. ", " .. holdOf("TX") .. ", " .. holdOf("T1"))
+	restore()
+end)
+
+T.test("a train does not back to a group onto a track it does not fit on, and waits with it, with nothing done to the train", function()
+	local restore = setUpPlace(false, "rear", "TW2")
+	_MapIndex.getTrackLength = function(_, trackID) return trackID == "TX" and 60 or 500 end
+	wait(12)
+	local shunting = assert(_Obj:getTrainShunting("TME1"))
+	assert(shunting.state == "retry" and #commands == 0, shunting.state .. ": " .. table.concat(commands, ","))
+	assert(notifications[#notifications]:find("no free way around the train", 1, true), notifications[#notifications])
+	-- 70 m of the train, and the margin.
+	_MapIndex.getTrackLength = function(_, trackID) return trackID == "TX" and 100 or 500 end
+	wait(31)
+	assert(shunting.task and shunting.task.backing, notifications[#notifications])
+	_MapIndex.getTrackLength = nil
+	restore()
+end)
+
+T.test("other cars standing on the track of the train are not taken for its rear end: the train backs to the group", function()
+	local restore = setUpPlace(true, "rear", "TW2")
+	-- Left there by the train before.
+	consist = {loco, car1}
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(task.backing and describeSteps(task) == "S_1E>TX S_X>T3<", describeSteps(task))
+	restore()
+end)
+
+T.test("a train changing its direction at the station has the groups the other way: the rear one next to the locomotive now", function()
+	local restore = setUpPlace(true, "rear", "TW1")
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(not task.atRear and describeSteps(task) == "S_1E>TX S_X>T3< S_3E>TX< S_X>T1<", describeSteps(task))
+	restore()
+	-- The one which goes on with the locomotive comes to the end the train leaves through, and the locomotive stays there with it.
+	restore = setUpPlace(true, "front", "TW1")
+	wait(12)
+	task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(task.atRear and not task.runAround and describeSteps(task) == "S_1E>TX S_X>TA< S_A>T3< S_3W>TA< S_A>T1<", describeSteps(task))
+	restore()
+	-- And as always where the train goes on the way it faces.
+	restore = setUpPlace(true, "front", "TW2")
+	wait(12)
+	task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(not task.atRear and describeSteps(task) == "S_1E>TX S_X>T3< S_3E>TX< S_X>T1<", describeSteps(task))
+	restore()
 end)
 
 T.test("a train whose groups going on do not stand next to its locomotive is not split on its way, and goes on whole", function()

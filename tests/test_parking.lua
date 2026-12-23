@@ -205,6 +205,15 @@ T.test("the whole train goes to the parking track with its timetable finished, g
 		enter("T1", vehicle)
 	end
 	free("TX")
+	-- Standing at the W4 with its rear on the switches yet: not told to go on shunting (see `ShuntingJob:goPastStop()`), as the driver would not
+	-- become a train there.
+	rawset(_API, "canReadVelocity", function() return true end)
+	rawset(_API, "vehicleIsStanding", function() return true end)
+	_Obj.trainTracker:setHead("TME2", track("T1"), "TW2")
+	wait(30)
+	rawset(_API, "canReadVelocity", nil)
+	rawset(_API, "vehicleIsStanding", nil)
+	assert(parking.state == "back" and #commands == 0, parking.state .. " " .. table.concat(commands, ","))
 	free("TW2")
 	wait(1)
 	-- No command: the driver drives as a train from the W4 on by itself, and one now would stop the train short of it.

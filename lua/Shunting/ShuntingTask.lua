@@ -89,11 +89,16 @@ local EQUAL_PIECES_CHANCE = 0.75
 ---@alias ShuntingStep {move: ShuntingMove, changeDirection: boolean, role: ShuntingStepRole, directionChanged: boolean?, left: boolean?}
 
 ---A way of the locomotive alone through a track it changes its direction on, see `ShuntingTask:findReversals()`: its two steps, where
----the locomotive arrives at its end, and the track changed the direction on.
----@alias ShuntingReversal {steps: ShuntingStep[], arrival: TrainHead, via: string}
+---the locomotive arrives at its end, and the track changed the direction on; or through two such tracks, the first one as `firstVia`,
+---see `ShuntingTask:findDoubleReversals()`; and how long the way is, in the tiles of its paths.
+---@alias ShuntingReversal {steps: ShuntingStep[], arrival: TrainHead, via: string, firstVia: string?, length: integer}
 
 ---Where a shunting starts: the schematic its moves are planned on, the name of the locomotive in the scenery, and the vehicle with its driver.
 ---@alias ShuntingTaskStart {schematic: Schematic, locomotive: string, driver: TDynamicObject*}
+
+---A way on from a track the locomotive changes its direction on, see `ShuntingTask:findWayOn()`: the semaphore it starts from, its path,
+---and where the locomotive arrives.
+---@alias ShuntingWayOn {start: Tile, path: Path, arrival: TrainHead}
 
 ---Returns a new step of the shunting.
 ---@param start Tile The semaphore the move starts from.
@@ -126,6 +131,20 @@ local function appendSteps(steps, more)
 		table.insert(steps, step)
 	end
 	return steps
+end
+
+---Sorts the given ways by their lengths, the shortest first, and the ones of the same length by the given order, and returns them.
+---@param reversals ShuntingReversal[] The ways.
+---@param order table<ShuntingReversal, integer> The place of each of them.
+---@return ShuntingReversal[]
+local function sortReversals(reversals, order)
+	table.sort(reversals, function(a, b)
+		if a.length ~= b.length then
+			return a.length < b.length
+		end
+		return order[a] < order[b]
+	end)
+	return reversals
 end
 
 ---Returns a new step along the given way without a semaphore to the given track, see `ShuntingWay`.
@@ -229,12 +248,21 @@ function ShuntingTask:new(schematic, trackID, locomotive, from, to, couplers, co
 	---the current one, and on the way back. Held until it has left them (see `:releaseLeftReversal()`).
 	---@type string?
 	self.fetchVia = nil
+	---The first of the two tracks the locomotive changes its direction on, on the way to the cars, if there are two.
+	---@type string?
+	self.fetchFirstVia = nil
 	---@type string?
 	self.backVia = nil
 	---The ways back home through a track to change the direction on found while planning, by where the locomotive arrives on the target
 	---track (see `:findBack()`).
 	---@type table<string, ShuntingReversal|false>
 	self.backReversals = {}
+	---The ways on from the tracks changed the direction on found while planning, see `:findWayOn()`.
+	---@type table<string, ShuntingWayOn|false>
+	self.waysOn = {}
+	---Whether any way leads on from a track to another one, found while planning, see `:leadsOnTo()`.
+	---@type table<string, boolean>
+	self.leadingOn = {}
 	---The first head track, or track to change the direction on, skipped while planning, as it is held for another move: the moves wait for it
 	---if no other one will do.
 	---@type TrackHoldWait?
@@ -621,12 +649,59 @@ function ShuntingTask:acceptsBack(step)
 	return true
 end
 
+---Returns whether the locomotive with the vehicles coupled to it now (see `TrainTracker:getLength()`) fits on the given track, next to the vehicles
+---standing there (see `ShuntingLength.getSpace()`). If either length is not known, it is taken to fit.
+---@protected
+---@param trackID string The track.
+---@return boolean
+function ShuntingTask:fitsTrack(trackID)
+	local length = _Obj.trainTracker:getLength(self.timetableID)
+	local space = ShuntingLength.getSpace(trackID)
+	return not length or not space or length <= space
+end
+
+---Returns whether the given track can be gone to from the other one, either way, whether the tracks are occupied or not, so that only the ways
+---to the tracks which lead on are looked for. Looked for once for each pair of tracks while planning (see `leadingOn`).
+---@private
+---@param via string The track to go from.
+---@param trackID string The track to go to.
+---@return boolean
+function ShuntingTask:leadsOnTo(via, trackID)
+	local key = via .. ":" .. trackID
+	if self.leadingOn[key] == nil then
+		-- With no tile of the train, all its semaphores are taken to be behind it.
+		self.leadingOn[key] = ShuntingJob.findReturn(self.schematic, self:isElectrified(), via, {track = via}, trackID, nil, true) ~= nil
+	end
+	return self.leadingOn[key]
+end
+
+---Returns the way of the locomotive back from the track it changes its direction on, where it arrives as given, to the given track, whether
+---the tracks are occupied or not, or `nil` if there is none. Looked for once for each place it arrives at, while planning (see `waysOn`).
+---@private
+---@param arrival TrainHead Where the front of the locomotive arrives on the track it changes its direction on.
+---@param trackID string The track to go to.
+---@return ShuntingWayOn?
+function ShuntingTask:findWayOn(arrival, trackID)
+	local key = string.format("%s:%s:%s:%s", arrival.track, tostring(arrival.tile), tostring(arrival.dir), trackID)
+	if self.waysOn[key] == nil then
+		self.waysOn[key] = false
+		local start = ShuntingJob.findReturn(self.schematic, self:isElectrified(), arrival.track, arrival, trackID, nil, true)
+		if start then
+			local path, arrivalOn = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, trackID, true)
+			if path and arrivalOn then
+				self.waysOn[key] = {start = start, path = path, arrival = arrivalOn}
+			end
+		end
+	end
+	return self.waysOn[key] or nil
+end
+
 ---Returns the ways of the locomotive alone from the given semaphore to the given track through a track it changes its direction on, as it
 ---cannot go there straight the way needed: to the cars from their other side (see `:plan()`, `:planPiece()`), or back home (see `:findBack()`).
 ---The tracks changed the direction on are the free ones with a shunting target, but the tracks of the cars and the target, the one
 ---the locomotive stands on and the one it goes to; the shortest ways first (by the tiles of both moves), then in the order of the tracks.
 ---A track held for another move is skipped, and noted to be waited for if no other one will do (see `heldHead`).
----@private
+---@protected
 ---@param start Tile The semaphore the locomotive starts from.
 ---@param changeDirection boolean Whether the driver changes the direction before the first move.
 ---@param onTrack string The track the locomotive stands on.
@@ -635,34 +710,63 @@ end
 ---@return ShuntingReversal[]
 function ShuntingTask:findReversals(start, changeDirection, onTrack, trackID, role)
 	local reversals = {}
-	local lengths = {}
+	local order = {}
 	local except = {[self.from] = true, [self.to] = true, [onTrack] = true, [trackID] = true}
 	for i, via in ipairs(ShuntingJob.getShuntingTracks(self.schematic, except)) do
 		local viaTrack = _Obj:getTrack(via)
-		local pathVia, arrivalVia, turn, path, arrival = nil, nil, nil, nil, nil
-		if not (viaTrack and viaTrack.occupied) then
+		local pathVia, arrivalVia = nil, nil
+		if not (viaTrack and viaTrack.occupied) and self:leadsOnTo(via, trackID) then
 			pathVia, arrivalVia = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, via, true)
 		end
-		if arrivalVia then
-			turn = ShuntingJob.findReturn(self.schematic, self:isElectrified(), via, arrivalVia, trackID, nil, true)
-		end
-		if turn then
-			path, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), turn, trackID, true)
-		end
-		if turn and arrival then
+		local wayOn = arrivalVia and self:findWayOn(arrivalVia, trackID)
+		if wayOn then
 			local held = self:getOthersHold(via)
 			if held then
 				self.heldHead = self.heldHead or {track = via, hold = held}
 			else
-				local steps = {newStep(start, via, changeDirection, "reverse"), newStep(turn, trackID, true, role)}
-				local reversal = {steps = steps, arrival = arrival, via = via}
+				local steps = {newStep(start, via, changeDirection, "reverse"), newStep(wayOn.start, trackID, true, role)}
+				local reversal = {steps = steps, arrival = wayOn.arrival, via = via, length = #assert(pathVia) + #wayOn.path}
 				table.insert(reversals, reversal)
-				lengths[reversal] = #assert(pathVia) + #assert(path) + #reversals / 1000
+				order[reversal] = #reversals
 			end
 		end
 	end
-	table.sort(reversals, function(a, b) return lengths[a] < lengths[b] end)
-	return reversals
+	return sortReversals(reversals, order)
+end
+
+---Returns the ways of the locomotive alone from the given semaphore to the given track through two tracks it changes its direction on, as
+---`:findReversals()` finds them through one, e.g. around a train to the cars from their far end; the shortest ways first.
+---@protected
+---@param start Tile The semaphore the locomotive starts from.
+---@param changeDirection boolean Whether the driver changes the direction before the first move.
+---@param onTrack string The track the locomotive stands on.
+---@param trackID string The track to go to.
+---@param role "fetch"|"back" What the move to it is for.
+---@return ShuntingReversal[]
+function ShuntingTask:findDoubleReversals(start, changeDirection, onTrack, trackID, role)
+	local reversals, order = {}, {}
+	local except = {[self.from] = true, [self.to] = true, [onTrack] = true, [trackID] = true}
+	for i, via in ipairs(ShuntingJob.getShuntingTracks(self.schematic, except)) do
+		local viaTrack = _Obj:getTrack(via)
+		local path, arrival = nil, nil
+		if not (viaTrack and viaTrack.occupied) then
+			path, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), start, via, true)
+		end
+		local held = arrival and self:getOthersHold(via)
+		if held then
+			self.heldHead = self.heldHead or {track = via, hold = held}
+		elseif arrival then
+			for j, turn in ipairs(ShuntingJob.getSemaphoresBehind(self.schematic, via, arrival)) do
+				for k, onward in ipairs(self:findReversals(turn, true, via, trackID, role)) do
+					local steps = appendSteps({newStep(start, via, changeDirection, "reverse")}, onward.steps)
+					local reversal = {steps = steps, arrival = onward.arrival, via = onward.via, firstVia = via, length = #assert(path) + onward.length}
+					table.insert(reversals, reversal)
+					order[reversal] = #reversals
+				end
+			end
+		end
+	end
+	return sortReversals(reversals, order)
 end
 
 ---Returns the ways of the locomotive alone from the given semaphore to the cars: straight, and, if allowed, through a track it changes its
@@ -671,7 +775,7 @@ end
 ---@param start ShuntingStart The semaphore.
 ---@param allowReversal boolean Whether the ways through a track the locomotive changes its direction on are returned too.
 ---@param onTrack string The track the locomotive stands on.
----@return {steps: ShuntingStep[], arrival: TrainHead, via: string?}[]
+---@return {steps: ShuntingStep[], arrival: TrainHead, via: string?, firstVia: string?}[]
 function ShuntingTask:findFetches(start, allowReversal, onTrack)
 	local fetches = {}
 	local _, arrival = ShuntingJob.findMove(self.schematic, self:isElectrified(), start.tile, self.from, true)
@@ -733,7 +837,7 @@ end
 ---and why if they cannot be planned; `nil` if the direction of the locomotive, or of the train, is not known yet.
 ---@return boolean?, Message?
 function ShuntingTask:plan()
-	self.heldHead, self.backReversals = nil, {}
+	self.heldHead, self.backReversals, self.waysOn, self.leadingOn = nil, {}, {}, {}
 	local starts = self:getStarts()
 	if not starts then
 		return nil, Message("shunting.directionUnknown")
@@ -770,7 +874,7 @@ end
 ---@private
 ---@return boolean?, Message?
 function ShuntingTask:planPiece()
-	self.heldHead = nil
+	self.heldHead, self.waysOn, self.leadingOn = nil, {}, {}
 	local starts = self:getStartsOn(self.to, self.from)
 	if not starts then
 		return nil, Message("shunting.directionUnknown")
@@ -840,7 +944,8 @@ function ShuntingTask:updatePlanning()
 		return
 	end
 	self.trackWait, self.trackWaitSince, self.trackWaitTold = nil, nil, false
-	local held = self.piece == 1 and {self.viaHead or false, self.fetchVia or false, self.backVia or false} or {self.fetchVia or false}
+	local held = self.piece == 1 and {self.viaHead or false, self.fetchVia or false, self.fetchFirstVia or false, self.backVia or false}
+		or {self.fetchVia or false}
 	for i, trackID in ipairs(held) do
 		if trackID then
 			self:holdTrack(trackID, TrackHoldReason.SHUNTING_HEAD)
