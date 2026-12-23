@@ -62,6 +62,9 @@ function Semaphore:setData(data)
 	---Whether this semaphore can show only the substitute signal to go on, found the first time it is asked, see `:showsOnlySubstitute()`.
 	---@type boolean?
 	self.onlySubstitute = nil
+	---Whether the scenery has an event for a signal of this semaphore to go on, found the first time it is asked, see `:canShowProceed()`.
+	---@type boolean?
+	self.showsProceed = nil
 	---@type string|integer
 	self.nextDefault = data.next or math.huge
 	---IDs of the repeaters showing this semaphore's signal, set in the editor for sceneries which do not link them on their own.
@@ -137,14 +140,19 @@ end
 ---Returns whether the scenery has an event for any image of this semaphore which lets a train go past it (see `SpeedUtils.getProceedImages()`):
 ---without any, e.g. as the semaphore is drawn with a wrong ID, it cannot show a signal to go on in the simulator, and the trains stop
 ---in front of it, though their routes are set.
+---The events of the scenery do not change, so the simulator is asked only the first time, until the schematic is loaded again.
 ---@return boolean
 function Semaphore:canShowProceed()
-	for i, image in ipairs(SpeedUtils.getProceedImages(self.semaphoreType == SemaphoreType.TM, self.shape)) do
-		if self:canSetImage(image) then
-			return true
+	if self.showsProceed == nil then
+		self.showsProceed = false
+		for i, image in ipairs(SpeedUtils.getProceedImages(self.semaphoreType == SemaphoreType.TM, self.shape)) do
+			if self:canSetImage(image) then
+				self.showsProceed = true
+				break
+			end
 		end
 	end
-	return false
+	return self.showsProceed
 end
 
 ---Returns whether the only signal this semaphore can show for a train to go on is the substitute signal (Sz), e.g. as the scenery

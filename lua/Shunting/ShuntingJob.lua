@@ -27,6 +27,10 @@ ShuntingJob.ROUTE_DELAY = 20
 ---to change the direction then stops with the semaphore at the entrance of that track behind the new front, so that it does not see it and
 ---goes back the way it has come.
 ShuntingJob.TURN_STAND_TIME = 5
+---How many seconds after the train has cleared its way onto a track it changes its direction on its driver is told to stop there, if no semaphore
+---stops the train (see `ShuntingJob:leadsOnUnguarded()`). The driver brakes for a while yet, which takes the train past the semaphore it goes
+---back from (see `TURN_STAND_TIME`); a train told later may leave the track, e.g. onto a line.
+ShuntingJob.TURN_STOP_DELAY = 3
 ---How many seconds to wait after a move has cleared its route before changing the direction: the track circuits overlap, so the tracks behind
 ---the train are freed before it has passed the semaphore it goes back from, and while it is still moving. Changing the direction of a moving
 ---locomotive stops it.
@@ -63,10 +67,11 @@ ShuntingJob.BEHIND_LIMIT = 600
 ---has been set (`routeSet`), and whether the train has cleared it (`done`). Also when the first part of its route has been set (`routeSetAt`),
 ---whether the train has entered it since (`setOff`), and whether the client has been told that it has not (`setOffTold`); when the train
 ---has last gone on (`progressAt`: a part of its route set, a track of it entered or left), how many of the tracks it has passed are free
----(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`. While it waits
----for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`): the name of that train (`behind`), since when
----(`behindSince`), and whether the client has been told (`behindTold`).
----@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, behind: string?, behindSince: integer?, behindTold: boolean?}
+---(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`. On a track it changes
+---its direction on, when it has cleared its way there (`clearedAt`), and whether it has been seen to that it stops there (`stopSent`), see
+---`ShuntingJob:stopForTurn()`. While it waits for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`):
+---the name of that train (`behind`), since when (`behindSince`), and whether the client has been told (`behindTold`).
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, clearedAt: integer?, stopSent: boolean?, behind: string?, behindSince: integer?, behindTold: boolean?}
 
 ---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
 ---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
@@ -282,12 +287,18 @@ end
 ---Returns the path between the two tiles in the shunting mode, with the track occupancy taken into account unless told otherwise,
 ---or `nil` if there is none. For a train taking its power from the overhead line, only over the electrified tracks, as the routes of its moves
 ---are set (see `:setRoute()`), so that e.g. an electric locomotive does not change its direction on a track without the overhead line.
+---None starts from a semaphore which can show no signal to go on in the simulator (see `Semaphore:canShowProceed()`), as the train would
+---stand in front of it for good, e.g. on a track it has gone to only to change its direction.
 ---@param electrified boolean Whether the train goes only over electrified tracks, see `:isElectrified()`.
 ---@param startTile Tile The semaphore tile to start from.
 ---@param targetTile Tile The target tile.
 ---@param ignoreOccupied boolean? Whether the track occupancy is ignored, e.g. to tell whether the moves are possible at all.
 ---@return Path?
 function ShuntingJob.findPath(electrified, startTile, targetTile, ignoreOccupied)
+	local semaphore = startTile.semaphoreID and _Obj:getSemaphore(startTile.semaphoreID)
+	if semaphore and not semaphore:canShowProceed() then
+		return nil
+	end
 	local pathfinder = Pathfinder(startTile, targetTile)
 	pathfinder:setMode(PathMode.SHUNT)
 	pathfinder:setIgnoreOccupied(ignoreOccupied == true)
@@ -818,7 +829,8 @@ end
 
 ---Advances the current move, called every second: sets its route once it is allowed (see `routeAllowedAt`), and tells the client if the train
 ---does not go (see `:checkSetOff()`). Once the train has cleared the route, its tracks are no longer watched; on a track the train changes
----its direction on, the driver is told to change it once the train has stood there for `TURN_STAND_TIME`, and the move goes on from there
+---its direction on, the driver is told to stop if no semaphore stops the train (see `:stopForTurn()`), and to change the direction once the train
+---has stood there for `TURN_STAND_TIME`, and the move goes on from there
 ---(see `:startMoveOn()`). Returns whether the train has arrived at the end of the whole move.
 ---@protected
 ---@return boolean
@@ -835,6 +847,7 @@ function ShuntingJob:advanceMove()
 		return false
 	end
 	if self.afterTurn and not _Obj.trainTracker:hasStood(self:getTrainID(), move.target, ShuntingJob.TURN_STAND_TIME) then
+		self:stopForTurn(move)
 		return false
 	end
 	move.done = true
@@ -855,6 +868,46 @@ function ShuntingJob:advanceMove()
 		return false
 	end
 	return true
+end
+
+---Tells the driver, once, to stop on the target track of the given move, where the train changes its direction, `TURN_STOP_DELAY` after
+---the train has cleared its way there, if no semaphore stops it on that track (see `:leadsOnUnguarded()`): the driver would go on
+---past the end of the track, e.g. out onto a line.
+---@private
+---@param move ShuntingMove The move.
+function ShuntingJob:stopForTurn(move)
+	move.clearedAt = move.clearedAt or _Ticks
+	if move.stopSent or _Ticks < move.clearedAt + ShuntingJob.TURN_STOP_DELAY then
+		return
+	end
+	move.stopSent = true
+	if self:leadsOnUnguarded(move) then
+		self:sendCommand(move.target, "ShuntVelocity", 0, 0)
+	end
+end
+
+---Returns whether the target track of the given move leads on to another track, or out of the schematic, in the direction the train arrives in,
+---with no semaphore in front of the train there. A track which ends there, e.g. at a buffer stop, does not lead on.
+---@private
+---@param move ShuntingMove The move.
+---@return boolean
+function ShuntingJob:leadsOnUnguarded(move)
+	local _, arrival = self:findPathOfMove(move)
+	local trackInfo = self.schematic.index:getTrack(move.target)
+	if not trackInfo or not arrival or self.schematic:getSemaphoreTileAhead(trackInfo, arrival) then
+		return false
+	end
+	local tile = assert(arrival.tile)
+	local follower = TrackFollower(tile, assert(arrival.dir))
+	for i = 1, 1000 do
+		if tile.trackID ~= move.target or tile:isExitPoint() then
+			return true
+		elseif not follower:step() then
+			return false
+		end
+		tile = follower:getTile()
+	end
+	return false
 end
 
 ---Executed once the driver has been told to change the direction on the given track, on the way of a move, see `:advanceMove()`.

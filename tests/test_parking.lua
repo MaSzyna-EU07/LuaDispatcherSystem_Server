@@ -782,6 +782,68 @@ T.test("a train goes to a parking track it cannot go to straight through a track
 	_CurrentTime = Time.hm(10, 0)
 end)
 
+T.test("a train does not change its direction on a track whose semaphore it would go back from can show no signal to go on", function()
+	makeT2Parking()
+	-- Asked for once and remembered, so the semaphores are made anew.
+	local eventExists = _API.eventExists
+	---@diagnostic disable-next-line: duplicate-set-field
+	_API.eventExists = function(_, event) return not event:find("^s_x_") end
+	setUp()
+	restoreT2()
+	local schematic = _Obj:assertGetSchematic("ST")
+	assert(not _Obj:assertGetSemaphore("S_X"):canShowProceed() and _Obj:assertGetSemaphore("S_A"):canShowProceed())
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
+	_API.eventExists = eventExists
+	assert(plan.parkingTrack == "T2" and plan.turn and plan.turn.via == "TA", "through TA, not TX: " .. tostring(plan.turn and plan.turn.via))
+end)
+
+---Has the train go from T1 to TX, to change its direction there on its way to T2, with its driver never standing.
+---Returns the commands sent within the given number of seconds since it has cleared its way onto TX.
+---@param seconds integer The number of seconds.
+---@return string
+local function goToTurnTrack(seconds)
+	makeT2Parking()
+	setUp()
+	restoreT2()
+	local plan = assert(Parking.findPlan(_Obj:assertGetSchematic("ST"), "T1", "TME1", nil))
+	assert(plan.turn and plan.turn.via == "TX")
+	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 30), nextTimetable())
+	wait(20)
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	commands = {}
+	local hasStood = _Obj.trainTracker.hasStood
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.hasStood = function() return false end
+	wait(seconds)
+	_Obj.trainTracker.hasStood = hasStood
+	return table.concat(commands, ",")
+end
+
+T.test("a train is told to stop on a track it changes its direction on if the track leads on with no semaphore, e.g. onto a line", function()
+	local sent = goToTurnTrack(30)
+	assert(sent == "", "TX ends there, so the driver stops on their own: " .. sent)
+	tiles["15,2"].trackID = "LX"
+	sent = goToTurnTrack(3)
+	assert(sent == "", "still going past the semaphore it goes back from: " .. sent)
+	sent = goToTurnTrack(30)
+	assert(sent == "loco:ShuntVelocity 0 0", "told once: " .. sent)
+	-- Once it stands, it goes on as from any other track.
+	commands = {}
+	wait(1)
+	assert(commands[1] == "loco:Change_direction 0 0" and assert(_Obj:getParking("TME2")).current.start == "S_X", table.concat(commands, ","))
+	-- A semaphore in front of the train stops it.
+	tiles["15,2"] = {id = "semaphore3", trackID = "LX", semaphoreID = "S_LX", semaphoreAllowShunt = true}
+	tiles["14,2"].trackID = "TX"
+	local atSemaphore = goToTurnTrack(30)
+	tiles["15,2"] = {id = "track-", trackID = "TX"}
+	assert(atSemaphore == "", atSemaphore)
+end)
+
 T.test("a train on a parking track no way leads from at all is told so once, in red, and not as a way which is taken", function()
 	makeT2Parking(true)
 	createStation()
