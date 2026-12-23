@@ -720,6 +720,14 @@ function DispatcherTrain:getNeededIn(trackID)
 	if found and stop then
 		return math.max(0, stop.departure:getInt() - DEPARTURE_LEAD - now)
 	end
+	return self:getExpectedIn()
+end
+
+---Returns in how many seconds this train is expected here, at least 0: at once once it is on the schematic or near its entrance, or if no time
+---is known, and otherwise when it is expected at its first station of this schematic, see `:getNeededIn()`.
+---@return number
+function DispatcherTrain:getExpectedIn()
+	local now = _CurrentTime:getInt()
 	if self.entered then
 		return 0
 	end
@@ -734,6 +742,35 @@ function DispatcherTrain:getNeededIn(trackID)
 		end
 	end
 	return 0
+end
+
+---Returns in how many seconds this train is expected to have left the given track, which it stands on or has its route set over:
+---`CLEARING_TIME` after its departure, if it waits for it there, after the start of its next timetable, if its run ends there (see
+---`ReturnTimetables.predictStart()`), or after it comes (see `:getExpectedIn()`), if it only goes over the track.
+---Returns `math.huge` if it stays there, as far as it is known, e.g. as its run ends there, and it has no next timetable.
+---@param trackID string The track ID.
+---@return number
+function DispatcherTrain:getTimeUntilOff(trackID)
+	local leaves = self:getExpectedIn()
+	for i = self.step, #self.steps do
+		local step = self.steps[i]
+		if step.tile.trackID == trackID then
+			local departure = nil
+			if i == #self.steps and not step.tile.warpID then
+				if not ReturnTimetables.hasNext(self.timetable) then
+					return math.huge
+				end
+				departure = ReturnTimetables.predictStart(self.timetable)
+			elseif step.entry and ServerTimetable.waitsForDeparture(self.timetable, step.entry) then
+				departure = step.entry.departure
+			end
+			if departure then
+				leaves = math.max(leaves, departure:getInt() - _CurrentTime:getInt())
+			end
+			break
+		end
+	end
+	return leaves + CLEARING_TIME
 end
 
 ---Returns whether the best direct way between any two exits of the schematic of the given index goes over the given track (see `RoutingInfo.tracks`).

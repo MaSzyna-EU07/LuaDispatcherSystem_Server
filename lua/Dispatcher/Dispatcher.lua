@@ -5,6 +5,11 @@ local TrainWays = require("lua.core.TrainWays")
 local Severity = require("lua.core.Utils.LogSeverity")
 local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
+local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
+local TrackHold = require("lua.core.TrackHold")
+
+---In how many seconds a track taken by a shunting move, or by vehicles on their way over it, is expected to be free, see `Dispatcher:getTimeUntilFree()`.
+local PASSING_TIME = 60
 
 ---Dispatches the trains through a schematic: decides which trains are handled here and when.
 ---How a single train is dispatched is up to `DispatcherTrain`.
@@ -239,6 +244,59 @@ function Dispatcher:registerTrain(tile, timetable, standing)
 	local train = DispatcherTrain(self.schematic, timetable)
 	train:plan(standing and train:getFrontTile(tile) or tile)
 	self.trains[timetable.id] = train
+end
+
+---Returns in how many seconds the given track of this schematic is expected to be free, 0 if it is free now: once the train standing on it,
+---or the one the route set over it is for, has left it (see `DispatcherTrain:getTimeUntilOff()`). A track held for others, taken by a route for
+---no train known, e.g. of a shunting move, or by vehicles on their way over it, i.e. one no train is taken to, is expected to be free
+---in `PASSING_TIME`. Returns `math.huge` if it stays taken, as far as it is known, e.g. by cars standing there.
+---@param trackID string The track ID.
+---@param holder string The key of the holder which asks (see `TrackHold.getKey()`): a track held for it is free for it.
+---@return number
+function Dispatcher:getTimeUntilFree(trackID, holder)
+	local track = _Obj:getTrack(trackID)
+	if not track then
+		return 0
+	end
+	local time = 0
+	if track.reserved then
+		local train = track.semaphore and _Obj.setRoutes:getTrain(track.semaphore.id)
+		time = train and train:getTimeUntilOff(trackID) or PASSING_TIME
+	elseif TrackHold.isOthers(_Obj:getTrackHold(trackID), holder) then
+		time = PASSING_TIME
+	end
+	if not track.occupied then
+		return time
+	end
+	local trackInfo = self.schematic.index:getTrack(trackID)
+	if trackInfo and not trackInfo.trainTarget and not trackInfo.shuntTarget then
+		return math.max(time, PASSING_TIME)
+	end
+	local names = _Obj.trainTracker:getTrainsOnTrack(track)
+	if #names == 0 then
+		return math.huge
+	end
+	for i, name in ipairs(names) do
+		local train, timetable = self.trains[name], _Obj:getTimetable(name)
+		if train then
+			time = math.max(time, train:getTimeUntilOff(trackID))
+		elseif timetable and timetable:isFinished() and ReturnTimetables.hasNext(timetable) then
+			time = math.max(time, ReturnTimetables.predictStart(timetable):getInt() - _CurrentTime:getInt() + PASSING_TIME)
+		else
+			return math.huge
+		end
+	end
+	return time
+end
+
+---Returns the timetable ID of a train other than the given one which will need the given track of this schematic within the given number
+---of seconds, or `nil` if there is none, see `DispatcherTrain.findTrainNeedingTrack()`.
+---@param trackID string The track ID.
+---@param exceptID string The timetable ID of the train which does not count.
+---@param within number How many seconds ahead count.
+---@return string?
+function Dispatcher:getTrainNeedingTrack(trackID, exceptID, within)
+	return DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, exceptID, within)
 end
 
 ---Returns the timetable IDs of the trains to be dispatched, the ones which should be dispatched first coming first: the trains on this schematic

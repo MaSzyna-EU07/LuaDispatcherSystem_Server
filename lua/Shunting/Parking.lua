@@ -6,6 +6,7 @@ local Message = require("lua.core.Message")
 local TrainCommands = require("lua.Dispatcher.TrainCommands")
 local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
+local TrackHold = require("lua.core.TrackHold")
 
 ---Parks a train of a circulation with a long layover on a parking track of its station (see `Tile.parkingTrack`), so that it does not block
 ---the platform, and takes it back there before its next timetable starts. This is the simple way: the whole train goes there and back
@@ -23,6 +24,10 @@ local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 ---from the W4 of the station on, waiting there for the departure. The parking ends there, and the dispatcher of the station makes a new plan
 ---of the train: a train standing the wrong way, or which cannot be driven from its front end, e.g. a locomotive which has pushed its cars back,
 ---gets its locomotive run around it (see `DispatcherTrain.runAroundOn`).
+---
+---When the straight way back is taken, the train waits for it if it is expected to be free soon, and in time for its departure. Otherwise it goes
+---to another free track of its station, and departs from there (see `:findOtherPlatform()`), or, with none, back through a track it changes
+---its direction on. See `:findWay()`.
 ---
 ---The train of a circulation which has finished its last timetable is parked too (see `ReturnTimetables:parkAtEnd()`), and stays on its parking
 ---track until the session ends, holding it: it gets no next timetable and does not go back (see `ParkingTimetable.final`).
@@ -50,6 +55,13 @@ Parking.NOT_SET_OFF = "parking.notSetOff"
 Parking.STANDING = "parking.standing"
 ---How many seconds to wait before trying the way back again, when it is not free.
 local RETRY_DELAY = 30
+---How many seconds the train may wait for the straight way back, as far as it can be told, before it goes another way, see `Parking:waitsTooLong()`.
+local WAIT_LIMIT = 5 * 60
+---How many seconds before its departure the train has to set off back at the latest: it does not wait for the straight way any longer then.
+local LATEST_BACK = 3 * 60
+---How many seconds after the departure of the train no other train may need the track it goes to instead of its own one, see
+---`Parking:findOtherPlatform()`: it may leave late.
+local OTHER_PLATFORM_MARGIN = 5 * 60
 ---The least time the train stays parked, in seconds: a shorter stay is not worth the moves.
 Parking.MIN_STAY = 10 * 60
 ---How many minutes before the start of its next timetable the train comes back, at random within them: a train which will need its locomotive
@@ -288,6 +300,12 @@ function Parking:new(schematic, trackID, timetableID, plan, backAt, timetable)
 	---Whether the client has been told that the way back is not free, and that the schematic has no way back at all.
 	self.toldNoWayBack = false
 	self.toldNoWayAtAll = false
+	---The track the train has been parked from, or is to depart from: `trackID` is another one once the train goes to another track
+	---of its station instead, see `:findOtherPlatform()`.
+	self.plannedPlatform = trackID
+	---Since when the train has waited for its way back, as `_Ticks`.
+	---@type integer?
+	self.waitsForWaySince = nil
 	---When the next timetable is given again after it has not been taken, as `_Ticks`.
 	---@type integer?
 	self.timetableRetryAt = nil
@@ -320,6 +338,10 @@ end
 ---A train which is going there or stands there goes on, as it is, and the client is told.
 ---@param trackID string The track.
 function Parking:onHoldReleased(trackID)
+	if trackID ~= self.plan.parkingTrack then
+		-- The track the train goes back to instead of its own one: its move there goes on, as a move to its own track, which is not held.
+		return
+	end
 	local move = self.current
 	if self.state == "stays" then
 		-- The train stays where it is; the track is not kept for it any longer.
@@ -359,7 +381,7 @@ function Parking:getMessage(text)
 	if self.fromStart then
 		return Message("parking.fromStart", {train = self.timetableID, parking = self.plan.parkingTrack, track = self.trackID, text = text})
 	end
-	return Message("parking.message", {train = self.timetableID, track = self.trackID, text = text})
+	return Message("parking.message", {train = self.timetableID, track = self.plannedPlatform, text = text})
 end
 
 ---Returns the ID of the timetable the train tracker knows the train by: the finished one, until the train has its next timetable.
@@ -592,33 +614,167 @@ function Parking:update()
 	end
 end
 
----Returns the semaphore from which the train standing on its parking track as given goes back to the platform, whether it changes its direction
----for it, and the track it changes its direction on on the way, if any, or `nil` if there is no free way. The train goes on the way it faces
----if it can, also from the end of the tracks, where its front is not known (see `:planBack()`), and otherwise the other way, as a train parked
----from the platform, which has come there. A way straight is taken first, and otherwise one through a track it changes its direction on
----(see `ShuntingJob.findReversal()`).
+---The way of a train back from its parking track: the semaphore it starts from (`start`), whether the train changes its direction for it
+---(`changeDirection`), the track it changes its direction on on the way, if any (`turn`), and the track it leads to (`platform`).
+---@alias ParkingWay {start: Tile, changeDirection: boolean, turn: ShuntingTurn?, platform: string}
+
+---Returns the straight way of the train standing on its parking track as given to the given track, and its path, or `nil` if there is none.
+---The train goes on the way it faces if it can, also from the end of the tracks, where its front is not known (see `:planBack()`), and otherwise
+---the other way, as a train parked from the platform, which has come there.
 ---@private
 ---@param head TrainHead Where the front of the train is.
----@return Tile?, boolean, ShuntingTurn?
-function Parking:findWayBack(head)
-	local target = self.schematic:getPathTarget(self.trackID, PathMode.SHUNT)
+---@param platform string The track to go to.
+---@param ignoreOccupied boolean Whether the track occupancy is ignored.
+---@return ParkingWay?, Path?
+function Parking:findStraightWay(head, platform, ignoreOccupied)
+	local target = self.schematic:getPathTarget(platform, PathMode.SHUNT)
 	if not target then
-		return nil, false, nil
+		return nil, nil
 	end
-	local starts = ShuntingJob.getStarts(self.schematic, self.plan.parkingTrack, head)
-	for i, start in ipairs(starts) do
-		if ShuntingJob.findPath(self:isElectrified(), start.tile, target) then
-			return start.tile, head.tile ~= nil and not start.ahead, nil
+	for i, start in ipairs(ShuntingJob.getStarts(self.schematic, self.plan.parkingTrack, head)) do
+		local path = ShuntingJob.findPath(self:isElectrified(), start.tile, target, ignoreOccupied)
+		if path then
+			return {start = start.tile, changeDirection = head.tile ~= nil and not start.ahead, platform = platform}, path
 		end
 	end
+	return nil, nil
+end
+
+---Returns the way of the train standing on its parking track as given to its platform through a track it changes its direction on
+---(see `ShuntingJob.findReversal()`), the way it faces first, as `:findStraightWay()`, or `nil` if there is no free one.
+---@private
+---@param head TrainHead Where the front of the train is.
+---@return ParkingWay?
+function Parking:findWayThroughTurn(head)
 	local length = _Obj.trainTracker:getLength(self.timetableID)
-	for i, start in ipairs(starts) do
+	for i, start in ipairs(ShuntingJob.getStarts(self.schematic, self.plan.parkingTrack, head)) do
 		local turn = ShuntingJob.findReversal(self.schematic, self:isElectrified(), start.tile, self.plan.parkingTrack, self.trackID, TrackHoldHolder.PARKING, self.timetableID, nil, true, length)
 		if turn then
-			return start.tile, head.tile ~= nil and not start.ahead, turn
+			return {start = start.tile, changeDirection = head.tile ~= nil and not start.ahead, turn = turn, platform = self.trackID}
 		end
 	end
-	return nil, false, nil
+	return nil
+end
+
+---Returns the way the train standing on its parking track as given goes back now, or `nil` if it waits: straight to its platform, if that way
+---is free. If it is taken, the train waits for it, unless it would wait too long (see `:waitsTooLong()`): then it goes to another track of its station
+---(see `:findOtherPlatform()`), or, with none, through a track it changes its direction on. Where no straight way leads to its platform at all,
+---the way through such a track is the usual one, and is taken first.
+---@private
+---@param head TrainHead Where the front of the train is.
+---@return ParkingWay?
+function Parking:findWay(head)
+	local free = not _Obj:assertGetTrack(self.trackID).occupied
+	local way = free and self:findStraightWay(head, self.trackID, false) or nil
+	if way then
+		return way
+	end
+	local _, path = self:findStraightWay(head, self.trackID, true)
+	if not path then
+		way = free and self:findWayThroughTurn(head) or nil
+		if way then
+			return way
+		end
+	end
+	local tooLong = self:waitsTooLong(path)
+	if not tooLong then
+		return nil
+	end
+	return self:findOtherPlatform(head) or (path and free and self:findWayThroughTurn(head)) or nil
+end
+
+---Returns whether the train, whose way back is taken, would wait for it too long: it is expected to be free only in `WAIT_LIMIT` or later
+---(see `Dispatcher:getTimeUntilFree()`), or less than `LATEST_BACK` before the departure of the train, or the train has waited for
+---`WAIT_LIMIT` already, whatever has been expected.
+---@private
+---@param path Path? The straight way to its platform, if there is one; otherwise only the platform itself is known to be taken.
+---@return boolean
+function Parking:waitsTooLong(path)
+	self.waitsForWaySince = self.waitsForWaySince or _Ticks
+	if _Ticks - self.waitsForWaySince >= WAIT_LIMIT then
+		return true
+	end
+	local dispatcher, holder = self.schematic.dispatcher, self:getHolderKey()
+	local wait = dispatcher:getTimeUntilFree(self.trackID, holder)
+	if path then
+		for i, node in ipairs(path) do
+			local trackID = node.tile.trackID
+			if trackID and trackID ~= self.plan.parkingTrack then
+				wait = math.max(wait, dispatcher:getTimeUntilFree(trackID, holder))
+			end
+		end
+	end
+	return wait >= WAIT_LIMIT or _CurrentTime:getInt() + wait > assert(self.departure):getInt() - LATEST_BACK
+end
+
+---Returns the way of the train standing on its parking track as given to another track of the station of its platform, which it departs from instead,
+---or `nil` if there is none: a free track the train fits on, with a platform if its own one has a platform (as for a train coming in, see
+---`DispatcherTrain:findRouteToAlternativeTrack()`), which a straight way leads to now, the way of its timetable leads on from, and which no other
+---train needs until the train has left it. The track drawn nearest to its own one is taken first, and of the ones as near, one at random.
+---@private
+---@param head TrainHead Where the front of the train is.
+---@return ParkingWay?
+function Parking:findOtherPlatform(head)
+	local index = self.schematic.index
+	local trackInfo = index:getTrack(self.trackID)
+	local timetable = _Obj:getTimetable(self.timetableID)
+	if not trackInfo or not trackInfo.stationID or not timetable then
+		return nil
+	end
+	local tracks = index:getStationTracks(trackInfo.stationID)
+	local needsPlatform = false
+	for i, track in ipairs(tracks) do
+		needsPlatform = needsPlatform or (track.tile.trackID == self.trackID and track.platform ~= nil)
+	end
+	local length = _Obj.trainTracker:getLength(self.timetableID)
+	---@type {tile: Tile, trackID: string, distance: number, shuffled: integer}[]
+	local candidates = {}
+	for i, stationTrack in ipairs(tracks) do
+		local trackID = stationTrack.tile.trackID
+		local track = trackID and _Obj:getTrack(trackID)
+		if trackID and track and trackID ~= self.trackID and trackID ~= self.plan.parkingTrack and (not needsPlatform or stationTrack.platform)
+			and track:isClear() and not TrackHold.isOthers(_Obj:getTrackHold(trackID), self:getHolderKey()) then
+			local trackLength = _MapIndex:getTrackLength(trackID)
+			if not (length and trackLength and length > trackLength) then
+				table.insert(candidates, {tile = stationTrack.tile, trackID = trackID, distance = index:getTrackDistance(self.trackID, trackID), shuffled = 0})
+			end
+		end
+	end
+	_Random:derive("other_platform", self.timetableID, self.trackID):shuffle(candidates)
+	for i, candidate in ipairs(candidates) do
+		candidate.shuffled = i
+	end
+	table.sort(candidates, function(a, b)
+		if a.distance ~= b.distance then
+			return a.distance < b.distance
+		end
+		return a.shuffled < b.shuffled
+	end)
+	local within = math.max(0, assert(self.departure):getInt() - _CurrentTime:getInt()) + OTHER_PLATFORM_MARGIN
+	for i, candidate in ipairs(candidates) do
+		local way = self:findStraightWay(head, candidate.trackID, false)
+		local exitTile = way and _Obj.circulations.findExitFrom(self.schematic, candidate.trackID, self.timetableID, timetable.data)
+		if exitTile and self.schematic:doesPathExist({candidate.tile, exitTile}, PathMode.TRAIN, nil, nil, self:isElectrified())
+			and not self.schematic.dispatcher:getTrainNeedingTrack(candidate.trackID, self.timetableID, within) then
+			return way
+		end
+	end
+	return nil
+end
+
+---Returns the number of the station track the train goes to instead of its own one, to depart from there (see `:findOtherPlatform()`), or `nil`
+---if it goes to its own one. The plan of its dispatcher has its own one until the train is there.
+---@return string?
+function Parking:getOtherStationTrack()
+	local trackInfo = self.trackID ~= self.plannedPlatform and self.schematic.index:getTrack(self.trackID)
+	if trackInfo then
+		for i, tile in ipairs(trackInfo.tiles) do
+			if tile.stationTrack then
+				return tile.stationTrack
+			end
+		end
+	end
+	return nil
 end
 
 ---Returns whether the train has come back to the platform from its parking track, which it has left, before the route of the move back
@@ -631,16 +787,13 @@ function Parking:isBackWithoutRoute()
 	return head ~= nil and head.track == self.trackID and parkingTrack ~= nil and not parkingTrack.occupied
 end
 
----Starts the move back to the platform, if its way is free; otherwise it is tried again later, and the client is told once.
+---Starts the move back to the platform, or to another track of its station (see `:findWay()`), if its way is free; otherwise it is tried again
+---later, and the client is told once. That other track is held for the train, so that no other train takes it meanwhile.
 ---@private
 function Parking:goBack()
 	local head = _Obj.trainTracker:getHead(self.timetableID) or self.arrival
-	local track = _Obj:getTrack(self.trackID)
-	local start, changeDirection, turn = nil, false, nil
-	if head and head.track == self.plan.parkingTrack and track and not track.occupied then
-		start, changeDirection, turn = self:findWayBack(head)
-	end
-	if not start then
+	local way = head and head.track == self.plan.parkingTrack and self:findWay(head) or nil
+	if not way then
 		self.routeAllowedAt = _Ticks + RETRY_DELAY
 		if head and head.track == self.plan.parkingTrack
 			and not Parking.isWayPossible(self.schematic, self:isElectrified(), self.plan.parkingTrack, head, self.trackID, _Obj.trainTracker:getLength(self.timetableID)) then
@@ -655,8 +808,13 @@ function Parking:goBack()
 		end
 		return
 	end
+	if way.platform ~= self.trackID then
+		self:holdTrack(way.platform, TrackHoldReason.PARKING)
+		self.trackID = way.platform
+		self:say(Message("parking.otherPlatform", {planned = self.plannedPlatform, track = self.trackID}), NotificationColor.ORANGE)
+	end
 	local cabChange = 0
-	if changeDirection then
+	if way.changeDirection then
 		local told = self:changeDirection(self.plan.parkingTrack)
 		if not told then
 			return
@@ -664,7 +822,7 @@ function Parking:goBack()
 		cabChange = told
 	end
 	self.state = "back"
-	self:startMove(assert(start.semaphoreID), self.trackID, turn)
+	self:startMove(assert(way.start.semaphoreID), self.trackID, way.turn)
 	self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY + cabChange
 	self:say(self.fromStart and Message("parking.startGoing") or Message("parking.back", {track = self.trackID}))
 end

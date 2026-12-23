@@ -151,13 +151,19 @@ function PlatformBoards.findStop(timetable, station)
 	return nil
 end
 
----Returns the track the train of the given timetable stops on at its station of the given index: the one its dispatcher has planned it onto,
+---Returns the track the train of the given timetable stops on at its station of the given index: the one it goes to from its parking track
+---instead of its own one, to start from there (see `Parking:getOtherStationTrack()`), the one its dispatcher has planned it onto,
 ---or else the one of its timetable.
 ---@param timetable ServerTimetable The timetable.
 ---@param index integer The index of the station.
 ---@return string?
 function PlatformBoards.getTrack(timetable, index)
 	local entry = timetable.stations[index]
+	local parking = index == 1 and _Obj:getParking(timetable.id)
+	local otherTrack = parking and parking:getOtherStationTrack()
+	if otherTrack then
+		return otherTrack
+	end
 	local schematic = _MapIndex:getSchematicForStation(entry.name)
 	local train = schematic and schematic.dispatcher and schematic.dispatcher.trains[timetable.id]
 	if train then

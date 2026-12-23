@@ -844,6 +844,133 @@ T.test("a train is told to stop on a track it changes its direction on if the tr
 	assert(atSemaphore == "", atSemaphore)
 end)
 
+---Has the train parked on TX from T1, to come back at 10:35 for its departure at 10:45 to the west, off the end of the scenery, with T2 next to T1
+---as another track of the station, and something in its way back, as the given function makes it. Returns its parking a second after it was to come back.
+---@param block function Takes the way back, called with the station as it is then.
+---@param platforms {T1: string?, T2: string?}? The platforms of the tracks.
+---@return Parking
+local function comeBack(block, platforms)
+	platforms = platforms or {}
+	_CurrentTime = Time.hm(10, 0)
+	local kept = {}
+	for _, key in ipairs({"1,2", "5,1", "6,1", "9,1", "10,1", "7,1", "7,2"}) do
+		kept[key] = tiles[key]
+	end
+	tiles["1,2"] = {id = "arrow7", trackID = "TA", warpID = "W", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true, trainTarget = true}
+	tiles["5,1"] = {id = "curve6", trackID = "TW1"}
+	tiles["6,1"] = {id = "semaphore7", trackID = "T2", semaphoreID = "S_2W", semaphoreAllowShunt = true}
+	tiles["7,1"] = {id = "track-", trackID = "T2", stationName = "Station", stationTrack = "2", stationPlatform = platforms.T2, shuntTarget = true}
+	tiles["7,2"] = {id = "track-", trackID = "T1", stationName = "Station", stationTrack = "1", stationPlatform = platforms.T1, shuntTarget = true}
+	tiles["9,1"] = {id = "semaphore3", trackID = "T2", semaphoreID = "S_2E", semaphoreAllowShunt = true}
+	tiles["10,1"] = {id = "curve7", trackID = "TW2"}
+	setUp()
+	for key, tile in pairs(kept) do
+		tiles[key] = tile
+	end
+	local schematic = _Obj:assertGetSchematic("ST")
+	local plan = assert(Parking.findPlan(schematic, "T1", "TME1", nil))
+	assert(plan.parkingTrack == "TX")
+	_Obj:startParking(track("T1"), "TME2", plan, Time.hm(10, 35), nextTimetable())
+	wait(20)
+	for _, vehicle in ipairs({loco, car1, car2}) do
+		enter("TW2", vehicle)
+		enter("TX", vehicle)
+	end
+	free("T1")
+	free("TW2")
+	wait(2)
+	local parking = assert(_Obj:getParking("TME2"))
+	assert(parking.state == "parked", parking.state)
+	block(schematic)
+	commands, notifications = {}, {}
+	_CurrentTime = Time.hm(10, 35)
+	wait(1)
+	return parking
+end
+
+---A train of a dispatcher standing on T1 until the given time.
+---@param departure Time When it departs.
+---@return function
+local function standsOnT1Until(departure)
+	return function(schematic)
+		enter("T1", {name = "other", timetable = "TME9"})
+		_Obj:addTimetable("TME9", {category = "TME", stations = {{name = "Station", track = "1"}, {name = "Start", travelTime = 10}}}, departure:str())
+		schematic.dispatcher:registerTrain(assert(schematic.index:getTrack("T1")).tiles[1], _Obj:assertGetTimetable("TME9"), true)
+		assert(schematic.dispatcher.trains.TME9, "led by the dispatcher")
+	end
+end
+
+T.test("a train whose platform stays taken goes from the parking track to another track of the station, and departs from there", function()
+	local parking = comeBack(function() enter("T1", {name = "wagon"}) end)
+	assert(parking.state == "back" and parking.trackID == "T2", parking.state .. " " .. parking.trackID)
+	assert(table.concat(notifications, "|"):find("track T1 will not be available in time: the train goes to T2", 1, true), table.concat(notifications, "|"))
+	local hold = _Obj:getTrackHold("T2")
+	assert(hold and hold.id == "TME2", "held for it, so that no train coming in takes it")
+	-- The boards tell the passengers where it departs from at once.
+	assert(require("lua.Traffic.PlatformBoards").getTrack(_Obj:assertGetTimetable("TME2"), 1) == "2")
+	wait(180 + 20)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2, "the shunting signal to T2")
+	for _, vehicle in ipairs({car2, car1, loco}) do
+		enter("TW2", vehicle)
+		enter("T2", vehicle)
+	end
+	free("TX")
+	free("TW2")
+	wait(1)
+	assert(_Obj:getParking("TME2") == nil and _Obj:getTrackHold("T2") == nil, "done, and T2 no longer held")
+	-- The dispatcher takes it for standing there.
+	local st = _Obj:assertGetSchematic("ST")
+	st.dispatcher:registerTrain(assert(st.index:getTrack("T2")).tiles[1], _Obj:assertGetTimetable("TME2"), true)
+	local steps = assert(st.dispatcher.trains.TME2).steps
+	assert(steps[1].tile.trackID == "T2" and steps[1].entry.name == "Station" and steps[#steps].tile.warpID == "W", tostring(steps[1].tile.trackID))
+	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("a train waits on the parking track for its way back which is to be free soon, and goes to another track if it has waited long", function()
+	-- The other train departs in two minutes.
+	local parking = comeBack(standsOnT1Until(Time.hm(10, 37)))
+	assert(parking.state == "parked" and parking.trackID == "T1", parking.state .. " " .. parking.trackID)
+	wait(60)
+	assert(parking.state == "parked" and #notifications == 1, table.concat(notifications, "|"))
+	-- It has gone.
+	free("T1")
+	wait(30)
+	assert(parking.state == "back" and parking.trackID == "T1", parking.state .. " " .. parking.trackID)
+	-- It has not gone.
+	parking = comeBack(standsOnT1Until(Time.hm(10, 37)))
+	wait(280)
+	assert(parking.state == "parked", parking.state)
+	wait(50)
+	assert(parking.state == "back" and parking.trackID == "T2", parking.state .. " " .. parking.trackID)
+	-- It departs too late for this train.
+	parking = comeBack(standsOnT1Until(Time.hm(10, 43)))
+	assert(parking.state == "back" and parking.trackID == "T2", parking.state .. " " .. parking.trackID)
+	_CurrentTime = Time.hm(10, 0)
+end)
+
+T.test("a train does not go from the parking track to another track which is held, needed by another train, or has no platform when its own one has", function()
+	local function blockT1() enter("T1", {name = "wagon"}) end
+	local parking = comeBack(blockT1, {T1 = "1"})
+	assert(parking.state == "parked", "no platform at T2")
+	parking = comeBack(blockT1, {T1 = "1", T2 = "2"})
+	assert(parking.state == "back" and parking.trackID == "T2", parking.state)
+	parking = comeBack(function()
+		blockT1()
+		_Obj:holdTrackByHand(track("T2"))
+	end)
+	assert(parking.state == "parked", "T2 held")
+	parking = comeBack(function(schematic)
+		blockT1()
+		schematic.dispatcher.getTrainNeedingTrack = function(_, trackID, exceptID, within)
+			-- Until its departure in 10 minutes, and 5 minutes more, as it may leave late.
+			assert(trackID == "T2" and exceptID == "TME2" and within == 15 * 60, tostring(within))
+			return "TME9"
+		end
+	end)
+	assert(parking.state == "parked", "T2 needed by another train")
+	_CurrentTime = Time.hm(10, 0)
+end)
+
 T.test("a train on a parking track no way leads from at all is told so once, in red, and not as a way which is taken", function()
 	makeT2Parking(true)
 	createStation()
