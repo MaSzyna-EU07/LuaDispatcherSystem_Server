@@ -670,6 +670,58 @@ T.test("a train whose groups going on do not stand next to the locomotive, or wh
 	uncoupleAll()
 end)
 
+T.test("a locomotive with no next timetable keeps the groups with none and is parked with them ahead, and the others wait for their locomotive", function()
+	local parking = tiles["14,2"]
+	tiles["14,2"] = {id = "track-", trackID = "TX", shuntTarget = true, parkingTrack = true}
+	tiles["2,2"].parkingTrack = true
+	local timetable = setUpSplit(true)
+	tiles["14,2"], tiles["2,2"].parkingTrack = parking, nil
+	local data = splitData()
+	data.circulations[1].timetables, data.circulations[1].parking, data.circulations[3].timetables = {"A"}, nil, {"A"}
+	data.timetables.X = nil
+	assert(#TimetableFile.check(data) == 0, tostring(TimetableFile.check(data)[1]))
+	_Obj.circulations:setData(data)
+	local exchange = assert(_Obj.circulations:getExchange("A"))
+	assert(not exchange.next and exchange.carsNext == "B" and table.concat(assert(exchange.split).vehicles, ",") == "car1")
+	couple({loco, car1, car2})
+	local returns = _Obj.returnTimetables
+	local isFinished, hasStood = timetable.isFinished, _Obj.trainTracker.hasStood
+	timetable.isFinished = function() return true end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.hasStood = function() return true end
+	local function pass(seconds)
+		for _ = 1, seconds do
+			_Ticks = _Ticks + 1
+			returns:update()
+		end
+	end
+	commands, notifications = {}, {}
+	pass(ReturnTimetables.ISSUE_DELAY)
+	assert(table.concat(commands, ",") == "loco:Shunt 1 0", table.concat(commands, ","))
+	couple({loco, car1}, {car2})
+	-- TX ahead is taken: TA would be free, but the cars left stand in front of it. Told once.
+	track("TX"):busy()
+	pass(1 + ReturnTimetables.SPLIT_STAND_DELAY)
+	assert(_Obj.circulations:getWaitingCars("B") == "T1", "car2 waits for B")
+	assert(table.concat(commands, ",") == "loco:Shunt 1 0,loco:ShuntVelocity 0 0" and not _Obj:getParking("A"), table.concat(commands, ","))
+	assert(#notifications == 3 and notifications[2] == "Splitting A on T1: split: the other cars wait on T1 for the locomotive of B", tostring(notifications[2]))
+	track("TX"):free()
+	pass(ReturnTimetables.PARKING_RETRY)
+	local parked = assert(_Obj:getParking("A"), "parked once TX is free")
+	assert(parked:getParkingTrack() == "TX" and not parked.plan.changeDirection and #notifications == 4, tostring(notifications[4]))
+	pass(ReturnTimetables.PARKING_RETRY)
+	assert(#notifications == 4 and returns.done[timetable], "done with")
+	-- A train which cannot be split stays whole, without another timetable.
+	timetable = setUpSplit(true)
+	_Obj.circulations:setData(data)
+	couple({loco, car2, car1})
+	commands, notifications = {}, {}
+	assert(_Obj.returnTimetables:splitCars(timetable, exchange) and #commands == 0 and #notifications == 1)
+	assert(notifications[1]:find("stand next to the locomotive, but car2; the train stays whole", 1, true), tostring(notifications[1]))
+	timetable.isFinished, _Obj.trainTracker.hasStood = isFinished, hasStood
+	uncoupleAll()
+end)
+
 T.test("a train to be split whose driver is not found is tried again, and the client is told once", function()
 	local timetable, exchange = setUpSplit()
 	couple({loco, car1, car2})

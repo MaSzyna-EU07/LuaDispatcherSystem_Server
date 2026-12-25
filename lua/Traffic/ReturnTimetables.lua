@@ -22,6 +22,8 @@ local LOCO_CHANGE_STAND_TIME = 10
 ---How many seconds to wait for the train to split after its driver has been told to uncouple the cars left behind (see `:splitCars()`),
 ---before it goes on as it is.
 local SPLIT_TIMEOUT = 60
+---How many seconds after the train has split its locomotive with no next timetable stands before it goes to a parking track.
+local SPLIT_STAND_DELAY = 10
 
 ---The return timetables of the trains which finish their timetables on the map and turn around there: a timetable with the field `"return"`
 ---gets the next one when it is finished. It is the mirror of the finished timetable (see `ReturnTimetables.mirror()`), under the other number
@@ -32,7 +34,8 @@ local SPLIT_TIMEOUT = 60
 ---goes back and forth until the session ends. The train of the last timetable of a circulation is parked when it has finished it
 ---(see `:parkAtEnd()`), and stays on its parking track. A train whose locomotive and cars go on to different timetables, or one of them
 ---to none, has its locomotive changed instead (see `Circulations:getExchange()`, `LocoChange`): the cars wait for their next locomotive.
----A train whose locomotive goes on with some groups of its cars only is split (see `:splitCars()`).
+---A train whose locomotive goes on with some groups of its cars only is split (see `:splitCars()`), and so is one whose locomotive ends there with
+---some of them, while the others go on: it is parked with the ones it keeps.
 ---`"return"` is `true` for the default time to turn around, the number of minutes, or `{turnaround: number?, number: string?}`, also giving
 ---the number of the return timetable.
 ---@class ReturnTimetables : Class
@@ -42,6 +45,7 @@ local ReturnTimetables = Class:derive("ReturnTimetables")
 ReturnTimetables.ISSUE_DELAY = ISSUE_DELAY
 ReturnTimetables.PARKING_RETRY = PARKING_RETRY
 ReturnTimetables.SPLIT_TIMEOUT = SPLIT_TIMEOUT
+ReturnTimetables.SPLIT_STAND_DELAY = SPLIT_STAND_DELAY
 ---How many minutes the locomotive must have before its own next timetable to park the cars it leaves.
 ReturnTimetables.LOCO_LAYOVER = 45
 
@@ -73,6 +77,9 @@ function ReturnTimetables:new()
 	---the driver has been told to uncouple, as `_Ticks`.
 	---@type table<ServerTimetable, {driver: TDynamicObject*, length: integer, sentAt: integer}>
 	self.splits = setmetatable({}, {__mode = "k"})
+	---The timetables whose trains have been split, their locomotives having no next one, until they are parked (see `:parkAtEnd()`).
+	---@type table<ServerTimetable, true>
+	self.leftCars = setmetatable({}, {__mode = "k"})
 end
 
 ---Returns the time to turn around and the number given by the field `"return"` of the given timetable data, see `TimetableFile.readReturn()`.
@@ -285,7 +292,8 @@ function ReturnTimetables:issue(timetable)
 end
 
 ---Parks the train of the given timetable, which has finished it, the last one of its circulation, on a parking track of its station until
----the session ends (see `Parking`), unless its circulation is not parked (`"parking"` 0). Returns whether it is done with: parked, or not to be.
+---the session ends (see `Parking`), unless its circulation is not parked (`"parking"` 0). A train which has left cars behind it (see `:splitCars()`)
+---does not go back through them. Returns whether it is done with: parked, or not to be.
 ---A train which no parking track can take now, or whose driver is not found, is tried again later: the client is told once.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
@@ -299,7 +307,8 @@ function ReturnTimetables:parkAtEnd(timetable, ending)
 	end
 	local driver = self:findDriver(timetable)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
-	local plan = driver and schematic and Parking.findPlan(schematic, track.id, id, ending.carrier, nil, true)
+	local leavesCars = self.leftCars[timetable] == true
+	local plan = driver and schematic and Parking.findPlan(schematic, track.id, id, ending.carrier, nil, true, nil, leavesCars)
 	if not driver or not plan then
 		if not self.toldNotParked[timetable] then
 			self.toldNotParked[timetable] = true
@@ -309,7 +318,8 @@ function ReturnTimetables:parkAtEnd(timetable, ending)
 		end
 		return false
 	end
-	_Obj:startParking(track, id, plan, nil, {driver = driver, previousID = id, circulation = ending.circulation, carrier = ending.carrier, final = true})
+	_Obj:startParking(track, id, plan, nil, {driver = driver, previousID = id, circulation = ending.circulation, carrier = ending.carrier, final = true,
+		leavesCars = leavesCars})
 	return true
 end
 
@@ -380,8 +390,8 @@ function ReturnTimetables:changeLocomotive(timetable, exchange)
 end
 
 ---Returns how many cars the locomotive of the train of the given finished timetable keeps when the train is split (see `:splitCars()`):
----the vehicles of the groups going on with it (see `Circulations:getExchange()`), which must stand next to it, the locomotive leading the train
----at one end of it, and its next timetable leaving the station the way it stands (see `Circulations.leavesThrough()`). Returns also how many
+---the vehicles of the groups staying with it (see `Circulations:getExchange()`), which must stand next to it, the locomotive leading the train
+---at one end of it, and its next timetable, if it has one, leaving the station the way it stands (see `Circulations.leavesThrough()`). Returns also how many
 ---vehicles are coupled to it, or `nil` and why the train cannot be split.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
@@ -392,7 +402,7 @@ end
 function ReturnTimetables:findSplitCount(timetable, driver, track, exchange)
 	local vehicles = assert(exchange.split, "The train is not split").vehicles
 	local next = exchange.next
-	if not vehicles or not next then
+	if not vehicles then
 		return nil, Message("split.unknownVehicles")
 	end
 	local tracker = _Obj.trainTracker
@@ -407,7 +417,7 @@ function ReturnTimetables:findSplitCount(timetable, driver, track, exchange)
 	if known.canLead == false then
 		return nil, Message("split.locoPushes")
 	end
-	-- From the locomotive on: the groups going on first.
+	-- From the locomotive on: the groups staying with it first.
 	local line = #ahead > 0 and ahead or behind
 	local going, found, wrong = {}, {}, #line < #vehicles
 	for i, name in ipairs(vehicles) do
@@ -420,6 +430,10 @@ function ReturnTimetables:findSplitCount(timetable, driver, track, exchange)
 	end
 	if wrong then
 		return nil, Message("split.notNextToLoco", {vehicles = table.concat(vehicles, ", "), found = table.concat(found, ", ")})
+	end
+	if not next then
+		-- Whether a parking track can take it does not matter: the cars left may be taken from behind it all the same.
+		return #vehicles, #line
 	end
 	local head = tracker:getHead(timetable.id)
 	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
@@ -437,12 +451,27 @@ function ReturnTimetables:findSplitCount(timetable, driver, track, exchange)
 	return #vehicles, #line
 end
 
----Splits the train of the given finished timetable, whose locomotive goes on with some groups of its cars only (see `Circulations:getExchange()`):
----its driver is told to uncouple the cars behind the groups going on (`Shunt <count> 0`, see `:findSplitCount()`), and once the train has split,
+---Leaves the train of the given finished timetable whole, as it cannot be split (see `:splitCars()`): the client is told why in red, and
+---the train gets its next timetable, if its locomotive has one.
+---@private
+---@param timetable ServerTimetable The finished timetable.
+---@param track Track The track the train stands on.
+---@param exchange CirculationExchange How the train was to be split.
+---@param problem (string|Message)? Why it cannot be split.
+function ReturnTimetables:keepWhole(timetable, track, exchange, problem)
+	_Com:notify(Message(exchange.next and "split.notPossible" or "split.notPossibleEnd", {train = timetable.id, track = track.id, problem = problem}), NotificationColor.RED)
+	if exchange.next then
+		self:issue(timetable)
+	end
+end
+
+---Splits the train of the given finished timetable, whose locomotive keeps some groups of its cars only (see `Circulations:getExchange()`):
+---its driver is told to uncouple the cars behind the groups staying with it (`Shunt <count> 0`, see `:findSplitCount()`), and once the train has split,
 ---the cars left wait on their track for the locomotive of their next timetable, if they have one (see `Circulations:setCarsWaiting()`), and the train
 ---gets its next timetable there (see `:issue()`). A train which cannot be split, or has not split within `SPLIT_TIMEOUT`, goes on whole:
----the client is told in red. A train whose driver is not found is tried again later. Returns whether it is done with, and in how many seconds
----to call it again, if not.
+---the client is told in red. A locomotive with no next timetable is told to stand instead (`ShuntVelocity 0 0`), and is parked with the groups
+---it has kept after `SPLIT_STAND_DELAY` (see `:parkAtEnd()`); such a train which cannot be split stays where it is.
+---A train whose driver is not found is tried again later. Returns whether it is done with, and in how many seconds to call it again, if not.
 ---@private
 ---@param timetable ServerTimetable The finished timetable.
 ---@param exchange CirculationExchange How the train is split.
@@ -452,22 +481,24 @@ function ReturnTimetables:splitCars(timetable, exchange)
 	local track = ReturnTimetables.getTrack(timetable)
 	local state = self.splits[timetable]
 	if not track then
-		self:issue(timetable)
+		if exchange.next then
+			self:issue(timetable)
+		end
 		return true
 	end
 	local function tell(text, color)
 		_Com:notify(Message("split.message", {train = id, track = track.id, text = text}), color)
 	end
+	local driver = state and state.driver or self:findDriver(timetable)
 	if not state then
-		local driver = self:findDriver(timetable)
 		if not driver then
 			self:tellNotYet(timetable, Message("split.notYet", {train = id, track = track.id, problem = Message("return.noDriver")}))
 			return false, nil
 		end
 		local count, length = self:findSplitCount(timetable, driver, track, exchange)
 		if not count then
-			_Com:notify(Message("split.notPossible", {train = id, track = track.id, problem = length}), NotificationColor.RED)
-			self:issue(timetable)
+			assert(type(length) == "table")
+			self:keepWhole(timetable, track, exchange, length)
 			return true
 		end
 		assert(type(length) == "number")
@@ -477,7 +508,7 @@ function ReturnTimetables:splitCars(timetable, exchange)
 			tell(Message("split.started", {count = count}))
 			return false, 1
 		end
-		-- Nothing behind the groups going on.
+		-- Nothing behind the groups staying with the locomotive.
 	else
 		local ahead, behind = _Obj.trainTracker:getCoupledVehicles(state.driver)
 		local split = ahead ~= nil and behind ~= nil and #ahead + #behind < state.length
@@ -486,9 +517,7 @@ function ReturnTimetables:splitCars(timetable, exchange)
 		end
 		self.splits[timetable] = nil
 		if not split then
-			local problem = Message("split.notUncoupled", {seconds = SPLIT_TIMEOUT})
-			_Com:notify(Message("split.notPossible", {train = id, track = track.id, problem = problem}), NotificationColor.RED)
-			self:issue(timetable)
+			self:keepWhole(timetable, track, exchange, Message("split.notUncoupled", {seconds = SPLIT_TIMEOUT}))
 			return true
 		end
 	end
@@ -497,6 +526,12 @@ function ReturnTimetables:splitCars(timetable, exchange)
 		tell(Message("split.done", {track = track.id, next = exchange.carsNext}), NotificationColor.GREEN)
 	else
 		tell(Message("split.doneEnd", {track = track.id}), NotificationColor.GREEN)
+	end
+	if not exchange.next then
+		-- The driver would go on on their own once the cars have been uncoupled.
+		TrainCommands.sendTo(assert(driver), track.id, "ShuntVelocity", 0, 0, id)
+		self.leftCars[timetable] = true
+		return false, SPLIT_STAND_DELAY
 	end
 	self:issue(timetable)
 	return true
@@ -531,7 +566,9 @@ function ReturnTimetables:update()
 			local stood = not exchange or _Obj.trainTracker:hasStood(id, timetable.stationTrackID, LOCO_CHANGE_STAND_TIME)
 			if stood and self.finishedFor[timetable] >= ISSUE_DELAY and (not retryAt or _Ticks >= retryAt) then
 				local done, delay = true, nil
-				if exchange and exchange.split then
+				if self.leftCars[timetable] and circulations then
+					done = self:parkAtEnd(timetable, assert(circulations:getEnd(id)))
+				elseif exchange and exchange.split then
 					done, delay = self:splitCars(timetable, exchange)
 				elseif exchange then
 					done = self:changeLocomotive(timetable, exchange)

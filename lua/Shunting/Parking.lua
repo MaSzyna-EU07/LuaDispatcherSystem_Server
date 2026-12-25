@@ -77,8 +77,8 @@ Parking.BACK_LEAD_RUN_AROUND = {min = 20, max = 30}
 ---The next timetable of a train parked from the platform, given to it on the parking track (see `ReturnTimetables:issue()`): its data, its start,
 ---the vehicle with the driver, as last found (see `Parking:findDriver()`), the ID of the finished timetable, which the train tracker knows the train by
 ---until then, the circulation, if any, and the carrier of the train, whose parking tracks it may take. A train which has finished its circulation
----(`final`) has no next timetable: no data and no start.
----@alias ParkingTimetable {data: table?, start: Time?, driver: TDynamicObject*, previousID: string, circulation: string?, carrier: string?, final: boolean?}
+---(`final`) has no next timetable: no data and no start. It may have left cars behind it on its track (`leavesCars`, see `Parking.findPlan()`).
+---@alias ParkingTimetable {data: table?, start: Time?, driver: TDynamicObject*, previousID: string, circulation: string?, carrier: string?, final: boolean?, leavesCars: boolean?}
 
 ---Returns whether the given parking track may take the given train: it is a parking track of nobody or of the carrier of the train,
 ---it is free and not held by the dispatcher (see `TrackHolds`), e.g. for another parking, it is long enough for the train, if both lengths
@@ -116,14 +116,20 @@ end
 ---@param final boolean? Whether the train has finished its circulation, so that it does not come back.
 ---@param accept (fun(parkingTrack: string, arrival: TrainHead, leads: boolean): boolean)? Tells whether the train can be parked on the given
 ---track, arriving there as given, the end leading it being its front as it stands now (`leads`), or its rear; any one is taken without it.
+---@param leavesCars boolean? Whether cars stay behind the train on its track: it can only go on the way it stands, and not back through that track.
 ---@return ParkingPlan?
-function Parking.findPlan(schematic, trackID, timetableID, carrier, except, final, accept)
+function Parking.findPlan(schematic, trackID, timetableID, carrier, except, final, accept, leavesCars)
 	local head = _Obj.trainTracker:getHead(timetableID)
 	if not head or head.track ~= trackID or not head.tile or not schematic:getPathTarget(trackID, PathMode.SHUNT) then
 		return nil
 	end
 	-- The semaphore in front of the train first, and then the ones behind it, going the other way.
-	local starts = ShuntingJob.getStarts(schematic, trackID, head)
+	local starts = {}
+	for i, start in ipairs(ShuntingJob.getStarts(schematic, trackID, head)) do
+		if start.ahead or not leavesCars then
+			table.insert(starts, start)
+		end
+	end
 	local length = _Obj.trainTracker:getLength(timetableID)
 	-- Only over the electrified tracks for an electric train, see `ShuntingJob.findPath()`.
 	local electrified = _Obj.trainTracker:isElectric(timetableID) == true
@@ -146,7 +152,7 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except, fina
 	end
 	for i, parkingTrack in ipairs(candidates) do
 		for j, start in ipairs(starts) do
-			local turn = ShuntingJob.findReversal(schematic, electrified, start.tile, trackID, parkingTrack, TrackHoldHolder.PARKING, timetableID, nil, true, length)
+			local turn = ShuntingJob.findReversal(schematic, electrified, start.tile, trackID, parkingTrack, TrackHoldHolder.PARKING, timetableID, nil, not leavesCars, length)
 			local turnStart = turn and schematic.index:getSemaphore(turn.start)
 			local _, arrival = nil, nil
 			if turnStart then
@@ -360,7 +366,8 @@ function Parking:onHoldReleased(trackID)
 	end
 	self:stopWatching(move)
 	self.released[trackID] = true
-	local plan = Parking.findPlan(self.schematic, self.trackID, self:getTrainID(), self.next.carrier, self.released, self.next.final)
+	local plan = Parking.findPlan(self.schematic, self.trackID, self:getTrainID(), self.next.carrier, self.released, self.next.final, nil,
+		self.next.leavesCars)
 	if plan then
 		self.plan = plan
 		self:holdParkingTrack()

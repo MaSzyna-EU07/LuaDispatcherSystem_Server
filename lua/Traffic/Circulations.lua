@@ -28,7 +28,7 @@ local PathMode = require("lua.core.Enums.PathMode")
 ---and `"shunting"`: the shunting programs (see `ShuntingProgram`).
 ---A circulation may be of a locomotive or of a group of cars only (`"part"`, see `TimetableFile.PARTS`): a timetable whose cars go on to another
 ---timetable than its locomotive has the locomotive changed after it (see `:getExchange()`, `LocoChange`). A timetable may have several circulations
----of cars, each of a group: where some go on with the locomotive and the others do not, the train is split (see `ReturnTimetables:splitCars()`),
+---of cars, each of a group: where some go on with the locomotive, or end with it, and the others do not, the train is split (see `ReturnTimetables:splitCars()`),
 ---also at a station on its way, where the next timetable of a group starts (see `:getSplitOnTheWay()`, `TrainShunting`). A group waiting
 ---for a train is taken by it with its own locomotive (see `:getJoin()`): at its first station, or at a station on its way, where the timetable
 ---of the group before ends; the groups from several trains or starts one after another, each at the end of the train it can be left from
@@ -327,10 +327,11 @@ function Circulations:hasCars(timetableID)
 end
 
 ---Returns how the train of the given timetable is split once it has finished it: its locomotive goes on to another timetable than its cars,
----or one of them has none (see `LocoChange`), or only some groups of the cars go on with the locomotive (`split`, see `TimetableFile.splitGroups()`).
+---or one of them has none (see `LocoChange`), or only some groups of the cars stay with the locomotive (`split`, see `TimetableFile.splitGroups()`):
+---they go on to its next timetable, or have none, as it, and are parked with it.
 ---Returns the next timetable of the locomotive, if it has one (see `:getNext()`), with whether it has cars (see `:hasCars()`), the next timetable
 ---of the cars it leaves, if they have one, and the circulation of the locomotive. A locomotive which has come alone (`alone`), with no circulation
----of cars, is changed too when its next timetable has cars: it goes to them. A split gives the names of the vehicles of the groups going on
+---of cars, is changed too when its next timetable has cars: it goes to them. A split gives the names of the vehicles of the groups staying
 ---with the locomotive, in lower case, or none if they are not known (see `TimetableFile.getGroupVehicles()`).
 ---Returns `nil` if the train is not split: it has no circulation of its locomotive, all go on to the same timetable, or all end there,
 ---so that the whole train is parked (see `:getEnd()`), a locomotive alone goes on alone, or the groups left behind would go on to different
