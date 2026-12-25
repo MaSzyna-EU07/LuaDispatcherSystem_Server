@@ -812,8 +812,11 @@ T.test("where the locomotive cannot be run around the train, the whole train bac
 end)
 
 ---Has TME1, on T1 as `setUpPlace()` puts it, start its timetable at the station, from the track T3, where car3 waits.
-local function startFromT3(place, leavingEnd)
-	local restore = setUpPlace(true, place, leavingEnd)
+---@param place TimetableJoinPlace? The end of the train the group is put at.
+---@param leavingEnd string? The track the train leaves through.
+---@param stationTiles table? The tiles of the station, if changed.
+local function startFromT3(place, leavingEnd, stationTiles)
+	local restore = setUpPlace(true, place, leavingEnd, stationTiles)
 	local data = {start = "10:45", category = "TME", stations = {{name = "Station", track = "3"}, {name = "Start", travelTime = 10}}}
 	_Obj.circulations.timetables = {TME1 = data}
 	timetable = _Obj:addTimetable("TME1", data, "10:45") --[[@as ServerTimetable]]
@@ -854,6 +857,60 @@ T.test("a train backs as a whole to the group waiting on the track its timetable
 	-- The locomotive stands at the east end, facing it.
 	_Obj.trainTracker:setHead("TME1", track("T3"), "TW1")
 	assert(_Obj:startRunAround(track("T3")), notifications[#notifications])
+	restore()
+end)
+
+T.test("a train which is whole on its track before it couples is not pushed on, but couples, changes its direction and waits", function()
+	local restore = startFromT3(nil, "TW1")
+	wait(12)
+	local shunting = assert(_Obj:getTrainShunting("TME1"))
+	local task = assert(shunting.task, notifications[#notifications])
+	assert(untilRoute("S_1E"))
+	for i, car in ipairs({car1, car2}) do
+		track("T1"):removeVehicle(car)
+		enter("TX", car)
+	end
+	go(task.steps[1].move, "TW2")
+	free("T1")
+	assert(untilRoute("S_X"))
+	commands = {}
+	-- On T3 as a whole, still going to car3.
+	go(task.steps[2].move, "TW2")
+	free("TX")
+	wait(5)
+	assert(table.concat(commands, ",") == "Shunt -3 -3" and not task.pushing, "told once: " .. table.concat(commands, ","))
+	consist = {loco, car1, car2, car3}
+	wait(20)
+	assert(#commands == 1, "nothing more: " .. table.concat(commands, ","))
+	assert(_Obj.trainShuntings.TME1 == nil and _Obj.circulations:getWaitingCars("TME1", "Station") == nil, "done, and taken")
+	restore()
+end)
+
+T.test("a train backing from a track open to a line is told to couple only past the last semaphore, not to turn to the line", function()
+	-- TX leads on, with no semaphore.
+	local open = tilesWithT3(true)
+	open["17,2"].trackID = "LX"
+	local restore = startFromT3(nil, "TW1", open)
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(describeSteps(task) == "S_1E>TX S_X>T3<", describeSteps(task))
+	assert(untilRoute("S_1E"))
+	for i, car in ipairs({car1, car2}) do
+		track("T1"):removeVehicle(car)
+		enter("TX", car)
+	end
+	go(task.steps[1].move, "TW2")
+	free("T1")
+	assert(untilCommand("Change_direction 0 0"))
+	-- Having changed its direction, it has the line behind it.
+	_Obj.trainTracker:setHead("TME1", track("TX"), "LX")
+	commands = {}
+	assert(untilRoute("S_X"))
+	wait(5)
+	assert(#commands == 0, "by the signal alone: " .. table.concat(commands, ","))
+	enter("TW2", loco)
+	wait(2)
+	assert(table.concat(commands, ",") == "Shunt -1 3" and task.current.coupling, "once: " .. table.concat(commands, ","))
 	restore()
 end)
 

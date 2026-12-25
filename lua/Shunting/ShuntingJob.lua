@@ -28,9 +28,12 @@ ShuntingJob.ROUTE_DELAY = 20
 ---goes back the way it has come.
 ShuntingJob.TURN_STAND_TIME = 5
 ---How many seconds after the train has cleared its way onto a track it changes its direction on its driver is told to stop there, if no semaphore
----stops the train (see `ShuntingJob:leadsOnUnguarded()`). The driver brakes for a while yet, which takes the train past the semaphore it goes
+---stops the train (see `ShuntingJob.leadsOnUnguarded()`). The driver brakes for a while yet, which takes the train past the semaphore it goes
 ---back from (see `TURN_STAND_TIME`); a train told later may leave the track, e.g. onto a line.
 ShuntingJob.TURN_STOP_DELAY = 3
+---How many meters longer than the train a track it changes its direction on must be, if no semaphore stops the train there: what it goes
+---in `TURN_STOP_DELAY` and while braking from the speed of the shunting moves (40 km/h), so that it does not leave the track.
+ShuntingJob.TURN_STOP_DISTANCE = 150
 ---How many seconds to wait after a move has cleared its route before changing the direction: the track circuits overlap, so the tracks behind
 ---the train are freed before it has passed the semaphore it goes back from, and while it is still moving. Changing the direction of a moving
 ---locomotive stops it.
@@ -73,9 +76,10 @@ ShuntingJob.BEHIND_LIMIT = 600
 ---(`freed`), and whether the client has been told that it has stopped on its way (`stoppedTold`), see `ShuntingJob:checkSetOff()`. On a track it changes
 ---its direction on, when it has cleared its way there (`clearedAt`), and whether it has been seen to that it stops there (`stopSent`), see
 ---`ShuntingJob:stopForTurn()`. Whether the driver has been told to couple to the cars at its end (`coupling`), and the track the driver has been
----told to go on shunting on (`toldOn`), see `ShuntingJob:goPastStop()`. While it waits for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`):
+---told to go on shunting on (`toldOn`), see `ShuntingJob:goPastStop()`. The tracks of its route past the last semaphore on it (`lastTracks`),
+---and the numbers of the command to couple given to the driver only there (`couplesLater`), see `ShuntingJob:tellToCouple()`. While it waits for a driver of another train behind a semaphore (see `ShuntingJob:waitsForDriverBehind()`):
 ---the name of that train (`behind`), since when (`behindSince`), and whether the client has been told (`behindTold`).
----@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, clearedAt: integer?, stopSent: boolean?, coupling: boolean?, toldOn: string?, behind: string?, behindSince: integer?, behindTold: boolean?}
+---@alias ShuntingMove {start: string?, way: ShuntingWay?, target: string, tracks: table<string, true>, passed: table<string, true>, routeSet: boolean, done: boolean, routeSetAt: integer?, setOff: boolean?, setOffTold: boolean?, progressAt: integer?, freed: integer?, stoppedTold: boolean?, clearedAt: integer?, stopSent: boolean?, coupling: boolean?, toldOn: string?, lastTracks: table<string, true>?, couplesLater: {num1: integer, num2: integer}?, behind: string?, behindSince: integer?, behindTold: boolean?}
 
 ---A way from a track to another one through a switch zone (see `ShuntingJob.isZone()`) with no semaphore facing it, which the driver is told
 ---to go by a command instead of a signal (see `:setWay()`): the tiles of the zone with the directions (`path`), the tracks of the zone (`tracks`),
@@ -310,14 +314,15 @@ function ShuntingJob.findPath(electrified, startTile, targetTile, ignoreOccupied
 	return pathfinder:findPath()
 end
 
----Returns the IDs of the tracks of the given schematic which have a shunting target, except the given ones, sorted.
+---Returns the IDs of the tracks of the given schematic which have a shunting target, except the given ones, sorted. The ones without an isolated
+---circuit in the simulator (see `MapIndex:hasSimCircuit()`) are left out, as a train is never seen on them, e.g. to change its direction there.
 ---@param schematic Schematic The schematic.
 ---@param except table<string, true> The tracks to be skipped.
 ---@return string[]
 function ShuntingJob.getShuntingTracks(schematic, except)
 	local tracks = {}
 	for i, trackID in ipairs(_Utils.tableGetSortedKeys(schematic.index.tracks)) do
-		if not except[trackID] and schematic.index:getTrack(trackID).shuntTarget then
+		if not except[trackID] and schematic.index:getTrack(trackID).shuntTarget and _MapIndex:hasSimCircuit(trackID) ~= false then
 			table.insert(tracks, trackID)
 		end
 	end
@@ -372,10 +377,11 @@ local function findTurn(schematic, electrified, start, onTrack, trackID, holder,
 	for i, via in ipairs(ShuntingJob.getShuntingTracks(schematic, {[onTrack] = true, [trackID] = true})) do
 		local viaTrack = _Obj:getTrack(via)
 		local viaLength = _MapIndex:getTrackLength(via)
-		local tooShort = length ~= nil and viaLength ~= nil and length > viaLength
-		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not tooShort then
+		-- How many meters of the track the train leaves free, if both lengths are known.
+		local spare = length and viaLength and viaLength - length
+		if viaTrack and not viaTrack.occupied and not _Obj.trackHolds:getOthers(via, holder, holderID) and not (spare and spare < 0) then
 			local _, arrival = ShuntingJob.findMove(schematic, electrified, start, via, false)
-			if arrival then
+			if arrival and not (spare and spare < ShuntingJob.TURN_STOP_DISTANCE and ShuntingJob.leadsOnUnguarded(schematic, via, arrival)) then
 				for j, tile in ipairs(ShuntingJob.getSemaphoresBehind(schematic, via, arrival)) do
 					local turn = accept(via, tile)
 					if turn then
@@ -391,7 +397,8 @@ end
 ---Returns the way of a train from the given semaphore to the given track through a track it changes its direction on, as it cannot go there
 ---straight: that track and the semaphore it goes on from, or `nil` if there is none. The tracks changed the direction on are the free ones
 ---with a shunting target (see `ShuntingJob.getShuntingTracks()`), but the one the train stands on and the one it goes to, in their order,
----not one held for others, and not one too short for the train, if both lengths are known. With a track given to go through, the way
+---not one held for others, and not one too short for the train (or for it to stop there, if no semaphore stops it, see `TURN_STOP_DISTANCE`),
+---if both lengths are known. With a track given to go through, the way
 ---from the track changed the direction on goes through it, e.g. the end of the cars their next timetable leaves through
 ---(see `LocoChange.findLeavingEnd()`). The way on is free but for the track it goes to, e.g. the one of the cars a locomotive couples to,
 ---and the track the train stands on, if it leaves nothing there, as it has left it by then.
@@ -846,6 +853,12 @@ function ShuntingJob:advanceMove()
 		end
 		return false
 	end
+	if move.couplesLater then
+		local told = self:coupleOncePassed(move)
+		if not told then
+			return false
+		end
+	end
 	if not self:isMoveDone(move) then
 		self:checkSetOff(move)
 		self:goPastStop(move)
@@ -876,8 +889,10 @@ function ShuntingJob:advanceMove()
 end
 
 ---Tells the driver, once, to stop on the target track of the given move, where the train changes its direction, `TURN_STOP_DELAY` after
----the train has cleared its way there, if no semaphore stops it on that track (see `:leadsOnUnguarded()`): the driver would go on
----past the end of the track, e.g. out onto a line.
+---the train has cleared its way there, if no semaphore stops it on that track (see `ShuntingJob.leadsOnUnguarded()`): the driver would go on
+---past the end of the track, e.g. out onto a line. The command is `Wait_for_orders`: a driver shunting takes the speed of the shunting moves anew
+---all the time, so `ShuntVelocity 0 0` keeps only a standing one from setting off. A driver waiting for orders brakes, and takes the ones
+---which follow, e.g. to change the direction.
 ---@private
 ---@param move ShuntingMove The move.
 function ShuntingJob:stopForTurn(move)
@@ -886,26 +901,27 @@ function ShuntingJob:stopForTurn(move)
 		return
 	end
 	move.stopSent = true
-	if self:leadsOnUnguarded(move) then
-		self:sendCommand(move.target, "ShuntVelocity", 0, 0)
+	local _, arrival = self:findPathOfMove(move)
+	if arrival and ShuntingJob.leadsOnUnguarded(self.schematic, move.target, arrival) then
+		self:sendCommand(move.target, "Wait_for_orders", 0, 0)
 	end
 end
 
----Returns whether the target track of the given move leads on to another track, or out of the schematic, in the direction the train arrives in,
+---Returns whether the given track leads on to another track, or out of the schematic, in the direction the train arrives in,
 ---with no semaphore in front of the train there. A track which ends there, e.g. at a buffer stop, does not lead on.
----@private
----@param move ShuntingMove The move.
+---@param schematic Schematic The schematic.
+---@param trackID string The track.
+---@param arrival TrainHead Where the train arrives on it.
 ---@return boolean
-function ShuntingJob:leadsOnUnguarded(move)
-	local _, arrival = self:findPathOfMove(move)
-	local trackInfo = self.schematic.index:getTrack(move.target)
-	if not trackInfo or not arrival or self.schematic:getSemaphoreTileAhead(trackInfo, arrival) then
+function ShuntingJob.leadsOnUnguarded(schematic, trackID, arrival)
+	local trackInfo = schematic.index:getTrack(trackID)
+	if not trackInfo or schematic:getSemaphoreTileAhead(trackInfo, arrival) then
 		return false
 	end
 	local tile = assert(arrival.tile)
 	local follower = TrackFollower(tile, assert(arrival.dir))
 	for i = 1, 1000 do
-		if tile.trackID ~= move.target or tile:isExitPoint() then
+		if tile.trackID ~= trackID or tile:isExitPoint() then
 			return true
 		elseif not follower:step() then
 			return false
@@ -1041,6 +1057,42 @@ function ShuntingJob:sendCommand(trackID, str, num1, num2)
 	return sent
 end
 
+---Tells the driver to couple to the cars at the end of the given move, whose route has just been set (`Shunt <num1> <num2>`). If the track
+---behind the train leads on with no semaphore, e.g. onto a line (see `ShuntingJob.leadsOnUnguarded()`), they are told only once the train has
+---passed the last semaphore on its route (see `:coupleOncePassed()`): until then it goes by the shunting signals alone. A driver told to couple
+---also looks at the semaphores behind the train, until there is none before the cars, and one letting trains go, e.g. of the block signaling,
+---makes them change the direction, over and over.
+---Returns whether the moves go on: `false` if the command has not been sent, so that they have stopped.
+---@protected
+---@param move ShuntingMove The move.
+---@param trackID string? The track the driver is on, see `:sendCommand()`.
+---@param num1 integer The first parameter of the command.
+---@param num2 integer The second parameter: the couplers.
+---@return boolean
+function ShuntingJob:tellToCouple(move, trackID, num1, num2)
+	local rear = _Obj.trainTracker:getReversedHead(self:getTrainID())
+	if move.lastTracks and rear and rear.tile and rear.dir and ShuntingJob.leadsOnUnguarded(self.schematic, rear.track, rear) then
+		move.couplesLater = {num1 = num1, num2 = num2}
+		return true
+	end
+	return self:sendCommand(trackID, "Shunt", num1, num2)
+end
+
+---Tells the driver to couple to the cars at the end of the given move, told so late (see `:tellToCouple()`), once the front of the train is past
+---the last semaphore on the route, or the train has cleared it. Returns whether the moves go on, see `:tellToCouple()`.
+---@private
+---@param move ShuntingMove The move.
+---@return boolean
+function ShuntingJob:coupleOncePassed(move)
+	local head = _Obj.trainTracker:getHead(self:getTrainID())
+	if not (head and assert(move.lastTracks)[head.track]) and not self:isMoveDone(move) then
+		return true
+	end
+	local command = assert(move.couplesLater)
+	move.couplesLater = nil
+	return self:sendCommand(head and head.track, "Shunt", command.num1, command.num2)
+end
+
 ---Notes whether the driver goes on the current move told to couple to the cars at its end, by the given command sent, see `:goPastStop()`.
 ---@private
 ---@param str string The command string.
@@ -1120,6 +1172,7 @@ function ShuntingJob:setRoute(move)
 	end
 	if success then
 		move.routeSet = true
+		move.lastTracks = route.itineraries[#route.itineraries].tracks
 		self:onRouteSet(move)
 	elseif dispatched > 0 then
 		-- Continue from the semaphore where the dispatched part ends.

@@ -1344,7 +1344,7 @@ function ShuntingTask:onRouteSet(move)
 		end
 	end
 	if step.role == "fetch" or self.joining then
-		local sent = self:sendCommand(nil, "Shunt", -2, self.couplers)
+		local sent = self:tellToCouple(move, nil, -2, self.couplers)
 		if not sent then
 			return
 		end

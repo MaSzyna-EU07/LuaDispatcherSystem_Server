@@ -389,7 +389,7 @@ function RunAround:onRouteSet(move)
 		-- stops there and leaves at the departure time. With the couplers given as a positive number, the driver would stay in the cab
 		-- facing the cars, and so would not leave.
 		-- The locomotive is where the previous move has taken it.
-		local sent = self:sendCommand(self.moves[self.move - 1].target, "Shunt", -3, -self:getCouplers())
+		local sent = self:tellToCouple(move, self.moves[self.move - 1].target, -3, -self:getCouplers())
 		if not sent then
 			return
 		end

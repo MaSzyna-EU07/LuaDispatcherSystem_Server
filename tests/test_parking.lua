@@ -6,6 +6,8 @@ require("lua.main_utils")
 _TileDB = require("lua.core.TileDatabase")()
 local Speed = require("lua.core.Enums.Speed")
 local Time = require("lua.core.Time")
+local ShuntingJob = require("lua.Shunting.ShuntingJob")
+local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local Parking = require("lua.Shunting.Parking")
 local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 _Random = require("lua.core.Random")(1)
@@ -137,6 +139,12 @@ T.test("a parking track is found ahead of the train, and not one which is taken,
 	assert(Parking.findPlan(schematic, "T1", "TME1", nil) == nil and Parking.findPlan(schematic, "T1", "TME1", "IC") == nil)
 	assert(Parking.findPlan(schematic, "T1", "TME1", "KM"), "of its carrier")
 	schematic.index:getTrack("TX").carrier = nil
+	-- Without an isolated circuit in the simulator, the train would never be seen there.
+	---@diagnostic disable-next-line: duplicate-set-field
+	_MapIndex.hasSimCircuit = function(_, trackID) return trackID ~= "TX" end
+	local unseen = Parking.findPlan(schematic, "T1", "TME1", nil)
+	_MapIndex.hasSimCircuit = nil
+	assert(unseen == nil, "without a circuit")
 	-- Taken by a train.
 	enter("TX", {name = "other"})
 	assert(Parking.findPlan(schematic, "T1", "TME1", nil) == nil)
@@ -857,7 +865,27 @@ T.test("a train is told to stop on a track it changes its direction on if the tr
 	sent = goToTurnTrack(3)
 	assert(sent == "", "still going past the semaphore it goes back from: " .. sent)
 	sent = goToTurnTrack(30)
-	assert(sent == "loco:ShuntVelocity 0 0", "told once: " .. sent)
+	assert(sent == "loco:Wait_for_orders 0 0", "told once: " .. sent)
+	-- The train needs the room to brake there.
+	local getLength, getTrackLength = _Obj.trainTracker.getLength, _MapIndex.getTrackLength
+	local trackLength = 100 + ShuntingJob.TURN_STOP_DISTANCE
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getLength = function() return 100 end
+	---@diagnostic disable-next-line: duplicate-set-field
+	_MapIndex.getTrackLength = function(_, trackID) return trackID == "TX" and trackLength or nil end
+	local schematic = _Obj:assertGetSchematic("ST")
+	local start = assert(schematic.index:getSemaphore("S_1E"))
+	local function findVia()
+		local turn = ShuntingJob.findReversal(schematic, false, start, "T1", "T2", TrackHoldHolder.PARKING, "TME2", nil, true, 100)
+		return turn and turn.via
+	end
+	track("TX").occupied = false
+	local long = findVia()
+	trackLength = trackLength - 1
+	local short = findVia()
+	track("TX").occupied = true
+	_Obj.trainTracker.getLength, _MapIndex.getTrackLength = getLength, getTrackLength
+	assert(long == "TX" and short ~= "TX", tostring(long) .. ", " .. tostring(short))
 	-- Once it stands, it goes on as from any other track.
 	commands = {}
 	wait(1)

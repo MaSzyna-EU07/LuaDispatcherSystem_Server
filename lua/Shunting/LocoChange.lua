@@ -674,7 +674,7 @@ function LocoChange:onRouteSet(move)
 	-- Told to couple only on the way to the cars, not on the way to the track it changes its direction on.
 	if self.state == "coming" and not self.afterTurn then
 		self.consistLength = _Obj.trainTracker:getConsistLength(self.timetableID) or 1
-		if not self:sendCommand(self.trackID, "Shunt", -3, -self:getCouplers()) then
+		if not self:tellToCouple(move, self.trackID, -3, -self:getCouplers()) then
 			return
 		end
 	end

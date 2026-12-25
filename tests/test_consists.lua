@@ -62,6 +62,34 @@ T.test("the consist is read from the couplers in its order, with the vehicles tu
 	assert(tracker:getDriverCouplings("TMS1") == 99)
 end)
 
+T.test("a train whose driver has dropped its name after the end of its timetable is still known by them, until they get another one", function()
+	live.setName("loco", "none")
+	_Ticks = _Ticks + 1
+	assert(names(tracker:getConsist("TMS1")) == "loco,car1,car2<" and tracker:getLength("TMS1") == 65.5 and tracker:isElectric("TMS1"), names(tracker:getConsist("TMS1")))
+	-- The tracks are not followed without the name, but the driver is still asked whether they stand.
+	local api = _API
+	_API = setmetatable({canReadVelocity = function() return true end, vehicleIsStanding = function() return true end}, {__index = api})
+	local getTracks = tracker.getTracks
+	tracker.getTracks = function() return {} end
+	local stood, driver = tracker:hasStood("TMS1", "T3", 0), tracker:findNamelessDriver("TMS1")
+	tracker.getTracks = getTracks
+	_API = api
+	tracker.standing = {}
+	assert(stood and tostring(driver) == "loco", tostring(driver))
+	-- The driver goes to the other end of the train.
+	live.setName("loco", false)
+	live.setName("car2", "none")
+	_Ticks = _Ticks + 1
+	assert(tracker:getLength("TMS1") == 65.5, tostring(tracker:getLength("TMS1")))
+	live.setName("car2", false)
+	live.setName("loco", "TMS2")
+	_Ticks = _Ticks + 1
+	assert(tracker:getConsist("TMS1") == nil and tracker:getLength("TMS1") == nil)
+	live.setName("loco", "TMS1")
+	_Ticks = _Ticks + 1
+	assert(tracker:getLength("TMS1") == 65.5)
+end)
+
 T.test("a train asked about by its dispatcher alone has stood, however long the time between two ticks of the dispatcher is", function()
 	-- The longest time between two ticks, as the dispatcher asks the simulator for.
 	local createLoopEvent, createCallback = _CreateLoopEvent, _CreateCallback

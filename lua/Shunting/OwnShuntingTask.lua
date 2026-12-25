@@ -43,7 +43,8 @@ local Message = require("lua.core.Message")
 ---the direction away from them and wait as a train (`Shunt -3 -<couplers>`), as after a run-around (see `RunAround`). With the cars picked up
 ---brought to the front, the driver is told instead to couple and go on (`Shunt -1 <couplers>`), pushing the whole train on into its track
 ---up to the signal at its other end, as the cars and the locomotive would stand out of it, past its signal; once the train has stood,
----the driver changes the direction (`Change_direction`) and waits as a train (`Shunt -3 0`), see `:updatePushing()`.
+---the driver changes the direction (`Change_direction`) and waits as a train (`Shunt -3 0`), see `:updatePushing()`. If the whole train is on
+---its track before it has coupled, there is no need to push it on, and the driver is told to couple as above (see `:stopPushing()`).
 ---
 ---The train backing to the cars is told to shunt (`Shunt -2 0`), goes ahead to a free track it fits on, and back from there to the cars, as
 ---a locomotive without cars does, and is pushed on into their track as above.
@@ -538,9 +539,9 @@ function OwnShuntingTask:onRouteSet(move)
 	self.pushing = not self.drop and (not self.alone or self.backing) and self.joinLength ~= nil
 	local sent
 	if self.pushing then
-		sent = self:sendCommand(nil, "Shunt", -1, self.couplers)
+		sent = self:tellToCouple(move, nil, -1, self.couplers)
 	else
-		sent = self:sendCommand(nil, "Shunt", -3, -self.couplers)
+		sent = self:tellToCouple(move, nil, -3, -self.couplers)
 	end
 	if not sent then
 		return
@@ -561,6 +562,9 @@ function OwnShuntingTask:updateCoupling()
 	if not self.coupledAt then
 		local coupled = self:waitForCoupling(self.joinLength, ShuntingJob.BLIND_COUPLING_TIME)
 		if not coupled then
+			if self.pushing then
+				self:stopPushing()
+			end
 			return
 		end
 		self:say(Message("trainShunting.rejoined"))
@@ -578,6 +582,14 @@ function OwnShuntingTask:updateCoupling()
 		tracker:setHead(self.timetableID, _Obj:assertGetTrack(self.trackID), self.frontFrom)
 	end
 	self.state, self.succeeded = "done", true
+end
+
+---Tells the driver, going to couple to the cars and to push the train on into its track, only to couple, change the direction and wait as
+---a train (`Shunt -3 -<couplers>`): the train has cleared the switches with nothing coupled to it yet, so it is on its track as a whole.
+---@private
+function OwnShuntingTask:stopPushing()
+	self.pushing = false
+	self:sendCommand(nil, "Shunt", -3, -self.couplers)
 end
 
 ---Waits until the train, coupled to the cars brought to its front, has been pushed on into its track and has stood, at least `PUSH_MIN_TIME`

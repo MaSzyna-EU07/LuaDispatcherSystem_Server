@@ -82,7 +82,8 @@ Parking.BACK_LEAD_RUN_AROUND = {min = 20, max = 30}
 
 ---Returns whether the given parking track may take the given train: it is a parking track of nobody or of the carrier of the train,
 ---it is free and not held by the dispatcher (see `TrackHolds`), e.g. for another parking, it is long enough for the train, if both lengths
----are known, and it has a shunting target.
+---are known, and it has a shunting target. A track without an isolated circuit in the simulator (see `MapIndex:hasSimCircuit()`) takes none,
+---as the train would never be seen there.
 ---@param schematic Schematic The schematic.
 ---@param trackID string The track.
 ---@param carrier string? The carrier of the train.
@@ -94,7 +95,7 @@ function Parking.canTake(schematic, trackID, carrier, length)
 	if not data or not data.parking or not track or track.occupied or _Obj:getTrackHold(trackID) then
 		return false
 	end
-	if data.carrier and data.carrier ~= carrier then
+	if data.carrier and data.carrier ~= carrier or _MapIndex:hasSimCircuit(trackID) == false then
 		return false
 	end
 	local trackLength = _MapIndex:getTrackLength(trackID)

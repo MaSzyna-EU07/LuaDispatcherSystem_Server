@@ -96,6 +96,12 @@ function TrainTracker:new()
 	---see `:getConsist()`.
 	---@type table<string, {consist: TrainConsistVehicle[]?, set: table<TDynamicObject*, true>?, tick: integer?, change: integer, head: string?}>
 	self.consistCache = {}
+	---The vehicle with the driver of each train as last found by its timetable name, keyed by the timetable ID, see `:findLastDriver()`.
+	---@type table<string, TDynamicObject*>
+	self.lastDrivers = {}
+	---The consist of each train as last known, keyed by the timetable ID, see `:findLastDriver()`.
+	---@type table<string, TrainConsistVehicle[]>
+	self.lastConsists = {}
 	---What the coupling of the vehicle with the driver of each train with the rest of its consist joins, as last seen,
 	---keyed by the timetable ID, see `:getDriverCouplings()`.
 	---@type table<string, integer>
@@ -750,11 +756,44 @@ function TrainTracker:findDriverVehicle(timetableID)
 	end
 end
 
+---Returns the vehicle with the driver of the given train, who has dropped its timetable name, e.g. after the end of its timetable, and has not got
+---another one: the vehicle they have been found in last, or else, if they have left it for the cab at the other end of the train, the only
+---vehicle of its consist as last known with a driver without a timetable name. Returns `nil` if there is none.
+---@private
+---@param timetableID string The timetable ID of the train.
+---@return TDynamicObject*?
+function TrainTracker:findLastDriver(timetableID)
+	local driver = self.lastDrivers[timetableID]
+	local name = driver and _API:trainGetName(driver)
+	if name then
+		return _IsNoTimetableName(name) and driver or nil
+	end
+	local found = nil
+	local consist = self.lastConsists[timetableID]
+	if consist then
+		for i, entry in ipairs(consist) do
+			local other = _API:trainGetName(entry.vehicle)
+			if other and _IsNoTimetableName(other) then
+				if found then
+					return nil
+				end
+				found = entry.vehicle
+			end
+		end
+	end
+	return found
+end
+
 ---Returns the vehicle with the driver of the given train, whose driver has dropped its timetable name, e.g. after the end of its timetable:
+---the one known from before (see `:findLastDriver()`), wherever it has gone since, as the tracks of a train without a name are not followed, or else
 ---the only vehicle with a driver on its tracks (see `:getTracks()`), or `nil` if there is none or more than one.
 ---@param timetableID string The timetable ID of the train.
 ---@return TDynamicObject*?
 function TrainTracker:findNamelessDriver(timetableID)
+	local last = self:findLastDriver(timetableID)
+	if last then
+		return last
+	end
 	local found = nil
 	for i, trackID in ipairs(self:getTracks(timetableID)) do
 		local track = _Obj:getTrack(trackID)
@@ -821,6 +860,8 @@ end
 ---from the vehicle with the driver of the train through the couplings with the coupler (`COUPLER`) both ways. The consist starts at the front
 ---of the train in the direction it goes, if that is known (see `:orderByDirection()`), otherwise at the end of the train in front of
 ---the driver's vehicle (on the side of its front end). Returns `nil` if the simulator does not tell the couplers or the train is on no track.
+---A train which has finished its timetable, so that its driver has dropped its name, is still known by its driver (see `:findLastDriver()`):
+---its length and its drive are needed to park it.
 ---The consist is read once in each tick, and again when a vehicle has entered a track or a track has been freed since. When it has changed,
 ---the client is told it, with the length of the train (see `Communication:setTrainConsist()`).
 ---@param timetableID string The timetable ID of the train.
@@ -837,6 +878,10 @@ function TrainTracker:getConsist(timetableID)
 	local previous = cached and cached.head == self:getHeadKey(timetableID) and cached.consist or nil
 	local consist, set = nil, nil
 	local driver = self:findDriverVehicle(timetableID)
+	if not driver then
+		driver = self:findLastDriver(timetableID)
+	end
+	self.lastDrivers[timetableID] = driver or self.lastDrivers[timetableID]
 	if driver then
 		local seen = {[driver] = true}
 		local ahead, aheadCouplings = self:followCouplers(driver, 0, seen)
@@ -863,6 +908,7 @@ function TrainTracker:getConsist(timetableID)
 		-- With the vehicles of the consist known, the tracks of the train are found by them, so the order comes after.
 		consist = self:orderByDirection(timetableID, consist, assert(driver))
 		self.consistCache[timetableID].consist = consist
+		self.lastConsists[timetableID] = consist
 		if self:hasTurnedAround(timetableID, previous, consist) then
 			-- The driver has changed the cab: the train goes the other way now.
 			_Log.write(string.format("[TRAIN TRACKER] %s: the driver has changed the cab, the train goes the other way", timetableID), Severity.INFO)
@@ -1422,6 +1468,8 @@ function TrainTracker:forgetTrain(timetableID)
 	self.consists[timetableID] = nil
 	self.frontEntered[timetableID] = nil
 	self.consistCache[timetableID] = nil
+	self.lastDrivers[timetableID] = nil
+	self.lastConsists[timetableID] = nil
 	self.consistTurned[timetableID] = nil
 	self.directionLookedFor[timetableID] = nil
 	self.directionUnknownTold[timetableID] = nil
