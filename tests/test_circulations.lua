@@ -388,6 +388,11 @@ T.test("a group joining a train at its start is put at its rear if it stays at t
 	assert(getPlace() == "front", tostring(getPlace()))
 	data.circulations[2].timetables = {"R1", "R2", "R3"}
 	assert(getPlace() == nil, "all go on: anywhere")
+	-- As the timetable wants it then.
+	data.timetables.R2.groupOrder = {"G1", "G2"}
+	assert(getPlace() == "rear", tostring(getPlace()))
+	data.timetables.R2.groupOrder = {"G2", "G1"}
+	assert(getPlace() == "front", tostring(getPlace()))
 end)
 
 T.test("a timetable finished gets the next one of its circulation at its time in the file, however short the layover, instead of its mirror", function()
