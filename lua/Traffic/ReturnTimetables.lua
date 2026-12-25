@@ -101,7 +101,8 @@ ReturnTimetables.mirror = TimetableFile.mirror
 
 ---Returns the plan of parking the train of the given finished timetable during its layover before the given next timetable of its circulation
 ---(see `Parking`), and when it goes back, or `nil` if it is not parked: the layover is shorter than the parking of the circulation
----(see `TimetableFile.PARKING_DEFAULT`), or than the least stay and the time to go back, or no parking track can take it.
+---(see `TimetableFile.PARKING_DEFAULT`), or than the least stay and the time to go back, no parking track can take it, or cars wait for it on the track
+---its next timetable starts from (see `Circulations:getStartTrackWithCars()`).
 ---@param timetable ServerTimetable The finished timetable.
 ---@param next table The next timetable, see `ReturnTimetables.getNext()`.
 ---@param track Track The track the train stands on.
@@ -110,6 +111,11 @@ ReturnTimetables.mirror = TimetableFile.mirror
 function ReturnTimetables:planParking(timetable, next, track, runAround)
 	local minutes = next.parking or TimetableFile.PARKING_DEFAULT
 	if not next.circulation or minutes <= 0 or not _CurrentTime then
+		return nil
+	end
+	local startTrack = _Obj.circulations:getStartTrackWithCars(next.number)
+	if startTrack and startTrack ~= track.id then
+		-- It backs to the cars waiting there, and stands with them until it departs.
 		return nil
 	end
 	local layover = next.start:getInt() - _CurrentTime:getInt()

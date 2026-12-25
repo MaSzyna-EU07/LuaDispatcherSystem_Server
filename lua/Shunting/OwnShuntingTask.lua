@@ -18,8 +18,8 @@ local Message = require("lua.core.Message")
 ---the first one done with it (`chained`), see `TrainShunting`.
 ---The cars waiting are put at the end of the train they can be left from (`place`, see `TimetableFile.orderJoins()`): where that is the end away
 ---from the locomotive, they are brought there (`atRear`), and if the train leaves through the end the locomotive has been at, it is run around
----the train back there after it (`runAround`).
----@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?, join: {train: string, station: string, origin: string}?, through: string?, onto: string?, chained: TrainShuntingAction?, place: TimetableJoinPlace?, atRear: boolean?, runAround: boolean?}
+---the train back there after it (`runAround`). The whole train backs to the cars waiting on the track its timetable starts from (`backs`).
+---@alias TrainShuntingAction {drop: integer?, to: string?, couple: boolean?, pickup: string?, count: integer?, leave: (integer|true)?, split: {vehicles: string[]?, carsNext: string}?, join: {train: string, station: string, origin: string}?, through: string?, onto: string?, chained: TrainShuntingAction?, place: TimetableJoinPlace?, atRear: boolean?, runAround: boolean?, backs: boolean?}
 
 ---One action of the shunting of a train with its own locomotive at its stop (see `TrainShunting`), done the way a shunting locomotive takes
 ---the cars (see `ShuntingTask`). The locomotive is at the front of its train, and it is there again once the action has been done:
@@ -35,7 +35,10 @@ local Message = require("lua.core.Message")
 ---  tracks it changes its direction on, and pushes them to the end of the train away from where it has been. It stays there, at the other end
 ---  of the train: if the train does not leave that way, its dispatcher has it run around the train then (see `DispatcherTrain:changeCabIfNeeded()`).
 ---  Where it could not run around the train back now, e.g. at a station without a third track, the whole train backs onto the track of the cars
----  instead (see `backing`), through the end it leaves that track through, so that they are at its rear end, and goes on from there.
+---  instead (see `backing`), through the end it leaves that track through, so that they are at its rear end, and goes on from there;
+---- picking up on the track the train starts from (see `backs`): the whole train backs onto that track, and departs from there. It comes through
+---  the end it does not leave through, so that the cars are next to the locomotive once it has been run around the train by its dispatcher,
+---  or, if they have to be at its rear end, through the end it leaves through.
 ---The last move comes to the front of the train (see `frontArrival`), and its driver is told to couple to the cars standing there, change
 ---the direction away from them and wait as a train (`Shunt -3 -<couplers>`), as after a run-around (see `RunAround`). With the cars picked up
 ---brought to the front, the driver is told instead to couple and go on (`Shunt -1 <couplers>`), pushing the whole train on into its track
@@ -103,6 +106,9 @@ function OwnShuntingTask:new(schematic, trackID, timetableID, action, couplers)
 	self.runAround = action.runAround == true
 	---Whether the whole train backs onto the track of the cars, see `:planBacking()`.
 	self.backing = false
+	---Whether it does so as its timetable starts from that track, and whether the cars have to be at its rear end then, see `:planBacks()`.
+	self.backs = action.backs == true
+	self.backsToRear = action.place == "rear"
 	---The track of the cars the locomotive without cars brings the ones picked up to, coming through the end the train leaves it
 	---through (see `through`), if it does, see `OwnShuntingTask`.
 	---@type string?
@@ -240,6 +246,9 @@ function OwnShuntingTask:plan()
 	if not self.drop and not self.onto and self.locomotiveCount and self.consistCount == self.locomotiveCount then
 		return self:planAlone()
 	end
+	if self.backs then
+		return self:planBacks()
+	end
 	if self.atRear then
 		return self:planAtRear()
 	end
@@ -329,7 +338,8 @@ function OwnShuntingTask:planAtRear()
 	if not problem and self:planPickup(starts) then
 		return true
 	end
-	if self.runAround and self:planBacking(starts) then
+	local through = self.through
+	if self.runAround and through and self:planBacking(starts, function(step) return self:arrivesThrough(step, through) end) then
 		return true
 	end
 	return false, problem or self.lengthProblem or Message("trainShunting.noWayRear", {from = self.from, track = self.to})
@@ -365,20 +375,53 @@ function OwnShuntingTask:findRearProblem()
 	return nil
 end
 
----Plans the moves of the whole train backing onto the track of the cars (see `backing`), so that they are at its rear end: ahead to a free track
----it changes its direction on, and from there to the cars, through the end the train leaves their track through (see `through`). The train has
----to fit on both tracks (see `ShuntingTask:fitsTrack()`). Returns whether they have been planned.
+---Plans the moves of the whole train backing onto the track of the cars on which its timetable starts (see `backs`), through the end which puts them
+---where they have to be. Through the end the train does not leave through, the locomotive has to be run around it there after that, which must
+---be possible with the tracks free (see `RunAround.findMoves()`): the dispatcher waits for them. With the leaving end not known, either will do.
+---Returns `false` and why if it cannot be done now.
+---@private
+---@return boolean?, Message?
+function OwnShuntingTask:planBacks()
+	local starts = self:getStarts()
+	if not starts then
+		return nil, Message("shunting.directionUnknown")
+	end
+	local through = self.through
+	if through and not self.backsToRear then
+		local front = self.schematic.index:getBoundary(through, self.from)
+		local head = front and {track = self.from, from = through, tile = front.tile, dir = front.dir}
+		if not head then
+			return false, Message("runAround.directionUnknown")
+		end
+		local moves, problem = RunAround.findMoves(self.schematic, self:isElectrified(), self.from, head, true)
+		if not moves then
+			return false, problem
+		end
+	end
+	local function accepts(step)
+		return not through or self:arrivesThrough(step, through) == self.backsToRear
+	end
+	if self:planBacking(starts, accepts) then
+		return true
+	end
+	return false, Message("trainShunting.noWayBacks", {from = self.from})
+end
+
+---Plans the moves of the whole train backing onto the track of the cars (see `backing`): ahead to a free track it changes its direction on,
+---and from there to the cars, through the end wanted, e.g. the one the train leaves their track through (see `through`), so that they are at its
+---rear end. The train has to fit on both tracks (see `ShuntingTask:fitsTrack()`). Returns whether they have been planned.
 ---@private
 ---@param starts ShuntingStart[] The semaphores the train may start from.
+---@param accepts fun(step: ShuntingStep): boolean Returns whether the given step to the cars comes through the end wanted.
 ---@return boolean
-function OwnShuntingTask:planBacking(starts)
-	if not self.through or not self:fitsTrack(self.from) then
+function OwnShuntingTask:planBacking(starts, accepts)
+	if not self:fitsTrack(self.from) then
 		return false
 	end
 	for i, start in ipairs(starts) do
 		if start.ahead then
 			for j, reversal in ipairs(self:findReversals(start.tile, false, self.trackID, self.from, "fetch")) do
-				if self:fitsTrack(reversal.via) and self:arrivesThrough(reversal.steps[#reversal.steps], self.through) then
+				if self:fitsTrack(reversal.via) and accepts(reversal.steps[#reversal.steps]) then
 					self.steps, self.fetchVia, self.alone, self.backing = reversal.steps, reversal.via, true, true
 					return true
 				end
@@ -462,7 +505,7 @@ function OwnShuntingTask:updatePlanning()
 	if self.atRear and not self.alone then
 		self:say(Message("trainShunting.toRear", {from = self.from, track = self.to}), NotificationColor.GREEN)
 	elseif self.backing then
-		self:say(Message("trainShunting.backing", {from = self.from, via = self.fetchVia}), NotificationColor.GREEN)
+		self:say(Message(self.backs and "trainShunting.backs" or "trainShunting.backing", {from = self.from, via = self.fetchVia}), NotificationColor.GREEN)
 		-- Standing at the W4 of the station, the driver looks at the shunting signals from now on, waiting for one.
 		if self:sendCommand(nil, "Shunt", -2, 0) then
 			self.routeAllowedAt = _Ticks + ShuntingJob.ROUTE_DELAY

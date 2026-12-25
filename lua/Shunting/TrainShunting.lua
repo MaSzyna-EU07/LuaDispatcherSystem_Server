@@ -17,6 +17,9 @@ local Class = require("lua.core.class")
 ---told to shunt while standing at the W4 of the station, the driver no longer looks at it until they drive as a train again, e.g. at the signal
 ---of the departure (MaSzyna `TController`, `shuntAtStop`). Once they have been done, the train gets a new plan.
 ---
+---Cars waiting on the track the timetable starts from, while the train stands on another one, are not brought to it: the whole train backs to them,
+---and departs from there (`backs`, see `OwnShuntingTask`). If it has not been able to for `BACKING_LIMIT`, they are taken as from any other track.
+---
 ---An action which cannot start, e.g. as there is no way for it, or its tracks are held for another move, is tried again every `RETRY` seconds;
 ---the client is told why only the first time. If it stops after the locomotive has been uncoupled from its train, the train is not as it has
 ---been: the dispatcher finishes the shunting by hand, and skips it (see `:skip()`), which may be done at any time.
@@ -30,6 +33,8 @@ TrainShunting.START_DELAY = 90
 local STAND_TIME = 10
 ---How often an action which has not started is tried again, in seconds.
 TrainShunting.RETRY = 30
+---How many seconds a train tries to back to the cars waiting on the track it starts from, before they are brought to it instead.
+TrainShunting.BACKING_LIMIT = 10 * 60
 
 ---Returns the actions of the shunting at the given station of the given timetable, or `nil` if there are none: the ones of the station,
 ---then the one leaving the groups of cars which go on to another timetable from there (`split`, see `Circulations:getSplitOnTheWay()`),
@@ -122,6 +127,9 @@ function TrainShunting:new(timetable, stationIndex, trackID)
 	self.retryAt = 0
 	---Whether the client has been told why an action has not started.
 	self.told = false
+	---Since when the train has tried to back to the cars waiting on the track it starts from, as `_Ticks`, see `:startAction()`.
+	---@type integer?
+	self.backsSince = nil
 	---Whether an action has started, so that the train needs a new plan once the shunting has finished.
 	self.started = false
 	---Whether the shunting has been skipped by the dispatcher.
@@ -243,6 +251,11 @@ function TrainShunting:startAction()
 		end
 		action.pickup, action.onto, action.chained = cars, nil, nil
 		self:chainJoin(action)
+		action.backs = nil
+		if self.stationIndex == 1 and not action.onto and cars ~= self.trackID and cars == _Obj.circulations:getStartTrack(join.train) then
+			self.backsSince = self.backsSince or _Ticks
+			action.backs = _Ticks < self.backsSince + TrainShunting.BACKING_LIMIT
+		end
 	end
 	-- One of them, see `TimetableFile.checkShuntingAction()`.
 	local other = assert(action.drop and action.to or action.pickup)
@@ -287,12 +300,13 @@ end
 ---is at now: at the other one than the locomotive (`atRear`), and whether the locomotive has to be run around the train after that (`runAround`),
 ---as the train leaves its track through the end the locomotive is at (see `:findLeavingEnd()`; if it cannot be told, it is taken to be that end).
 ---A train changing its direction here leaves through the other one, so the cars which have to be at its rear end come next to the locomotive.
+---A train backing to the cars on the track it starts from (`backs`) comes to them from the right end instead, see `OwnShuntingTask:planBacks()`.
 ---@private
 ---@param action TrainShuntingAction The action.
 ---@param schematic Schematic The schematic.
 function TrainShunting:findPlace(action, schematic)
 	action.atRear, action.runAround = nil, nil
-	if not action.place then
+	if not action.place or action.backs then
 		return
 	end
 	local head = _Obj.trainTracker:getHead(self.timetableID)

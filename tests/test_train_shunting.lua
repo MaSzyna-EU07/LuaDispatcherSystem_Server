@@ -21,6 +21,7 @@ _Com = setmetatable({notify = function(_, text, color) table.insert(notification
 function _CreateLoopEvent() end
 function _CreateCallback() end
 local Objects = require("lua.Objects")
+local TrainShunting = require("lua.Shunting.TrainShunting")
 _MapIndex = require("lua.core.MapIndex")()
 
 -- The station of `test_run_around.lua`: the platform track T1 between the switches W1 and W2, the track T2 next to it, and the stubs TA
@@ -807,6 +808,70 @@ T.test("where the locomotive cannot be run around the train, the whole train bac
 	assert(_Obj.trainShuntings.TME1 == nil and shunting.trackID == "T3", "it stands on T3 now: " .. shunting.trackID)
 	assert(_Obj.circulations:getWaitingCars("TME1", "Station") == nil, "taken")
 	assert(holdOf("T3") == "-" and holdOf("TX") == "-" and holdOf("T1") == "-", holdOf("T3") .. ", " .. holdOf("TX") .. ", " .. holdOf("T1"))
+	restore()
+end)
+
+---Has TME1, on T1 as `setUpPlace()` puts it, start its timetable at the station, from the track T3, where car3 waits.
+local function startFromT3(place, leavingEnd)
+	local restore = setUpPlace(true, place, leavingEnd)
+	local data = {start = "10:45", category = "TME", stations = {{name = "Station", track = "3"}, {name = "Start", travelTime = 10}}}
+	_Obj.circulations.timetables = {TME1 = data}
+	timetable = _Obj:addTimetable("TME1", data, "10:45") --[[@as ServerTimetable]]
+	timetable.currentStation = 1
+	-- Forgotten with the timetable before.
+	_Obj.trainTracker:setHead("TME1", track("T1"), "TW1")
+	wait(1)
+	_CurrentTime = Time.hms(10, 15, 0)
+	return restore
+end
+
+T.test("a train backs as a whole to the group waiting on the track its timetable starts from, and its locomotive runs around it there", function()
+	local restore = startFromT3(nil, "TW1")
+	wait(12)
+	local shunting = assert(_Obj:getTrainShunting("TME1"), notifications[#notifications])
+	local task = assert(shunting.task, notifications[#notifications])
+	-- Through the east end, as it leaves through the west one: car3 is next to the locomotive after the run-around.
+	assert(task.backing and describeSteps(task) == "S_1E>TX S_X>T3<", describeSteps(task))
+	assert(table.concat(notifications, "|"):find("the whole train goes to TX and backs from there to the cars on T3, from which it will depart", 1, true), notifications[#notifications])
+	assert(commands[1] == "Shunt -2 0" and #commands == 1, "nothing is uncoupled: " .. table.concat(commands, ","))
+	assert(untilRoute("S_1E"), "move 1: the train to TX")
+	for i, car in ipairs({car1, car2}) do
+		track("T1"):removeVehicle(car)
+		enter("TX", car)
+	end
+	go(task.steps[1].move, "TW2")
+	free("T1")
+	commands = {}
+	assert(untilRoute("S_X"), "move 2: back to the cars")
+	assert(commands[#commands] == "Shunt -1 3", "coupled, and pushed on into the track: " .. table.concat(commands, ","))
+	go(task.steps[2].move, "TW2")
+	free("TX")
+	consist = {loco, car1, car2, car3}
+	commands = {}
+	wait(40)
+	assert(commands[1] == "Change_direction 0 0" and commands[2] == "Shunt -3 0", table.concat(commands, ","))
+	assert(_Obj.trainShuntings.TME1 == nil and shunting.trackID == "T3" and _Obj.circulations:getWaitingCars("TME1", "Station") == nil, "done, on T3")
+	-- The locomotive stands at the east end, facing it.
+	_Obj.trainTracker:setHead("TME1", track("T3"), "TW1")
+	assert(_Obj:startRunAround(track("T3")), notifications[#notifications])
+	restore()
+end)
+
+T.test("a train backing to the group on the track it starts from comes from the end which puts it right, and otherwise has it brought to it after a while", function()
+	-- At the rear end of the train: through the end it leaves through, with no run-around.
+	local restore = startFromT3("rear", "TW2")
+	wait(12)
+	local task = assert(assert(_Obj:getTrainShunting("TME1")).task, notifications[#notifications])
+	assert(task.backing and describeSteps(task) == "S_1E>TX S_X>T3<", describeSteps(task))
+	restore()
+	-- The locomotive at the east end cannot take the train to the west one: the group is taken from T3 to the train after `BACKING_LIMIT`.
+	restore = startFromT3("rear", "TW1")
+	wait(12)
+	local shunting = assert(_Obj:getTrainShunting("TME1"))
+	assert(shunting.state == "retry" and #commands == 0 and notifications[#notifications]:find("cannot back to the cars on T3 now", 1, true), notifications[#notifications])
+	wait(TrainShunting.BACKING_LIMIT + TrainShunting.RETRY)
+	task = assert(shunting.task, notifications[#notifications])
+	assert(not task.backs and task.steps[#task.steps].move.target == "T1", describeSteps(task))
 	restore()
 end)
 

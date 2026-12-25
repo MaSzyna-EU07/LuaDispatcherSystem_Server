@@ -678,6 +678,23 @@ T.test("a parking track without a way back takes only a train which has finished
 	assert(during == nil and final and final.parkingTrack == "TX")
 end)
 
+T.test("a train is not parked before the timetable starting from the track where a group of cars is to wait for it, unless it stands there itself", function()
+	setUp()
+	local function stations(from, to, track) return {start = "10:00", stations = {{name = from}, {name = to, track = track}}} end
+	local next = {start = "11:30", stations = {{name = "Station", track = "2"}, {name = "Start", travelTime = 10}}}
+	_Obj.circulations:setData({timetables = {TME1 = stations("Start", "Station", "1"), TME2 = next, TME5 = stations("Start", "Station", "2")}, circulations = {
+		{id = "L", part = "locomotive", start = {track = "TA"}, timetables = {"TME1", "TME2"}}, {id = "C", part = "cars", start = {track = "TA"}, timetables = {"TME1", "TME2"}},
+		{id = "G", part = "cars", start = {track = "TX"}, timetables = {"TME5", "TME2"}}}})
+	local circulations, returns = _Obj.circulations, ReturnTimetables()
+	assert(circulations:getStartTrackWithCars("TME2") == "T2" and circulations:getStartTrackWithCars("TME1") == nil, tostring(circulations:getStartTrackWithCars("TME2")))
+	local timetable = _Obj:assertGetTimetable("TME1") --[[@as ServerTimetable]]
+	local given = {number = "TME2", circulation = "L", start = Time.hm(11, 30)}
+	assert(returns:planParking(timetable, given, track("T1"), false) == nil, "it backs to T2")
+	-- The group is to wait elsewhere.
+	circulations.timetables.TME5.stations[2].track = "1"
+	assert(circulations:getStartTrackWithCars("TME2") == nil and returns:planParking(timetable, given, track("T1"), false), "parked")
+end)
+
 T.test("a train of a circulation which has not finished it is not parked at its end", function()
 	setUp()
 	_Obj.circulations:setData({timetables = {}, circulations = {{id = "C1", start = {track = "T1"}, timetables = {"TME1", "TME2"}}}})

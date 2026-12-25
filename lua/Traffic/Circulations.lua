@@ -464,6 +464,41 @@ function Circulations:getJoin(timetableID, index)
 	return station, origins, places
 end
 
+---Returns the track the given timetable starts from at its first station, or `nil` if it gives none, or the map does not have it.
+---@param timetableID string The number of the timetable.
+---@return string?
+function Circulations:getStartTrack(timetableID)
+	local data = self.timetables[timetableID]
+	local first = data and data.stations[1]
+	local schematic = first and first.track and _MapIndex:getSchematicForStation(first.name)
+	local tile = schematic and schematic.index:getStationTile(first.name, tostring(first.track))
+	return tile and tile.trackID or nil
+end
+
+---Returns the track the given timetable starts from (see `:getStartTrack()`) if a group of cars joining its train there (see `:getJoin()`) is to wait
+---on it: the timetable of the group before ends there, or the group starts there. The train, standing on another track, backs to the group then
+---(see `TrainShunting`), so it is not parked before. Returns `nil` otherwise.
+---@param timetableID string The number of the timetable.
+---@return string?
+function Circulations:getStartTrackWithCars(timetableID)
+	local place = self.byTimetable[timetableID]
+	local track = self:getStartTrack(timetableID)
+	if not place or not track or TimetableFile.getPart(place.circulation) ~= "locomotive" then
+		return nil
+	end
+	local first = self.timetables[timetableID].stations[1]
+	local joins = TimetableFile.findStartJoins(self.timetables, timetableID, TimetableFile.getOrigin(place.circulation, place.index), self:getGroups(timetableID),
+		place.circulation.timetables[place.index + 1])
+	for i, group in ipairs(joins) do
+		local previous = group.previous and self.timetables[group.previous]
+		local last = previous and previous.stations[#previous.stations]
+		if last and last.name == first.name and tostring(last.track) == tostring(first.track) or not previous and group.circulation.start.track == track then
+			return track
+		end
+	end
+	return nil
+end
+
 ---Returns where the cars the locomotive of the given timetable comes to alone at its first station come from (see `TimetableFile.findStartJoins()`),
 ---or `nil` if it brings some itself, or has no circulation.
 ---@private
