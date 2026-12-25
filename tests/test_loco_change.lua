@@ -690,4 +690,237 @@ T.test("a train to be split whose driver is not found is tried again, and the cl
 	uncoupleAll()
 end)
 
+-- Parking the cars: TA, west of T1, is a parking track, and the locomotive track is TX.
+
+---Sets the station up with the parking track TA, with the train A on T1 whose cars of C1 go on as B at the given time. The end of the scenery
+---towards Start is east of TX, or west of TA, if told so.
+local function setUpParking(start, west)
+	local east, end1 = tiles["15,2"], tiles["1,2"]
+	if west then
+		tiles["1,2"] = {id = "arrow7", trackID = "TA", warpID = "W", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	else
+		tiles["15,2"] = {id = "arrow3", trackID = "TX", warpID = "E", sceneryEnd = true, sceneryEndStations = {"Start"}, sceneryEndOut = true}
+	end
+	setUp()
+	tiles["15,2"], tiles["1,2"] = east, end1
+	local info = _Obj:assertGetSchematic("ST").index:getTrack("TA")
+	info.loco, info.parking = false, true
+	local data = fileData()
+	data.timetables.B.start = start or "11:30"
+	_Obj.circulations:setData(data)
+	return data
+end
+
+---The locomotive with its cars goes from the first track to the last one of the given ones.
+local function go(...)
+	local ids = {...}
+	for i = 2, #ids do
+		enter(ids[i], loco)
+		free(ids[i - 1])
+	end
+end
+
+T.test("cars with a long layover are taken to a parking track their locomotive can leave, and left there", function()
+	setUpParking()
+	local exchange = assert(_Obj.circulations:getExchange("A"))
+	assert(exchange.cars.parking == TimetableFile.PARKING_DEFAULT and exchange.cars.start == Time.hm(11, 30))
+	assert(_Obj.returnTimetables:parksCars("A", track("T1"), exchange))
+	assert(_Obj:startLocoChange(track("T1"), loco, "A", exchange, true))
+	local change = assert(_Obj.locoChanges.loco)
+	assert(change.state == "parking" and _Obj:getTrackHold("TA") and _Obj:getTrackHold("TX"), change.state)
+	assert(table.concat(commands, ",") == "loco:timetable loco 0.01,loco:Shunt -2 0", table.concat(commands, ","))
+	commands = {}
+	-- Pushed back to TA, so that the locomotive is not closed in behind the cars.
+	wait(LocoChange.UNCOUPLE_DELAY - 1)
+	assert(#commands == 0, table.concat(commands, ","))
+	assert(waitForSignal("S_1W", 300), "the move to TA")
+	assert(table.concat(commands, ",") == "loco:Change_direction 0 0", table.concat(commands, ","))
+	commands = {}
+	go("T1", "TW1", "TA")
+	wait(1)
+	assert(change.state == "uncoupling" and change.trackID == "TA" and not _Obj:getTrackHold("TA"), change.state)
+	assert(_Obj.circulations:getWaitingCars("B") == nil, "not before the locomotive has left")
+	wait(ShuntingJob.STOP_DELAY)
+	assert(table.concat(commands, ",") == "loco:Shunt 0 0", table.concat(commands, ","))
+	-- It faces the cars it has pushed: it stands, and changes its direction.
+	commands = {}
+	assert(waitForSignal("S_A", 300), "the move to the locomotive track")
+	assert(table.concat(commands, ",") == "loco:ShuntVelocity 0 0,loco:Change_direction 0 0", table.concat(commands, ","))
+	enter("TA", car1)
+	go("TA", "TW1", "T1", "TW2", "TX")
+	enter("TA", car1)
+	wait(1)
+	assert(_Obj.circulations:getWaitingCars("B") == "TA" and _Obj.circulations:getCarsParkedFrom("TA") == "T1", tostring(_Obj.circulations:getWaitingCars("B")))
+end)
+
+T.test("cars which cannot be pushed to the parking track straight go there through a track they change their direction on", function()
+	setUpParking()
+	rawset(_Obj:assertGetSemaphore("S_1W"), "canShowProceed", function() return false end)
+	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A")), true))
+	local change = assert(_Obj.locoChanges.loco)
+	assert(change.state == "parking", change.state)
+	commands = {}
+	-- Pulled to TX, and pushed from there to TA, past T1.
+	assert(waitForSignal("S_1E", 60), "the move to TX")
+	assert(#commands == 0, table.concat(commands, ","))
+	go("T1", "TW2", "TX")
+	wait(1)
+	assert(table.concat(commands, ",") == "loco:Change_direction 0 0", table.concat(commands, ","))
+	assert(waitForSignal("S_X", 300), "the move to TA")
+	go("TX", "TW2", "T1", "TW1", "TA")
+	wait(1)
+	assert(change.state == "uncoupling" and change.trackID == "TA" and change.outPlan.start == "S_A", change.state)
+end)
+
+T.test("cars are left at the platform where the locomotive would be closed in behind them on the parking track", function()
+	setUpParking()
+	-- TX is a dead end the locomotive would pull them into, and TA is the locomotive track.
+	local index = _Obj:assertGetSchematic("ST").index
+	index:getTrack("TA").loco, index:getTrack("TA").parking = true, false
+	index:getTrack("TX").loco, index:getTrack("TX").parking = false, true
+	local change = assert(_Obj:createLocoChange(track("T1"), loco, "L1", nil, nil))
+	assert(change:findCarParking("A", false, false, nil) == nil)
+	-- Another carrier than the one of the parking track.
+	setUpParking()
+	index = _Obj:assertGetSchematic("ST").index
+	index:getTrack("TA").carrier = "PKPC"
+	change = assert(_Obj:createLocoChange(track("T1"), loco, "L1", nil, nil))
+	assert(change:findCarParking("A", false, false, "KM") == nil)
+	local plan, outPlan = change:findCarParking("A", false, false, "PKPC")
+	assert(plan and outPlan and plan.parkingTrack == "TA" and plan.start == "S_1W" and plan.changeDirection and outPlan.start == "S_A" and outPlan.target == "TX")
+	-- Left at the platform then, as without the parking.
+	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A")), true))
+	assert(_Obj.locoChanges.loco.state == "uncoupling" and _Obj:getTrackHold("TA") == nil, _Obj.locoChanges.loco.state)
+end)
+
+T.test("cars whose way to the parking track stays taken are left at the platform", function()
+	setUpParking()
+	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A")), true))
+	local change = assert(_Obj.locoChanges.loco)
+	-- Neither the way to TA nor the one to TX is free: it goes on waiting.
+	enter("TW1", car2)
+	enter("TW2", car2)
+	wait(LocoChange.UNCOUPLE_DELAY + LocoChange.PARK_LIMIT + 5)
+	assert(change.state == "parking" and _Obj:getTrackHold("TA") and _Obj:getTrackHold("TX"), change.state)
+	-- Free for the locomotive alone.
+	free("TW2")
+	wait(LocoChange.PARK_LIMIT - 10)
+	assert(change.state == "parking", change.state)
+	commands = {}
+	wait(10)
+	assert(change.state == "uncoupling" and change.trackID == "T1" and change.outPlan.start == "S_1E" and not _Obj:getTrackHold("TA"), change.state)
+	assert(notifications[#notifications]:find("the cars stay on T1", 1, true), notifications[#notifications])
+	assert(waitForSignal("S_1E", 300), "the move to TX")
+	assert(table.concat(commands, ","):find("loco:Shunt 0 0,loco:ShuntVelocity 0 0", 1, true), table.concat(commands, ","))
+	go("T1", "TW2", "TX")
+	enter("T1", car1)
+	wait(1)
+	assert(_Obj.circulations:getWaitingCars("B") == "T1" and _Obj.circulations:getCarsParkedFrom("T1") == nil)
+end)
+
+T.test("the cars are parked only if they, and the locomotive, have the time, and nobody else is to take them", function()
+	local returns
+	local function parks(change, start)
+		local data = setUpParking(start)
+		if change then
+			change(data)
+			_Obj.circulations:setData(data)
+		end
+		returns = _Obj.returnTimetables
+		return returns:parksCars("A", track("T1"), assert(_Obj.circulations:getExchange("A")))
+	end
+	assert(parks())
+	-- It is 10:00.
+	assert(parks(nil, "11:00") and not parks(nil, "10:59"), "their layover too short for the moves")
+	assert(not parks(function(data) data.circulations[3].parking = 0 end), "never parked")
+	assert(not parks(function(data) data.circulations[3].parking = 91 end) and parks(function(data) data.circulations[3].parking = 90 end))
+	assert(not parks(function(data) data.timetables.X.start = "10:44" end), "the locomotive leaves too soon")
+	-- The end of their circulation: parked for good.
+	assert(parks(function(data) data.circulations[3].timetables = {"A"} end))
+	assert(not parks(function(data) data.circulations[3].timetables, data.circulations[3].parking = {"A"}, 0 end))
+	-- A shunting program takes them after the arrival.
+	assert(parks())
+	_Obj.circulations.shuntingPrograms = {{takesCarsOf = function(_, id) return id == "A" end}}
+	assert(not returns:parksCars("A", track("T1"), assert(_Obj.circulations:getExchange("A"))))
+	-- Standing on a parking track already.
+	assert(parks())
+	_Obj:assertGetSchematic("ST").index:getTrack("T1").parking = true
+	assert(not returns:parksCars("A", track("T1"), assert(_Obj.circulations:getExchange("A"))))
+end)
+
+---Has the locomotive L2 on TX wait for the cars of B parked on TA. Returns its job.
+local function waitForParked(data)
+	track("T1"):removeVehicle(loco)
+	free("T1")
+	for i, vehicle in ipairs({car1, car2}) do
+		track("T1"):removeVehicle(vehicle)
+	end
+	enter("TA", car1)
+	_Obj.circulations:setCarsWaiting("B", "TA", "timetable A", "T1")
+	loco2.timetable = "loco2"
+	enter("TW2", loco2)
+	enter("TX", loco2)
+	free("TW2")
+	local next = {number = "B", data = data.timetables.B, start = Time.hm(11, 30), cars = true}
+	assert(_Obj:startLocoWaiting(track("TX"), loco2, "L2", next, nil))
+	commands = {}
+	return assert(_Obj.locoChanges.loco2)
+end
+
+T.test("the locomotive comes earlier to parked cars, and takes them to the platform as a train parked whole", function()
+	local change = waitForParked(setUpParking())
+	-- Leaving to the east, it leads the train at the platform: no run-around.
+	_CurrentTime = change.comeAt - LocoChange.PARKED_LEAD_RUN_AROUND * 60
+	wait(LocoChange.RETRY_DELAY + 1)
+	_CurrentTime = change.comeAt - (LocoChange.PARKED_LEAD * 60 + 1)
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "waiting" and #commands == 0, change.state)
+	_CurrentTime = change.comeAt - LocoChange.PARKED_LEAD * 60
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "coming" and change.carsTrack == "TA", change.state .. " " .. tostring(notifications[#notifications]))
+	-- An end it would have to run around the cars from is taken only once it is late.
+	change.ends = {key = "TA T1", list = {{through = "a", runAround = false}, {through = "b", runAround = true}}}
+	assert(#change:getEnds("TA", "T1", change.next, true) == 1 and #change:getEnds("TA", "T1", change.next, false) == 2)
+	assert(waitForSignal("S_X", 300), "the move to the cars")
+	for i, id in ipairs({"TW2", "T1", "TW1", "TA"}) do
+		enter(id, loco2)
+	end
+	for i, id in ipairs({"TX", "TW2", "T1", "TW1"}) do
+		free(id)
+	end
+	commands = {}
+	wait(ShuntingJob.CAB_CHANGE_DELAY + 3)
+	assert(table.concat(commands, ",") == "loco2:timetable B 0.01,loco2:Shunt -2 0", table.concat(commands, ","))
+	local parking = assert(_Obj:getParking("B"))
+	assert(parking.trackID == "T1" and parking.plan.parkingTrack == "TA" and parking.departure == Time.hm(11, 30), parking.trackID)
+	assert(_Obj.circulations:getWaitingCars("B") == nil and _Obj.circulations:getCarsParkedFrom("TA") == nil)
+end)
+
+T.test("the locomotive comes earlier still to parked cars it will have to run around at the platform", function()
+	local data = setUpParking(nil, true)
+	local change = waitForParked(data)
+	local ends = LocoChange.findEnds(_Obj:assertGetSchematic("ST"), false, "TA", "T1", change.next, nil)
+	assert(#ends == 1 and ends[1].through == "TW1" and ends[1].runAround, "it pulls the cars to T1, leaving to the west")
+	_CurrentTime = change.comeAt - (LocoChange.PARKED_LEAD_RUN_AROUND * 60 + 1)
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "waiting", change.state)
+	_CurrentTime = change.comeAt - LocoChange.PARKED_LEAD_RUN_AROUND * 60
+	wait(1)
+	assert(change.state == "coming", change.state)
+end)
+
+T.test("parked cars go to the track their next timetable gives, or back where they have been parked from", function()
+	local data = setUpParking()
+	local change = waitForParked(data)
+	assert(change:findPlatformOfCars("TA", change.next) == "T1")
+	data.timetables.B.stations[1].track = nil
+	assert(change:findPlatformOfCars("TA", change.next) == "T1")
+	-- TA as a track of the station too, e.g. a freight track: cars parked there go back, and others depart from there.
+	_Obj:assertGetSchematic("ST").index:getTrack("TA").stationID = "Station"
+	assert(change:findPlatformOfCars("TA", change.next) == "T1")
+	_Obj.circulations:setCarsWaiting("B", "TA", "timetable A")
+	assert(change:findPlatformOfCars("TA", change.next) == nil)
+	assert(change:findPlatformOfCars("T1", change.next) == nil, "not on a parking track")
+end)
+
 T.finish()

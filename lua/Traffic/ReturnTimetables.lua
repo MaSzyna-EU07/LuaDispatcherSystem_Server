@@ -42,6 +42,8 @@ local ReturnTimetables = Class:derive("ReturnTimetables")
 ReturnTimetables.ISSUE_DELAY = ISSUE_DELAY
 ReturnTimetables.PARKING_RETRY = PARKING_RETRY
 ReturnTimetables.SPLIT_TIMEOUT = SPLIT_TIMEOUT
+---How many minutes the locomotive must have before its own next timetable to park the cars it leaves.
+ReturnTimetables.LOCO_LAYOVER = 45
 
 ---Creates the register, with no timetable finished yet.
 function ReturnTimetables:new()
@@ -323,6 +325,36 @@ function ReturnTimetables:tellNotYet(timetable, message)
 	end
 end
 
+---Returns whether the cars the locomotive of the given finished train leaves on the given track are to be parked by it on a parking track first
+---(see `LocoChange`): their layover is long enough for their circulations (see `Circulations:getCarsLeft()`) and for the moves there and back
+---(see `TimetableFile.CARS_PARKING_MIN`), or they have no next timetable; the locomotive has the time for it before its own next one (see `LOCO_LAYOVER`); they do not
+---stand on a parking track already, no shunting program takes them, and their next locomotive comes to them alone.
+---@private
+---@param timetableID string The finished timetable.
+---@param track Track The track the train stands on.
+---@param exchange CirculationExchange How the train is split, see `Circulations:getExchange()`.
+---@return boolean
+function ReturnTimetables:parksCars(timetableID, track, exchange)
+	local cars, next, circulations = exchange.cars, exchange.next, _Obj.circulations
+	local schematic = _MapIndex:getShuntingSchematicForTrack(track.id)
+	local trackInfo = schematic and schematic.index:getTrack(track.id)
+	if not cars or cars.parking <= 0 or not trackInfo or trackInfo.parking or not _CurrentTime then
+		return false
+	end
+	local now = _CurrentTime:getInt()
+	if next and next.start:getInt() - now < ReturnTimetables.LOCO_LAYOVER * 60 then
+		return false
+	end
+	if circulations:hasArrivalTask(timetableID) then
+		return false
+	end
+	if not exchange.carsNext then
+		return true
+	end
+	return cars.start ~= nil and cars.start:getInt() - now >= math.max(cars.parking, TimetableFile.CARS_PARKING_MIN) * 60
+		and circulations:comesAloneTo(exchange.carsNext, timetableID)
+end
+
 ---Starts changing the locomotive of the train of the given finished timetable, see `Objects:startLocoChange()`. Returns whether it has started:
 ---if it has not, e.g. as no locomotive track can take the locomotive now, it is tried again later, and the client is told once.
 ---@private
@@ -339,7 +371,7 @@ function ReturnTimetables:changeLocomotive(timetable, exchange)
 	elseif not driver then
 		problem = Message("return.noDriver")
 	else
-		started, problem = _Obj:startLocoChange(track, driver, id, exchange)
+		started, problem = _Obj:startLocoChange(track, driver, id, exchange, self:parksCars(id, track, exchange))
 	end
 	if not started then
 		self:tellNotYet(timetable, Message("locoChange.notStarted", {train = id, problem = problem or Message("return.noDriver")}))

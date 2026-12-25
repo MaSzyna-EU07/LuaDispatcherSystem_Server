@@ -114,8 +114,10 @@ end
 ---@param carrier string? The carrier of the train.
 ---@param except table<string, true>? The parking tracks not to be taken.
 ---@param final boolean? Whether the train has finished its circulation, so that it does not come back.
+---@param accept (fun(parkingTrack: string, arrival: TrainHead, leads: boolean): boolean)? Tells whether the train can be parked on the given
+---track, arriving there as given, the end leading it being its front as it stands now (`leads`), or its rear; any one is taken without it.
 ---@return ParkingPlan?
-function Parking.findPlan(schematic, trackID, timetableID, carrier, except, final)
+function Parking.findPlan(schematic, trackID, timetableID, carrier, except, final, accept)
 	local head = _Obj.trainTracker:getHead(timetableID)
 	if not head or head.track ~= trackID or not head.tile or not schematic:getPathTarget(trackID, PathMode.SHUNT) then
 		return nil
@@ -136,7 +138,8 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except, fina
 		for j, start in ipairs(starts) do
 			local path = ShuntingJob.findPath(electrified, start.tile, target)
 			local arrival = path and ShuntingJob.getArrival(path, parkingTrack)
-			if arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length)) then
+			if arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length))
+				and (not accept or accept(parkingTrack, arrival, start.ahead)) then
 				return {parkingTrack = parkingTrack, start = start.tile.semaphoreID, changeDirection = not start.ahead}
 			end
 		end
@@ -149,7 +152,9 @@ function Parking.findPlan(schematic, trackID, timetableID, carrier, except, fina
 			if turnStart then
 				_, arrival = ShuntingJob.findMove(schematic, electrified, turnStart, parkingTrack, true)
 			end
-			if turn and arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length)) then
+			-- Having changed its direction, the other end leads.
+			if turn and arrival and (final or Parking.canComeBack(schematic, electrified, parkingTrack, arrival, trackID, timetableID, length))
+				and (not accept or accept(parkingTrack, arrival, not start.ahead)) then
 				return {parkingTrack = parkingTrack, start = start.tile.semaphoreID, changeDirection = not start.ahead, turn = turn}
 			end
 		end

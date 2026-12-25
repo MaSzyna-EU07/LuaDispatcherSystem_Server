@@ -724,14 +724,15 @@ end
 ---@param driver TDynamicObject* The vehicle with the driver of the train.
 ---@param previousID string The finished timetable.
 ---@param exchange CirculationExchange How the train is split, see `Circulations:getExchange()`.
+---@param parksCars boolean? Whether the locomotive takes the cars to a parking track first, if it can.
 ---@return boolean, Message?
-function Objects:startLocoChange(track, driver, previousID, exchange)
+function Objects:startLocoChange(track, driver, previousID, exchange, parksCars)
 	local change, problem = self:createLocoChange(track, driver, exchange.circulation, exchange.next, exchange.carrier)
 	if not change then
 		return false, problem
 	end
 	local started
-	started, problem = change:startFromTrain(previousID, exchange.carsNext, exchange.alone == true)
+	started, problem = change:startFromTrain(previousID, exchange.carsNext, exchange.alone == true, parksCars and exchange.cars or nil)
 	if started then
 		self.locoChanges[change.timetableID] = change
 	end

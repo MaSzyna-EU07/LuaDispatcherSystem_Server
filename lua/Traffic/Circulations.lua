@@ -46,7 +46,10 @@ local START_WAIT_LIMIT = 2 * 60
 ---@alias Circulation {id: string, start: CirculationStart, timetables: string[], parking: number?, carrier: string?, part: string?, vehicles: string[]?}
 ---@alias CirculationTimes {start: Time, arrival: Time, departure: Time?}[]
 ---How the train of a timetable is split once it has finished it, see `Circulations:getExchange()`.
----@alias CirculationExchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?, split: {vehicles: string[]?}?}
+---@alias CirculationExchange {next: LocoChangeNext?, carsNext: string?, circulation: string, carrier: string?, alone: boolean?, split: {vehicles: string[]?}?, cars: CirculationCars?}
+---The cars the locomotive leaves: from how many minutes of a layover they are parked, 0 for never, their carrier, if they have one in common,
+---and when their next timetable starts, if they have one, see `Circulations:getCarsLeft()`.
+---@alias CirculationCars {parking: number, carrier: string?, start: Time?}
 
 ---Creates the register, with no timetables.
 function Circulations:new()
@@ -68,6 +71,9 @@ function Circulations:new()
 	---(`"?"` if not known), and then by where they come from (see `TimetableFile.getOrigin()`), see `:getWaitingCars()`.
 	---@type table<string, table<string, table<string, string>>>
 	self.waitingCars = {}
+	---The tracks the waiting cars have been parked from by their locomotive (see `LocoChange`), keyed by the parking tracks they wait on.
+	---@type table<string, string>
+	self.carsParkedFrom = {}
 	---The times of the timetables of each circulation, keyed by its ID, once found, see `:getTimes()`.
 	---@type table<string, CirculationTimes>
 	self.times = {}
@@ -354,8 +360,50 @@ function Circulations:getExchange(timetableID)
 	local exchange = {next = locoNext, carsNext = carsNext, circulation = tostring(place.circulation.id), carrier = place.circulation.carrier}
 	if #going > 0 then
 		exchange.split = {vehicles = Circulations.getVehicles(going)}
+	else
+		exchange.cars = self:getCarsLeft(timetableID, staying)
 	end
 	return exchange
+end
+
+---Returns what the parking of the given groups of cars, left by the locomotive of the given finished timetable, needs: the longest layover
+---one of them is parked from (see `TimetableFile.PARKING_DEFAULT`), or 0 if one is never parked, their carrier, or `nil` if they do not have
+---the same one, so that only a parking track of nobody may take them, and when their next timetable starts.
+---@private
+---@param timetableID string The number of the finished timetable.
+---@param staying Circulation[] The circulations of the groups, see `TimetableFile.findSplits()`.
+---@return CirculationCars
+function Circulations:getCarsLeft(timetableID, staying)
+	local cars = {parking = 0, carrier = staying[1].carrier, start = nil}
+	local never = false
+	for i, circulation in ipairs(staying) do
+		local parking = tonumber(circulation.parking) or TimetableFile.PARKING_DEFAULT
+		never = never or parking <= 0
+		cars.parking = math.max(cars.parking, parking)
+		if circulation.carrier ~= cars.carrier then
+			cars.carrier = nil
+		end
+	end
+	if never then
+		cars.parking = 0
+	end
+	for i, place in ipairs(self.carsByTimetable[timetableID]) do
+		if place.circulation == staying[1] then
+			local times = self:getTimes(place.circulation)
+			local next = times and times[place.index + 1]
+			cars.start = next and next.start or nil
+		end
+	end
+	return cars
+end
+
+---Returns whether the locomotive of the given timetable comes alone to the cars left by the train of the other given one (see `LocoChange`),
+---and not a train with its own locomotive which they join (see `:getJoin()`).
+---@param timetableID string The number of the timetable.
+---@param previousID string The number of the timetable the cars have come with.
+---@return boolean
+function Circulations:comesAloneTo(timetableID, previousID)
+	return self:getFirstOrigin(timetableID) == TimetableFile.getTimetableOrigin(previousID)
 end
 
 ---Returns the groups of cars of the given timetable, each with its next and its previous timetable, if it has them, or else the station
@@ -599,12 +647,22 @@ end
 ---@param timetableID string The number of the timetable.
 ---@param trackID string The track.
 ---@param origin string Where they come from.
-function Circulations:setCarsWaiting(timetableID, trackID, origin)
+---@param parkedFrom string? The track their locomotive has parked them from, if it has, see `:getCarsParkedFrom()`.
+function Circulations:setCarsWaiting(timetableID, trackID, origin, parkedFrom)
 	local waiting = self.waitingCars[timetableID] or {}
 	self.waitingCars[timetableID] = waiting
 	local station = _MapIndex:getStationForTrack(trackID) or "?"
 	waiting[station] = waiting[station] or {}
 	waiting[station][origin] = trackID
+	self.carsParkedFrom[trackID] = parkedFrom
+end
+
+---Returns the track the cars waiting on the given parking track have been parked from by their locomotive (see `LocoChange`), or `nil`
+---if they have not been: they have been left there, or have started there.
+---@param trackID string The track.
+---@return string?
+function Circulations:getCarsParkedFrom(trackID)
+	return self.carsParkedFrom[trackID]
 end
 
 ---Returns the cars of the given timetable waiting at the given station, or at its first one, by where they come from, and the key of the station
@@ -658,6 +716,7 @@ function Circulations:takeCars(timetableID, station, origin)
 		return
 	end
 	local waiting = self.waitingCars[timetableID]
+	self.carsParkedFrom[waiting[key][found]] = nil
 	waiting[key][found] = nil
 	if next(waiting[key]) == nil then
 		waiting[key] = nil
@@ -842,6 +901,18 @@ function Circulations:findShuntingProgram(track)
 		end
 	end
 	return nil
+end
+
+---Returns whether a shunting program has a task with the cars of the given train after its arrival, not done yet (see `ShuntingProgram`).
+---@param timetableID string The timetable ID of the train.
+---@return boolean
+function Circulations:hasArrivalTask(timetableID)
+	for i, program in ipairs(self.shuntingPrograms) do
+		if program:takesCarsOf(timetableID) then
+			return true
+		end
+	end
+	return false
 end
 
 ---Starts the given circulation, or goes on waiting for its train, see `:update()`.

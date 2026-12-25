@@ -370,6 +370,23 @@ function ShuntingProgram:waitForTrain(trainID, time)
 	end
 end
 
+---Returns whether a task of this program not done yet takes the cars of the given train after its arrival, so that they stay where the train
+---has come. A stopped or finished program does not take them; a paused one may, once it is resumed.
+---@param trainID string The timetable ID of the train.
+---@return boolean
+function ShuntingProgram:takesCarsOf(trainID)
+	if self.state == "stopped" or self.state == "done" then
+		return false
+	end
+	for i = self.index, #self.tasks do
+		local task = self.tasks[i]
+		if TimetableFile.isTrainTask(task) and tostring(task.train) == trainID and task.at == "arrival" then
+			return true
+		end
+	end
+	return false
+end
+
 ---Returns whether the train of the given timetable waits for this program before its departure (see `ShuntingProgram`): the current task,
 ---going on, is tied to it, or a task not done yet is to bring the cars to it, from the given minutes before its planned departure from
 ---the station where it stands now. A paused, stopped or finished program does not hold it.
