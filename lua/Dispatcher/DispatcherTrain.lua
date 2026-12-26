@@ -1139,6 +1139,14 @@ function DispatcherTrain:isStepReady()
 	return true
 end
 
+---Returns whether this train goes on from the given track by the current step of its plan, and has been waited for to arrive there,
+---as told the last time it has been dispatched (see `:isStepReady()`).
+---@param trackID string The track ID.
+---@return boolean
+function DispatcherTrain:isExpectedOn(trackID)
+	return self.status ~= nil and self.status.reason == TrainWaitReason.ARRIVING and self.steps[self.step].tile.trackID == trackID
+end
+
 ---Returns the time by which this train should be dispatched, as `Time:getInt()`: its next departure, or its next arrival if it is not stopping yet.
 ---Used to dispatch the trains which depart earlier first. Returns `math.huge` if there is no such time.
 ---@return number

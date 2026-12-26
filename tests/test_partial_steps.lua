@@ -14,7 +14,7 @@ local DispatcherTrain = require("lua.Dispatcher.DispatcherTrain")
 -- Itinerary 1: S1 -> S2 over B, itinerary 2: S2 -> S3 over C and D.
 local layout = {"track-", "track-", "semaphore3", "track-", "track-", "semaphore3", "track-", "track-", "track-", "track-", "semaphore3", "track-"}
 local trackIDs = {"A", "A", "B", "B", "B", "C", "C", "C", "D", "D", "E", "E"}
-local schematic = setmetatable({shortcut = "TEST", tiles = {}, w = 12, h = 1}, {__index = Schematic})
+local schematic = setmetatable({shortcut = "TEST", tiles = {}, w = 12, h = 1, dispatcher = T.noop()}, {__index = Schematic})
 schematic.say = function() end
 for x = 1, 12 do
 	local t = Tile(schematic, x, 1)

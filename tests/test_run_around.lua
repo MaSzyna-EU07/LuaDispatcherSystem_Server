@@ -173,7 +173,7 @@ end)
 
 T.test("the locomotive goes around its train step by step, with time before each route", function()
 	setUp()
-	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving
+	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = T.trainOver({}) -- the plan made for the train arriving
 	_Obj:startRunAround(track("T1"))
 	local runAround = assert(_Obj:getRunAround("TME1"))
 	-- The tracks X and Y are held for the train, so that no other move takes them meanwhile.

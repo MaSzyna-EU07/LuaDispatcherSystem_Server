@@ -6,7 +6,8 @@ local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 local TrackHoldReason = require("lua.core.Enums.TrackHoldReason")
 local TrackHold = require("lua.core.TrackHold")
 
-local sent = {}
+local sent, available = {}, {}
+_Obj = {onTrackAvailable = function(_, trackID) table.insert(available, trackID) end}
 _Com = setmetatable({setTrackHold = function(_, trackID, hold) table.insert(sent, trackID .. "=" .. (hold and TrackHold.getKey(hold.holder, hold.id) or "-")) end}, {__index = function() return function() end end})
 
 T.test("a track is held for one holder at a time, released by it or by hand, and the client is told each change", function()
@@ -25,6 +26,7 @@ T.test("a track is held for one holder at a time, released by it or by hand, and
 	assert(holds:hold("C", TrackHoldHolder.DISPATCHER, TrackHolds.DISPATCHER_ID, TrackHoldReason.DISPATCHER))
 	assert(holds:releaseByHand("C").holder == TrackHoldHolder.DISPATCHER and holds:releaseByHand("C") == nil)
 	assert(table.concat(sent, ",") == "A=1:SM42,B=1:SM42,A=-,B=-,C=3:dyspozytor,C=-", table.concat(sent, ","))
+	assert(table.concat(available, ",") == "A,B,C", "the dispatchers are told of each track released: " .. table.concat(available, ","))
 	assert(tostring(TrackHold.describe({holder = TrackHoldHolder.SHUNTING, id = "SM42", reason = 0})):find("SM42", 1, true))
 	local holder, id = TrackHold.parseKey(TrackHold.getKey(TrackHoldHolder.TRAIN, "ROJ:1"))
 	assert(holder == TrackHoldHolder.TRAIN and id == "ROJ:1", "the key is read back")

@@ -31,7 +31,7 @@ end
 ---see `:setPendingRoutes()`, as going back in the plan would set the later routes again.
 ---A train already taken back to an earlier semaphore of the same step stays there, as the route set again from that one goes
 ---through the given one too (see `:comesAfterResume()`): e.g. a train in front which has taken a route through the station passes
----each of its semaphores in turn.
+---each of its semaphores in turn. The dispatcher looks at the train again soon, see `Dispatcher:wake()`.
 ---@private
 ---@param semaphoreID string The ID of the semaphore.
 ---@param stepIndex integer The step the route from it leads out of.
@@ -39,6 +39,7 @@ function DispatcherTrain:takeBackTo(semaphoreID, stepIndex)
 	if stepIndex == self.step and self:comesAfterResume(semaphoreID) then
 		return
 	end
+	self.schematic.dispatcher:wake()
 	if stepIndex >= self.step - 1 then
 		self.step = stepIndex
 		local step = self.steps[stepIndex]

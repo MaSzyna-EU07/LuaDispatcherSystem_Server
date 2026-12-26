@@ -419,11 +419,13 @@ end
 ---@param messages DslMessage[] The messages of the log file of the session.
 ---@param scenario string The name of the scenario, as in the name of the log file.
 ---@param version integer[] The version of the protocol of the log file.
+---@param noWakes boolean? Whether the dispatchers tick only regularly, as they did in the sessions before 2026-12-26, see `Dispatcher:wake()`.
 ---@return SessionResult
-function session.replay(projectPath, messages, scenario, version)
+function session.replay(projectPath, messages, scenario, version, noWakes)
 	local sim = session.createSimulator()
 	-- The commands come from the log file.
 	local output, pending = loadServer(sim)
+	require("lua.Dispatcher.Dispatcher").WAKES = not noWakes
 	-- So does the project file, if it is written there.
 	local loadFile = _Utils.loadFile
 	---@diagnostic disable-next-line: duplicate-set-field

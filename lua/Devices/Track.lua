@@ -76,6 +76,9 @@ function Track:unreserve()
 	self:say("unreserved", Severity.INFO)
 	self:sendToClient()
 	self:setSemaphore()
+	if not self.occupied then
+		_Obj:onTrackAvailable(self.id)
+	end
 end
 
 ---Marks this track as busy and removes reservation.

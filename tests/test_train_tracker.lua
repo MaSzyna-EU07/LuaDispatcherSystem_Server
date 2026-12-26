@@ -39,6 +39,7 @@ schematic.index = index
 local clearTrack = {occupied = false, reserved = false, isClear = function() return true end}
 _Obj = {
 	getSchematics = function() return {schematic} end,
+	getDispatchers = function() return {} end,
 	getSchematic = function() return schematic end,
 	getTrack = function() return clearTrack end,
 	getSwitch = function() return nil end,

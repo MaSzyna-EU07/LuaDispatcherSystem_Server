@@ -107,7 +107,7 @@ local function setUp(shunting, stationTiles)
 	end
 	---@diagnostic disable-next-line: duplicate-set-field
 	_Obj.trainTracker.startCabChange = function() return 15 end
-	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = {} -- the plan made for the train arriving
+	_Obj:assertGetSchematic("ST").dispatcher.trains.TME1 = T.trainOver({}) -- the plan made for the train arriving
 end
 
 ---Waits the given number of seconds, updating the shunting of the trains every second.

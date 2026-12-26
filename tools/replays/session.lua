@@ -1,18 +1,21 @@
 -- Replays a session of the server from its log file outside the simulator, and prints where the server does something else now
 -- than in the session, e.g. after a change (see "Tools" in README.md and `tools/lib/session.lua`).
 -- Usage, from the root of the repository:
---   luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all]
+--   luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all] [--no-wakes]
 -- With `log.txt` of the same session, the lines the server has written to it are compared too. With `--all`, every differing event
 -- is printed, not only the first ones. The project file is needed only for the log files older than protocol 5.6, which do not
--- hold it. Exits with 1 if anything differs.
+-- hold it. With `--no-wakes`, the dispatchers tick only regularly, for the sessions from before 2026-12-26, when they did not react
+-- to what happens yet (see `Dispatcher:wake()`). Exits with 1 if anything differs.
 local session = require("tools.lib.session")
 local dsl = require("tools.lib.dsl")
 
 -- The arguments are told apart by their extensions, so that their order does not matter.
-local projectPath, dslPath, logPath, all = nil, nil, nil, false
+local projectPath, dslPath, logPath, all, noWakes = nil, nil, nil, false, false
 for i, a in ipairs(arg) do
 	if a == "--all" then
 		all = true
+	elseif a == "--no-wakes" then
+		noWakes = true
 	elseif a:match("%.dsl$") then
 		dslPath = a
 	elseif a:match("%.json$") then
@@ -22,7 +25,7 @@ for i, a in ipairs(arg) do
 	end
 end
 if not dslPath then
-	io.stderr:write("Usage: luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all]\n")
+	io.stderr:write("Usage: luajit tools/replays/session.lua <file.dsl> [log.txt] [project.json] [--all] [--no-wakes]\n")
 	io.stderr:write("The project file is needed only for the log files older than protocol 5.6.\n")
 	os.exit(1)
 end
@@ -41,7 +44,7 @@ end
 -- The server writes to the console while it runs; only the report is printed.
 local realPrint = print
 print = function() end
-local result = session.replay(projectPath, messages, scenario, version)
+local result = session.replay(projectPath, messages, scenario, version, noWakes)
 print = realPrint
 
 local SHOWN = 5

@@ -147,13 +147,16 @@ local STANDING_ASKED_GAP = 35
 
 ---Executed when the front of the given train has entered the given track, once the track has counted its vehicle (see `:onVehicleEnter()`).
 ---The timetable counts the train arriving at and leaving the stations by its front, also on a track which is occupied already, e.g. by the cars
----it couples to, or by the rear of the train in front.
+---it couples to, or by the rear of the train in front. The dispatchers waiting for the train there are told, see `Dispatcher:onFrontEntered()`.
 ---@param timetableID string The timetable ID of the train.
 ---@param trackID string The track.
 function TrainTracker:onFrontEntered(timetableID, trackID)
 	local timetable = _Obj:getTimetable(timetableID)
 	if timetable then
 		timetable:onFrontEntered(trackID)
+	end
+	for i, dispatcher in ipairs(_Obj:getDispatchers()) do
+		dispatcher:onFrontEntered(timetableID, trackID)
 	end
 end
 

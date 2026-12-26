@@ -6,6 +6,7 @@ _Utils = require("lua.core.utils")
 _Time = require("lua.core.Utils.TimeUtils")
 _Dir = require("lua.core.Utils.DirUtils")
 _Log = {write = function() end}
+_Ticks = 0
 -- A fixed seed, so that the tests give the same results each time.
 _Random = require("lua.core.Random")(1)
 -- The simulator provides this module. The tests replace whatever they use of it.
@@ -72,6 +73,7 @@ function helper.trainOver(trackIDs, neededIn, waitsFor, busy)
 	function train:getNeededIn() return neededIn or 0 end
 	function train:isWaitingFor(trainIDs) return waitsFor ~= nil and trainIDs[waitsFor] == true end
 	function train:isBusyAtStop() return busy == true end
+	function train:isExpectedOn() return false end
 	return train
 end
 

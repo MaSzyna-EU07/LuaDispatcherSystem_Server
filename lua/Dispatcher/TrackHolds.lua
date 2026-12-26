@@ -115,6 +115,7 @@ function TrackHolds:remove(trackID)
 	self.holds[trackID] = nil
 	_Log.write(string.format("Track %s released, held for %s", trackID, tostring(TrackHold.describe(hold))), Severity.INFO)
 	_Com:setTrackHold(trackID, nil)
+	_Obj:onTrackAvailable(trackID)
 	return hold
 end
 

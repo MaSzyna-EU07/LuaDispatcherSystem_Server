@@ -461,10 +461,20 @@ function Objects:onTrackBusy(track)
 	self.substituteWays:onTrackBusy(track.id)
 end
 
----Executed when the given track has become free, see `SubstituteWays:onTrackFree()`.
+---Executed when the given track has become free, see `SubstituteWays:onTrackFree()`, `:onTrackAvailable()`.
 ---@param track Track The track.
 function Objects:onTrackFree(track)
 	self.substituteWays:onTrackFree(track.id)
+	self:onTrackAvailable(track.id)
+end
+
+---Executed when the given track can be taken again: it has become free, or it is no longer reserved or held. The dispatchers whose trains
+---may wait for it are told, see `Dispatcher:onTrackAvailable()`.
+---@param trackID string The track ID.
+function Objects:onTrackAvailable(trackID)
+	for i, dispatcher in ipairs(self:getDispatchers()) do
+		dispatcher:onTrackAvailable(trackID)
+	end
 end
 
 ---Executed whenever the given semaphore has refreshed its signal, changed or not: the route from it may become a way past Sz,
@@ -695,7 +705,8 @@ function Objects:releaseTrackByHand(track)
 	end
 end
 
----Advances the given jobs, and forgets the finished ones, whose holds are released (see `ShuntingJob:releaseHolds()`).
+---Advances the given jobs, and forgets the finished ones, whose holds are released (see `ShuntingJob:releaseHolds()`). The dispatcher of their
+---station looks at its trains again soon then, see `Dispatcher:wake()`.
 ---@private
 ---@param jobs table<string, RunAround|Parking|ShuntingTask|LocoChange> The jobs, by their IDs.
 ---@param replan boolean? Whether the dispatcher of the station makes a new plan of the train of a finished one, whose timetable ID is the ID of the job.
@@ -709,6 +720,7 @@ function Objects:updateJobs(jobs, replan)
 			if replan then
 				job.schematic.dispatcher:removeTrain(id)
 			end
+			job.schematic.dispatcher:wake()
 		end
 	end
 end
@@ -856,6 +868,7 @@ function Objects:updateTrainShuntings()
 				for j, schematic in ipairs(self:getSchematics()) do
 					if schematic.index and schematic.index:getTrack(shunting.trackID) then
 						schematic.dispatcher:removeTrain(timetableID)
+						schematic.dispatcher:wake()
 					end
 				end
 			end
@@ -866,7 +879,8 @@ end
 ---Advances what goes on by itself, in this order: the run-arounds, the parkings and the shunting, the locomotives between their trains, the trains standing the wrong way (see `WrongWayTrains`),
 ---the admissions onto the closed blockades (see `LineTraffic:update()`), the trains coming into the scenery (see `EntrySchedule:update()`),
 ---the head lights of the trains (see `TrainLights:update()`), the circulations (see `Circulations:update()`) and the return timetables
----(see `ReturnTimetables:update()`) and the platform boards (see `PlatformBoards:update()`). Called every second.
+---(see `ReturnTimetables:update()`), the platform boards (see `PlatformBoards:update()`), and the dispatchers which are to tick earlier than
+---regularly (see `Dispatcher:update()`), so that they see all of it. Called every second.
 function Objects:update()
 	self:updateRunArounds()
 	self:updateParkings()
@@ -881,6 +895,9 @@ function Objects:update()
 	self.circulations:update()
 	self.returnTimetables:update()
 	self.platformBoards:update()
+	for i, dispatcher in ipairs(self:getDispatchers()) do
+		dispatcher:update()
+	end
 end
 
 ---Returns the parking of the train with the given timetable, if it is parked, or going there or back, see `Parking`.

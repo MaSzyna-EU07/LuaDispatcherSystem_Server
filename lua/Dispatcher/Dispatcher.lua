@@ -7,15 +7,38 @@ local NotificationColor = require("lua.core.Enums.NotificationColor")
 local Message = require("lua.core.Message")
 local ReturnTimetables = require("lua.Traffic.ReturnTimetables")
 local TrackHold = require("lua.core.TrackHold")
+local TrainWaitReason = require("lua.core.Enums.TrainWaitReason")
 
 ---In how many seconds a track taken by a shunting move, or by vehicles on their way over it, is expected to be free, see `Dispatcher:getTimeUntilFree()`.
 local PASSING_TIME = 60
 
 ---Dispatches the trains through a schematic: decides which trains are handled here and when.
 ---How a single train is dispatched is up to `DispatcherTrain`.
+---
+---The dispatcher looks at its trains once every 5 to 30 seconds, at random, as a person does (see `:tick()`). Something a train may wait for,
+---e.g. a track which has become free, makes it look earlier, a few seconds later (see `:wake()`).
 ---@class Dispatcher : Class
 ---@overload fun(schematic: Schematic): Dispatcher
 local Dispatcher = Class:derive("Dispatcher")
+
+---How many seconds after something has happened the dispatcher reacts to it, at least and at most, see `Dispatcher:wake()`.
+Dispatcher.WAKE_DELAY = {3, 8}
+---Whether the dispatchers react to what happens at all, besides their regular ticks. Turned off only for the replays of the sessions from before
+---they did (see `tools/replays/session.lua`).
+Dispatcher.WAKES = true
+
+---What a train waits for when a track which has become free may let it go on, see `Dispatcher:onTrackAvailable()`.
+---@type table<TrainWaitReason, true>
+local WAITS_FOR_TRACK = {
+	[TrainWaitReason.LETS_PASS] = true,
+	[TrainWaitReason.TRAIN_IN_FRONT] = true,
+	[TrainWaitReason.TRACK_TAKEN] = true,
+	[TrainWaitReason.BEST_ROUTE] = true,
+	[TrainWaitReason.LEAVING_FIRST] = true,
+	[TrainWaitReason.WAITS_IN_FRONT] = true,
+	[TrainWaitReason.LINE] = true,
+	[TrainWaitReason.NO_ROUTE] = true,
+}
 
 ---Creates a Dispatcher, which dispatches routes on a schematic during the simulation.
 ---@param schematic Schematic The schematic which owns this dispatcher.
@@ -28,10 +51,60 @@ function Dispatcher:new(schematic)
 	---The statuses of the trains the client has been told last, keyed by their timetable IDs, as text, see `:sendStatuses()`.
 	---@type table<string, string>
 	self.sentStatuses = {}
+	---When the dispatcher ticks earlier than its regular tick, as `_Ticks`, or `nil` if it does not, see `:wake()`.
+	---@type integer?
+	self.wakeAt = nil
 
 	-- Initialize a station dispatch callback, which will be called once every 5-30 seconds.
 	_CreateLoopEvent("s_" .. schematic.shortcut, function() _DoCallback("station_" .. schematic.shortcut, self) end, 5, 25)
 	_CreateCallback("station_" .. schematic.shortcut, function() self:tick() end)
+end
+
+---Makes this dispatcher tick earlier than its regular tick, as something a train may wait for has happened, or is to happen in the given number
+---of seconds: after a random delay from then (see `WAKE_DELAY`). What happens until then is seen by the same tick, and the earliest one counts.
+---Kept as a time which is checked every second (see `:update()`), as the simulator drops an event sent again while it waits.
+---@param after number? In how many seconds it happens, 0 by default.
+function Dispatcher:wake(after)
+	if not Dispatcher.WAKES then
+		return
+	end
+	local delay = _Random:derive("dispatcher_wake", self.schematic.shortcut, _Ticks):int(Dispatcher.WAKE_DELAY[1], Dispatcher.WAKE_DELAY[2])
+	local wakeAt = _Ticks + math.ceil(after or 0) + delay
+	self.wakeAt = math.min(self.wakeAt or wakeAt, wakeAt)
+end
+
+---Ticks this dispatcher if it is to tick earlier than its regular tick now, see `:wake()`. Called every second. The callbacks of the scenery
+---for the station tick are called only for the regular ones.
+function Dispatcher:update()
+	if self.wakeAt and _Ticks >= self.wakeAt then
+		self:tick()
+	end
+end
+
+---Executed when the given track can be taken again: it has become free, or it is no longer reserved or held. Wakes this dispatcher (see `:wake()`)
+---if the track is on its schematic and any of its trains waits for a track or a route.
+---@param trackID string The track ID.
+function Dispatcher:onTrackAvailable(trackID)
+	if not self.schematic.index:getTrack(trackID) then
+		return
+	end
+	for id, train in pairs(self.trains) do
+		if train.status and WAITS_FOR_TRACK[train.status.reason] then
+			self:wake()
+			return
+		end
+	end
+end
+
+---Executed when the front of the given train has entered the given track. Wakes this dispatcher (see `:wake()`) if the train goes on from there
+---and has been waited for, see `DispatcherTrain:isExpectedOn()`.
+---@param timetableID string The timetable ID of the train.
+---@param trackID string The track ID.
+function Dispatcher:onFrontEntered(timetableID, trackID)
+	local train = self.trains[timetableID]
+	if train and train:isExpectedOn(trackID) then
+		self:wake()
+	end
 end
 
 ---Removes the train with the specified timetable ID from the dispatcher.
@@ -365,8 +438,9 @@ function Dispatcher:removeGoneTrains(approaching)
 	end
 end
 
----Ticks the dispatcher logic.
+---Ticks the dispatcher logic. Called once every 5 to 30 seconds, and earlier when something happens, see `:wake()`.
 function Dispatcher:tick()
+	self.wakeAt = nil
 	_Log.write("   Ticked schematic: " .. self.schematic.shortcut, Severity.DEBUG)
 	if not self.schematic.index.hasControllableSemaphores then
 		-- Nothing can be dispatched here (e.g. on a line), so the trains are not followed either.
@@ -401,7 +475,14 @@ function Dispatcher:tick()
 	-- Dispatch trains for which we've got a plan (step list).
 	-- The trains which depart earlier go first, so that they get the routes they share with the other trains.
 	for i, timetableID in ipairs(self:getTrainOrder()) do
-		self.trains[timetableID]:dispatch()
+		local train = self.trains[timetableID]
+		train:dispatch()
+		local status = train.status
+		local left = status and status.reason == TrainWaitReason.CAB_CHANGE and _Obj.trainTracker:getCabChangeLeft(timetableID)
+		if left then
+			-- The train goes on once its driver has changed the cab.
+			self:wake(left)
+		end
 	end
 	self:sendStatuses()
 end

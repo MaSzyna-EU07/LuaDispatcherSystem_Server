@@ -122,7 +122,7 @@ T.test("a way past Sz becomes a route again once another signal can be shown, un
 		onSignalRefreshed = function(self, s) self.substituteWays:onSignalRefreshed(s) end,
 		trainTracker = {getTrainsOnTrack = function() return {"R1"} end},
 		onTrackBusy = function(self, track) self.substituteWays:onTrackBusy(track.id) end,
-		onTrackFree = function(self, track) self.substituteWays:onTrackFree(track.id) end}
+		onTrackFree = function(self, track) self.substituteWays:onTrackFree(track.id) end, onTrackAvailable = function() end}
 	tracks.U1, tracks.U2 = Track("U1"), Track("U2")
 	local n = semaphore("N", {"s1", "s2", "s5", "sz1"})
 	local o = semaphore("O", {"s1", "s2", "s4", "s5", "s12", "s10"})
