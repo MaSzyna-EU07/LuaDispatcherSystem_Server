@@ -229,6 +229,64 @@ T.test("the locomotive takes the cars step by step: coupling, the move with them
 	assert(notifications[#notifications]:find("wróciła na TX", 1, true) or notifications[#notifications]:find("back on TX", 1, true), notifications[#notifications])
 end)
 
+-- The cars of B, left there by A: car1 and car2, waiting on TA for their locomotive.
+local function setCarsWaiting()
+	local circulations = _Obj.circulations
+	circulations:setData({
+		timetables = {A = {start = "09:00", stations = {{name = "X"}, {name = "Station"}}}, B = {start = "12:00", stations = {{name = "Station"}, {name = "X"}}}},
+		circulations = {{id = "W", part = "cars", start = {track = "TA"}, vehicles = {"CAR1", "car2"}, timetables = {"A", "B"}}},
+	})
+	circulations:setCarsWaiting("B", "TA", "timetable A")
+	return circulations
+end
+
+T.test("cars waiting for their next timetable do not wait anywhere while they are shunted, and wait on the target track after it", function()
+	setUp()
+	local circulations = setCarsWaiting()
+	assert(circulations:getWaitingCars("B") == "TA")
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	assert(circulations:getWaitingCars("B") == nil, "to be taken from there")
+	-- Taken from TA, whose hold has been released, but not left on T1 yet.
+	free("TA")
+	enter("T1", car1)
+	enter("T1", car2)
+	task:releaseTrack("TA")
+	assert(circulations:getWaitingCars("B") == nil, "still being shunted")
+	task.state, task.step, task.steps = "moving", 1, {{move = {routeSet = true, target = "TX"}, role = "back"}}
+	---@diagnostic disable-next-line: invisible
+	task.advanceMove = function() return true end
+	wait(1)
+	assert(task.succeeded and _Obj.shuntingTasks["SM42-550"] == nil)
+	assert(circulations:getWaitingCars("B") == "T1", tostring(circulations:getWaitingCars("B")))
+	assert(table.concat(notifications, "|"):find("The cars of B wait on T1 now, not on TA", 1, true), table.concat(notifications, "|"))
+end)
+
+T.test("cars waiting next to the ones taken may be fetched once the shunting has left their track, and a stopped shunting leaves them there", function()
+	setUp()
+	local circulations = setCarsWaiting()
+	enter("TA", {scenery = "car3"})
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false, 1)
+	local task = assert(_Obj.shuntingTasks["SM42-550"], notifications[1])
+	assert(circulations:getWaitingCars("B") == nil)
+	task:releaseTrack("TA")
+	assert(circulations:getWaitingCars("B") == "TA", "only car3 has been taken")
+	local told = #notifications
+	_Obj:stopShunting(track("TX"))
+	assert(circulations:getWaitingCars("B") == "TA" and #notifications == told + 1, "nothing told about the cars")
+end)
+
+T.test("a shunting stopped with the cars already on another track is no reason to look for them on the old one", function()
+	setUp()
+	local circulations = setCarsWaiting()
+	_Obj:startShunting(track("TX"), track("TA"), track("T1"), false)
+	free("TA")
+	enter("T1", car1)
+	enter("T1", car2)
+	_Obj:stopShunting(track("TX"))
+	assert(circulations:getWaitingCars("B") == "T1")
+end)
+
 T.test("no cab change is noted for a driver who has not been told to change the direction, as they are not found: the shunting stops", function()
 	setUp()
 	local task = assert(start())

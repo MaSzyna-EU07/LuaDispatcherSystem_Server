@@ -959,6 +959,21 @@ T.test("the locomotive comes earlier to parked cars, and takes them to the platf
 	assert(_Obj.circulations:getWaitingCars("B") == nil and _Obj.circulations:getCarsParkedFrom("TA") == nil)
 end)
 
+T.test("the locomotive waits again if the cars are shunted to another track before its route to them has been set", function()
+	local change = waitForParked(setUpParking())
+	_CurrentTime = change.comeAt - LocoChange.PARKED_LEAD * 60
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "coming" and change.carsTrack == "TA", change.state)
+	_Obj.shuntingTasks.SM42 = {from = "TA", isDone = function() return false end, getHolder = function() return 1, "SM42" end}
+	change:updateMove()
+	assert(change.state == "waiting" and change.current == nil, change.state)
+	_Obj.shuntingTasks.SM42 = nil
+	wait(LocoChange.RETRY_DELAY + 1)
+	assert(change.state == "coming", "they are still there: " .. change.state)
+	assert(waitForSignal("S_X", 300), "the move to the cars")
+	assert(change.state == "coming" and not change:haveCarsGone(), "on its way, it goes on")
+end)
+
 T.test("the locomotive comes earlier still to parked cars it will have to run around at the platform", function()
 	local data = setUpParking(nil, true)
 	local change = waitForParked(data)

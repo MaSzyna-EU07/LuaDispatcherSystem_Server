@@ -50,6 +50,9 @@ local TrackHolds = require("lua.Dispatcher.TrackHolds")
 ---The shunting may be tied to a train standing on the track of the cars or on the target track (see `train`), e.g. by a shunting program
 ---(see `ShuntingProgram`): the locomotive comes to that track from the end away from the front of the train, where its locomotive is, to take
 ---its cars, or to bring the cars to it, and it does not give way to that train.
+---
+---The cars may wait for the locomotive or the train of their next timetable (see `Circulations:setCarsWaiting()`): it does not come for them
+---during the shunting, and comes to the track they have been taken to once it has ended (see `Circulations:onShuntingEnded()`).
 ---@class ShuntingTask : ShuntingJob
 ---@overload fun(schematic: Schematic, trackID: string, locomotive: string, from: string, to: string, couplers: integer, count: integer?, couple: boolean?, train: string?, options: ShuntingTaskOptions?): ShuntingTask
 local ShuntingTask = ShuntingJob:derive("ShuntingTask")
@@ -1032,6 +1035,7 @@ function ShuntingTask:updateMove()
 		self:startCoupling()
 	elseif step.role == "back" then
 		self.state, self.succeeded = "done", true
+		_Obj.circulations:onShuntingEnded(self.from, self.to, true)
 		self:say(Message("shunting.done", {to = self.to, track = self.trackID}), NotificationColor.GREEN)
 	elseif step.role == "reverse" then
 		self:nextStep(ShuntingJob.STOP_DELAY)
@@ -1240,6 +1244,13 @@ function ShuntingTask:fail(problem)
 		problem = Message("shunting.piecesMoved", {moved = self.moved, total = self.total, problem = problem})
 	end
 	ShuntingJob.fail(self, problem)
+end
+
+---Stops the shunting, see `ShuntingJob:stop()`: the cars waiting for their timetable may have been taken from their track already, see
+---`Circulations:onShuntingEnded()`.
+function ShuntingTask:stop()
+	ShuntingJob.stop(self)
+	_Obj.circulations:onShuntingEnded(self.from, self.to, false)
 end
 
 ---Returns whether the given name of a driver's train is of the locomotive of this shunting, or of the train it is tied to (see `train`),

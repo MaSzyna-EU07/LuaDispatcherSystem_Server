@@ -19,6 +19,26 @@ function _VehicleLabel(vehicle)
 	return name and string.format("%s (%s)", name, tostring(vehicle)) or tostring(vehicle)
 end
 
+---Returns whether all the vehicles of the given names in the scenery (see `API:vehicleGetSceneryName()`) are among the given ones.
+---@param vehicles TDynamicObject*[] The vehicles.
+---@param names string[] The names, in lower case.
+---@return boolean
+function _HasVehicles(vehicles, names)
+	local present = {}
+	for i, vehicle in ipairs(vehicles) do
+		local name = _API:vehicleGetSceneryName(vehicle)
+		if name then
+			present[name:lower()] = true
+		end
+	end
+	for i, name in ipairs(names) do
+		if not present[name] then
+			return false
+		end
+	end
+	return true
+end
+
 local asciiInput = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"
 local asciiOutput = "acelnoszzACELNOSZZ"
 local asciiTable = {}

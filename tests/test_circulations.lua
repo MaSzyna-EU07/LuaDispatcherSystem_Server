@@ -336,6 +336,85 @@ T.test("a group of cars waiting for a train coming with other groups is taken at
 	assert(_Obj.circulations:getWaitingCars("R4", "D") == "TD")
 end)
 
+---Puts a vehicle of the given name on the given track.
+local function put(trackID, name)
+	---@type any
+	local vehicle = {name = name}
+	_Obj:assertGetTrack(trackID):addVehicle(vehicle)
+end
+
+---Loads two groups waiting on TA for R2, G1 come by R1 and G2 by P, with the names of the vehicles of G1 only, which stand there with the given ones.
+local function loadWaiting(vehicles)
+	_API.vehicleGetSceneryName = function(_, vehicle) return vehicle.name end
+	load({version = 1, timetables = {R1 = timetable("09:00", true), P = timetable("08:00", true), R2 = timetable("10:10")}, circulations = {
+		{id = "G1", part = "cars", start = {track = "TD"}, vehicles = {"Car1", "Car2"}, timetables = {"R1", "R2"}},
+		{id = "G2", part = "cars", start = {track = "TD"}, timetables = {"P", "R2"}},
+	}})
+	local circulations = _Obj.circulations
+	circulations:setCarsWaiting("R2", "TA", "timetable R1")
+	circulations:setCarsWaiting("R2", "TA", "timetable P")
+	for trackID, names in pairs(vehicles) do
+		for i, name in ipairs(names) do
+			put(trackID, name)
+		end
+		_Obj:assertGetTrack(trackID):busy()
+	end
+	return circulations
+end
+
+T.test("the waiting cars are found on another track after a shunting by the names of their vehicles, and the ones left there stay", function()
+	local circulations = loadWaiting({TD = {"car2", "car1"}, TA = {"other"}})
+	circulations:onShuntingEnded("TA", "TD", true)
+	-- TD is at another station: they still wait for R2 at the station it starts at.
+	assert(circulations:getWaitingCars("R2", "A", "timetable R1") == "TD")
+	assert(circulations:getWaitingCars("R2", "A", "timetable P") == "TA", "their names not known, and TA not empty")
+	assert(#notifications == 1 and notifications[1]:find("wait on TD now", 1, true), table.concat(notifications, "|"))
+end)
+
+T.test("the waiting cars whose names are not known are on the target track of a shunting which has left theirs empty, if it has been done", function()
+	local circulations = loadWaiting({TD = {"car1", "car2"}})
+	circulations:onShuntingEnded("TA", "TD", false)
+	assert(circulations:getWaitingCars("R2", "A", "timetable P") == "TA")
+	assert(table.concat(notifications, "|"):find("do not stand together", 1, true), "the client is told")
+	circulations:onShuntingEnded("TA", "TD", true)
+	assert(circulations:getWaitingCars("R2", "A", "timetable P") == "TD")
+end)
+
+T.test("the client is told if a shunting has parted the waiting cars, and once the rest is brought, they wait there", function()
+	local circulations = loadWaiting({TD = {"car1"}, TA = {"car2"}})
+	circulations:onShuntingEnded("TA", "TD", true)
+	assert(circulations:getWaitingCars("R2", "A", "timetable R1") == "TA")
+	assert(#notifications == 1 and notifications[1]:find("do not stand together", 1, true), table.concat(notifications, "|"))
+	_Obj:assertGetTrack("TA"):free()
+	put("TD", "car2")
+	circulations:onShuntingEnded("TA", "TD", true)
+	assert(circulations:getWaitingCars("R2", "A", "timetable R1") == "TD")
+end)
+
+T.test("the waiting cars brought to their train by a shunting wait no more", function()
+	local circulations = loadWaiting({TD = {"car1", "car2"}})
+	---@diagnostic disable-next-line: duplicate-set-field
+	_Obj.trainTracker.getConsist = function(_, id) return id == "R2" and {{vehicle = {name = "loco"}}, {vehicle = {name = "car1"}}, {vehicle = {name = "car2"}}} or nil end
+	assert(circulations:areInTrain("R2", "timetable R1") and not circulations:areInTrain("R2", "timetable P"))
+	circulations:onShuntingEnded("TA", "TD", true)
+	assert(circulations:getWaitingCars("R2", "A", "timetable R1") == nil and circulations:getWaitingCars("R2", "A", "timetable P") == "TD")
+end)
+
+T.test("cars shunted to a parking track are taken for parked from the track they have been on, and not any more once shunted from it", function()
+	local circulations = loadWaiting({TD = {"car1", "car2"}})
+	local info = {TD = {parking = true}, TA = {}}
+	local getSchematic = _MapIndex.getShuntingSchematicForTrack
+	_MapIndex.getShuntingSchematicForTrack = function() return {index = {getTrack = function(_, id) return info[id] end}} end
+	circulations:onShuntingEnded("TA", "TD", true)
+	assert(circulations:getCarsParkedFrom("TD") == "TA")
+	_Obj:assertGetTrack("TD"):free()
+	put("TA", "car1")
+	put("TA", "car2")
+	circulations:onShuntingEnded("TD", "TA", true)
+	_MapIndex.getShuntingSchematicForTrack = getSchematic
+	assert(circulations:getWaitingCars("R2", "A", "timetable R1") == "TA" and circulations:getCarsParkedFrom("TD") == nil and circulations:getCarsParkedFrom("TA") == nil)
+end)
+
 T.test("groups of cars from several trains waiting at one station are taken one by one, the ones leaving the train first taken first", function()
 	-- R2 starts at D. G3 has come by Q and goes on with L to R3; G2 has come by P and ends with R2: G2 is taken first, to be at the end.
 	local data = {version = 1, timetables = {R1 = timetable("09:00"), R2 = timetable("10:10", true), R3 = timetable("11:00"), P = timetable("08:00"), Q = timetable("08:30")},

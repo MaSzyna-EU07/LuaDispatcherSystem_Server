@@ -328,13 +328,10 @@ function Objects:getTrainHead(timetableID)
 	return self.trainTracker:getHead(timetableID)
 end
 
----Returns the IDs of the tracks the given train is on, in alphabetical order, see `ObjectsBase:getTrainTrackIDs()`: the tracks with a vehicle
----of that train (see `Track:getTimetables()`).
----@param timetableID string The timetable ID of the train.
----@return string[]
-function Objects:getTrainTrackIDs(timetableID)
-	-- The simulator is asked about the vehicles of the tracks in the same order each time, so that a session can be replayed:
-	-- the tracks with any vehicle are found in no order first, without asking it, and sorted, which is quicker than sorting all tracks.
+---Returns the tracks with any vehicle on them, in alphabetical order, so that the simulator is asked about their vehicles in the same order
+---each time, and a session can be replayed: they are found in no order first, without asking it, which is quicker than sorting all the tracks.
+---@return Track[]
+function Objects:getTracksWithVehicles()
 	local occupied = {}
 	for key, track in pairs(self.tracks:getItems()) do
 		if not _Utils.tableIsEmpty(track.vehicles) then
@@ -342,6 +339,41 @@ function Objects:getTrainTrackIDs(timetableID)
 		end
 	end
 	table.sort(occupied, function(a, b) return a.id < b.id end)
+	return occupied
+end
+
+---Returns the ID of the track all the vehicles of the given names stand on (see `API:vehicleGetSceneryName()`), the first one if there are more,
+---or `nil` if there is none, e.g. as they stand on several tracks.
+---@param names string[] The names, in lower case.
+---@return string?
+function Objects:findTrackWith(names)
+	for i, track in ipairs(self:getTracksWithVehicles()) do
+		if #track:getVehicles() >= #names and _HasVehicles(track:getVehicles(), names) then
+			return track.id
+		end
+	end
+	return nil
+end
+
+---Returns the shunting going on which takes the cars from the given track, or `nil` if there is none.
+---@param trackID string The track.
+---@return ShuntingTask?
+function Objects:findShuntingFrom(trackID)
+	for i, locomotive in ipairs(_Utils.tableGetSortedKeys(self.shuntingTasks)) do
+		local task = self.shuntingTasks[locomotive]
+		if not task:isDone() and task.from:lower() == trackID:lower() then
+			return task
+		end
+	end
+	return nil
+end
+
+---Returns the IDs of the tracks the given train is on, in alphabetical order, see `ObjectsBase:getTrainTrackIDs()`: the tracks with a vehicle
+---of that train (see `Track:getTimetables()`).
+---@param timetableID string The timetable ID of the train.
+---@return string[]
+function Objects:getTrainTrackIDs(timetableID)
+	local occupied = self:getTracksWithVehicles()
 	local trackIDs = {}
 	for i, track in ipairs(occupied) do
 		for j, id in ipairs(track:getTimetables()) do

@@ -660,10 +660,24 @@ function LocoChange:updateUncoupling()
 	self.routeAllowedAt = math.max(assert(self.routeAllowedAt), _Ticks + ShuntingJob.UNCOUPLED_DELAY + cabChange)
 end
 
+---Returns whether the cars the locomotive is to come to do not wait on their track any more, as a shunting takes them to another one
+---(see `Circulations:getWaitingCars()`), while no route has been set for its current move yet: it waits for them again then.
+---@private
+---@return boolean
+function LocoChange:haveCarsGone()
+	local tracks = assert(self.current).tracks
+	return next(tracks) == nil and _Obj.circulations:getWaitingCars(assert(self.next).number) ~= self.carsTrack
+end
+
 ---Advances the move to the locomotive track or to the cars (see `ShuntingJob:advanceMove()`): then the locomotive waits on the locomotive track,
 ---see `:arrive()`, or couples to the cars, see `:updateCoupling()`.
 ---@private
 function LocoChange:updateMove()
+	if self.state == "coming" and self:haveCarsGone() then
+		self.state, self.current, self.afterTurn = "waiting", nil, nil
+		self.routeAllowedAt = _Ticks + LocoChange.RETRY_DELAY
+		return
+	end
 	local arrived = self:advanceMove()
 	if not arrived then
 		return

@@ -527,6 +527,24 @@ T.test("a train takes the groups of cars from two trains waiting for it at one s
 	assert(_Obj.circulations:getWaitingCars("TME1", "Station", "timetable P1") == nil and _Obj.circulations:getWaitingCars("TME1", "Station", "timetable P2") == "TX")
 end)
 
+T.test("a train does not wait for a group of cars which a shunting locomotive has brought to it already", function()
+	setUp(nil)
+	_Obj.circulations:setData({
+		timetables = {TME1 = timetable.data, P1 = {start = "09:30", category = "TME", stations = {{name = "Start"}, {name = "Station", travelTime = 10, track = "A"}}}},
+		circulations = {
+			{id = "L1", part = "locomotive", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "G1", part = "cars", start = {track = "TA"}, timetables = {"TME1"}},
+			{id = "G3", part = "cars", start = {track = "TX"}, vehicles = {"car3"}, timetables = {"P1", "TME1"}},
+		},
+	})
+	_CurrentTime = Time.hms(10, 12, 30)
+	wait(12)
+	assert(_Obj:holdsForTrainShunting(timetable) and _Obj.trainShuntings.TME1, "they have not come yet")
+	consist = {loco, car1, car2, car3}
+	wait(31)
+	assert(_Obj.trainShuntings.TME1 == nil and not _Obj:holdsForTrainShunting(timetable) and #commands == 0, "nothing to do")
+end)
+
 T.test("a locomotive without cars takes the group waiting for it on its way by going to it, and the train goes on from the track of the group", function()
 	setUp(nil)
 	track("T1"):removeVehicle(car1)

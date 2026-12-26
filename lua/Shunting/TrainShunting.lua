@@ -242,7 +242,11 @@ function TrainShunting:startAction()
 		-- The cars waiting for the train: on a track known once they wait there, which the train they have come by has left.
 		local cars = _Obj.circulations:getWaitingCars(join.train, join.station, join.origin)
 		local other = cars and _Obj.circulations.findTrainOn(cars, self.timetableID)
-		if not cars then
+		if not cars and _Obj.circulations:areInTrain(join.train, join.origin) then
+			-- Brought to the train already, e.g. by a shunting program.
+			self:nextAction()
+			return
+		elseif not cars then
 			self:onFailed(Message("trainShunting.joinWaiting", {train = join.train, station = join.station}), false)
 			return
 		elseif other then
@@ -413,6 +417,12 @@ function TrainShunting:updateTask()
 		-- Done with this one.
 		self.action = self.action + 1
 	end
+	self:nextAction()
+end
+
+---Goes on to the next action once the current one has been done, or finishes the shunting after the last one.
+---@private
+function TrainShunting:nextAction()
 	if self.action < #self.actions then
 		self.action = self.action + 1
 		self.told = false

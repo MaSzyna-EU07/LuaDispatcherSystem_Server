@@ -679,7 +679,8 @@ function Circulations:getStartPartner(circulation, number)
 end
 
 ---Notes that the cars of the given timetable, coming from the given place (see `TimetableFile.getOrigin()`), wait on the given track
----for its locomotive (see `LocoChange`), or for its train taking them (see `:getJoin()`), at the station of that track.
+---for its locomotive (see `LocoChange`), or for its train taking them (see `:getJoin()`), at the station of that track. If a shunting takes them
+---to another track meanwhile, they wait there, see `:onShuntingEnded()`.
 ---@param timetableID string The number of the timetable.
 ---@param trackID string The track.
 ---@param origin string Where they come from.
@@ -729,7 +730,7 @@ function Circulations:findWaiting(timetableID, station, origin)
 end
 
 ---Returns the track the cars of the given timetable wait on at the given station, or at its first one, for its locomotive or its train,
----or `nil` if they do not wait there yet (see `:findWaiting()`).
+---or `nil` if they do not wait there yet (see `:findWaiting()`), or are just being shunted to another track (see `:areShunted()`).
 ---@param timetableID string The number of the timetable.
 ---@param station string? The station, if not the first one.
 ---@param origin string? Where they come from (see `TimetableFile.getOrigin()`), if known.
@@ -739,7 +740,147 @@ function Circulations:getWaitingCars(timetableID, station, origin)
 	if not key or not found then
 		return nil
 	end
-	return self.waitingCars[timetableID][key][found]
+	local trackID = self.waitingCars[timetableID][key][found]
+	if self:areShunted(timetableID, found, trackID) then
+		return nil
+	end
+	return trackID
+end
+
+---Returns the names of the cars of the given timetable coming from the given place (see `TimetableFile.getOrigin()`), of all their groups,
+---in lower case, or `nil` if they are not known (see `Circulations.getVehicles()`).
+---@private
+---@param timetableID string The number of the timetable.
+---@param origin string Where they come from.
+---@return string[]?
+function Circulations:getVehiclesFrom(timetableID, origin)
+	local groups = {}
+	for i, place in ipairs(self.carsByTimetable[timetableID] or {}) do
+		if TimetableFile.getOrigin(place.circulation, place.index) == origin then
+			table.insert(groups, place.circulation)
+		end
+	end
+	return #groups > 0 and Circulations.getVehicles(groups) or nil
+end
+
+---Returns whether the given cars waiting on the given track are being taken from there by a shunting going on (see `ShuntingTask`): until it has
+---left the track, any of them may be; after that, the ones which do not stand there any more, or whose names are not known.
+---@private
+---@param timetableID string The number of their timetable.
+---@param origin string Where they come from.
+---@param trackID string The track they wait on.
+---@return boolean
+function Circulations:areShunted(timetableID, origin, trackID)
+	local task = _Obj:findShuntingFrom(trackID)
+	if not task then
+		return false
+	end
+	local holder, id = task:getHolder()
+	local hold = _Obj:getTrackHold(task.from)
+	if hold and hold.holder == holder and hold.id == id then
+		return true
+	end
+	local vehicles = self:getVehiclesFrom(timetableID, origin)
+	local track = vehicles and _Obj:getTrack(trackID)
+	return not vehicles or not track or not _HasVehicles(track:getVehicles(), vehicles)
+end
+
+---Returns whether the cars of the given timetable coming from the given place are coupled to its train already, by the names of the vehicles
+---of its consist, e.g. brought to it by a shunting locomotive. If the names or the consist are not known, they are taken not to be.
+---@param timetableID string The number of the timetable.
+---@param origin string Where they come from, see `TimetableFile.getOrigin()`.
+---@return boolean
+function Circulations:areInTrain(timetableID, origin)
+	local vehicles = self:getVehiclesFrom(timetableID, origin)
+	local consist = vehicles and _Obj.trainTracker:getConsist(timetableID)
+	if not vehicles or not consist then
+		return false
+	end
+	local coupled = {}
+	for i, entry in ipairs(consist) do
+		table.insert(coupled, entry.vehicle)
+	end
+	return _HasVehicles(coupled, vehicles)
+end
+
+---Finds the waiting cars again once a shunting has ended, done or not (see `ShuntingTask`), as it may have taken them to another track, by the names
+---of their vehicles: the ones standing on another track now wait there, for the same station, and the ones coupled to their train wait no more.
+---If their names are not known, the ones from the track the shunting has left empty are on its target track, if it has been done.
+---The client is told where they wait now, or that they do not stand together on any track.
+---@param from string The track the shunting has taken the cars from.
+---@param to string The track it has taken them to.
+---@param succeeded boolean Whether it has been done.
+function Circulations:onShuntingEnded(from, to, succeeded)
+	local fromTrack = _Obj:getTrack(from)
+	local left = fromTrack ~= nil and not fromTrack.occupied
+	for i, timetableID in ipairs(_Utils.tableGetSortedKeys(self.waitingCars)) do
+		local waiting = self.waitingCars[timetableID]
+		for j, key in ipairs(_Utils.tableGetSortedKeys(waiting)) do
+			for k, origin in ipairs(_Utils.tableGetSortedKeys(waiting[key])) do
+				local trackID = waiting[key][origin]
+				local wasThere = trackID:lower() == from:lower()
+				local vehicles = self:getVehiclesFrom(timetableID, origin)
+				local found = nil
+				if vehicles then
+					found = _Obj:findTrackWith(vehicles)
+				elseif wasThere and left and succeeded then
+					found = to
+				end
+				if self:areInTrain(timetableID, origin) then
+					self:removeWaiting(timetableID, key, origin)
+				elseif found and found:lower() ~= trackID:lower() then
+					self:moveWaiting(timetableID, key, origin, found)
+					_Com:notify(Message("circulations.carsMoved", {train = timetableID, track = found, from = trackID}), NotificationColor.GREEN)
+				elseif not found and wasThere and (vehicles or left) then
+					_Com:notify(Message("circulations.carsNotTogether", {train = timetableID, track = trackID}), NotificationColor.ORANGE)
+				end
+			end
+		end
+	end
+end
+
+---Notes that the given waiting cars wait on the given track now. Taken to a parking track, they are taken for parked from the track they have
+---been on, or the one they have been parked from before (see `:getCarsParkedFrom()`).
+---@private
+---@param timetableID string The number of their timetable.
+---@param key string The key of the station they wait at.
+---@param origin string Where they come from.
+---@param trackID string The track.
+function Circulations:moveWaiting(timetableID, key, origin, trackID)
+	local atStation = self.waitingCars[timetableID][key]
+	local before = atStation[origin]
+	local parkedFrom = self.carsParkedFrom[before] or (not Circulations.isParkingTrack(before) and before or nil)
+	atStation[origin] = trackID
+	self:forgetParkedFrom(before)
+	if Circulations.isParkingTrack(trackID) then
+		self.carsParkedFrom[trackID] = parkedFrom
+	end
+end
+
+---Returns whether the given track is a parking track (the property "Tor postojowy") on the schematic of its shunting target.
+---@private
+---@param trackID string The track.
+---@return boolean
+function Circulations.isParkingTrack(trackID)
+	local schematic = _MapIndex:getShuntingSchematicForTrack(trackID)
+	local trackInfo = schematic and schematic.index:getTrack(trackID)
+	return trackInfo ~= nil and trackInfo.parking ~= nil and trackInfo.parking ~= false
+end
+
+---Forgets the track the cars on the given one have been parked from, once no cars wait there any more.
+---@private
+---@param trackID string The track.
+function Circulations:forgetParkedFrom(trackID)
+	for timetableID, waiting in pairs(self.waitingCars) do
+		for key, atStation in pairs(waiting) do
+			for origin, other in pairs(atStation) do
+				if other == trackID then
+					return
+				end
+			end
+		end
+	end
+	self.carsParkedFrom[trackID] = nil
 end
 
 ---Notes that the locomotive or the train of the given timetable has taken its cars at the given station, or at its first one, see `:findWaiting()`.
@@ -751,9 +892,19 @@ function Circulations:takeCars(timetableID, station, origin)
 	if not key or not found then
 		return
 	end
+	self:removeWaiting(timetableID, key, found)
+end
+
+---Forgets the given waiting cars, which have been taken.
+---@private
+---@param timetableID string The number of their timetable.
+---@param key string The key of the station they wait at.
+---@param origin string Where they come from.
+function Circulations:removeWaiting(timetableID, key, origin)
 	local waiting = self.waitingCars[timetableID]
-	self.carsParkedFrom[waiting[key][found]] = nil
-	waiting[key][found] = nil
+	local trackID = waiting[key][origin]
+	waiting[key][origin] = nil
+	self:forgetParkedFrom(trackID)
 	if next(waiting[key]) == nil then
 		waiting[key] = nil
 	end
