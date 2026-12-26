@@ -231,6 +231,19 @@ T.test("the whole train goes to the parking track with its timetable finished, g
 	_CurrentTime = Time.hm(10, 0)
 end)
 
+T.test("a train going to its parking track gives way to another train, but not to itself by its finished timetable nor by its next one", function()
+	setUp()
+	local schematic = _Obj:assertGetSchematic("ST")
+	local trains = schematic.dispatcher.trains
+	_Obj:startParking(track("T1"), "TME2", assert(Parking.findPlan(schematic, "T1", "TME1", nil)), Time.hm(10, 30), nextTimetable())
+	trains.R1 = T.trainOver({"TW2"})
+	wait(60)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP and assert(_Obj:getParking("TME2")).waitingFor == "R1", "the train goes first")
+	trains.R1, trains.TME1, trains.TME2 = nil, T.trainOver({"TW2"}), T.trainOver({"TW2"})
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "its own timetables")
+end)
+
 T.test("the driver who has gone to the other end of the train to change the cab gets the timetable there, and one not taken is given again", function()
 	setUp()
 	local schematic = _Obj:assertGetSchematic("ST")
@@ -1015,9 +1028,9 @@ T.test("a train does not go from the parking track to another track which is hel
 	assert(parking.state == "parked", "T2 held")
 	parking = comeBack(function(schematic)
 		blockT1()
-		schematic.dispatcher.getTrainNeedingTrack = function(_, trackID, exceptID, within)
+		schematic.dispatcher.getTrainNeedingTrack = function(_, trackID, except, within)
 			-- Until its departure in 10 minutes, and 5 minutes more, as it may leave late.
-			assert(trackID == "T2" and exceptID == "TME2" and within == 15 * 60, tostring(within))
+			assert(trackID == "T2" and except.TME2 and within == 15 * 60, tostring(within))
 			return "TME9"
 		end
 	end)

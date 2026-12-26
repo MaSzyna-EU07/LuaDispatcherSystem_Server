@@ -256,6 +256,62 @@ T.test("the locomotive goes around its train step by step, with time before each
 	assert(timetable.departureCandidate and timetable.departureCandidate.trackID == "T1", "the departure is from T1, when the train leaves it")
 end)
 
+---Starts the run-around with the given other train led by the dispatcher (see `T.trainOver()`), and waits until its first route could be set.
+---@param other table The other train.
+---@return RunAround, table<string, table>
+local function startWith(other)
+	setUp()
+	local trains = _Obj:assertGetSchematic("ST").dispatcher.trains
+	trains.R1 = other
+	_Obj:startRunAround(track("T1"))
+	wait(20)
+	return assert(_Obj:getRunAround("TME1")), trains
+end
+
+T.test("the locomotive gives way to a train which needs the tracks of its move soon, and goes once that train has gone", function()
+	local runAround, trains = startWith(T.trainOver({"TW2"}))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP and runAround.waitingFor == "R1", tostring(runAround.waitingFor))
+	wait(60)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "still waiting")
+	trains.R1 = nil
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2 and runAround.waitingFor == nil)
+	-- A train needing the tracks only after the locomotive has cleared them: two tracks of 150 m and the locomotive, at 4 m/s, and 2 minutes more.
+	startWith(T.trainOver({"TW2"}, 1000))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the train is still far away")
+end)
+
+T.test("the locomotive does not give way to a train which cannot go before it, as both would wait for each other", function()
+	startWith(T.trainOver({"TW2"}, 0, "TME1"))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the train waits for the train of the run-around")
+	startWith(T.trainOver({"TW2"}, 0, "TME7"))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP, "it waits for another one")
+	startWith(T.trainOver({"TW2"}, 0, nil, true))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the train is busy at its stop itself")
+	startWith(T.trainOver({"TW2", "T1"}))
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "the cars stand on its way")
+	-- The locomotive has left its cars for TX, which is on the way of the train: it has to go back to let it through.
+	local runAround, trains = startWith(T.trainOver({}))
+	enter("TW2", loco)
+	enter("TX", loco)
+	free("TW2")
+	trains.R1 = T.trainOver({"TW2", "TX"})
+	-- Time to come to a stand, and then to change the cab.
+	wait(11)
+	wait(assert(runAround.routeAllowedAt) - _Ticks)
+	assert(runAround.move == 2 and _Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and runAround.gaveWay == 0, "from TX: " .. runAround.gaveWay)
+end)
+
+T.test("the moves of a run-around wait for the trains only for a while, all of them together", function()
+	local runAround, trains = startWith(T.trainOver({"TW2"}))
+	wait(200)
+	trains.R1, trains.R2 = nil, T.trainOver({"TW2"})
+	wait(98)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.STOP and runAround.waitingFor == "R2", tostring(runAround.waitingFor))
+	wait(2)
+	assert(_Obj:assertGetSemaphore("S_1E").speed == Speed.MS2, "after 5 minutes: " .. runAround.gaveWay)
+end)
+
 T.test("the first route is set only once the locomotive has been uncoupled, as a driver who has not stopped would shunt with the whole train", function()
 	setUp()
 	local consist = {{vehicle = loco}, {vehicle = car1}, {vehicle = car2}}

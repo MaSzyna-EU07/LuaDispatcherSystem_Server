@@ -775,7 +775,7 @@ function Parking:findOtherPlatform(head)
 		local way = self:findStraightWay(head, candidate.trackID, false)
 		local exitTile = way and _Obj.circulations.findExitFrom(self.schematic, candidate.trackID, self.timetableID, timetable.data)
 		if exitTile and self.schematic:doesPathExist({candidate.tile, exitTile}, PathMode.TRAIN, nil, nil, self:isElectrified())
-			and not self.schematic.dispatcher:getTrainNeedingTrack(candidate.trackID, self.timetableID, within) then
+			and not self.schematic.dispatcher:getTrainNeedingTrack(candidate.trackID, {[self.timetableID] = true}, within) then
 			return way
 		end
 	end

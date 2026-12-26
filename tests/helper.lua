@@ -54,6 +54,27 @@ function helper.routeSchematic(schematic)
 	end
 end
 
+---Returns a stand-in for a train of a dispatcher (see `DispatcherTrain`) which will need the given tracks, for the moves which give way
+---to the trains (see `ShuntingJob:findTrainBefore()`).
+---@param trackIDs string[] The tracks.
+---@param neededIn number? In how many seconds it needs them, 0 by default.
+---@param waitsFor string? The timetable ID of the train it waits for, if it does.
+---@param busy boolean? Whether it is busy at its stop.
+---@return table
+function helper.trainOver(trackIDs, neededIn, waitsFor, busy)
+	local tracks = {}
+	for i, trackID in ipairs(trackIDs) do
+		tracks[trackID] = true
+	end
+	local train = {}
+	function train:willGoOver(trackID) return tracks[trackID] == true end
+	function train:getTracksAhead() return tracks end
+	function train:getNeededIn() return neededIn or 0 end
+	function train:isWaitingFor(trainIDs) return waitsFor ~= nil and trainIDs[waitsFor] == true end
+	function train:isBusyAtStop() return busy == true end
+	return train
+end
+
 ---Returns a stand-in for the train tracker where no front is known and a train takes only the tracks with its vehicles on them,
 ---as if there were no wagons. Each track it is given must have `:getTimetable()`.
 ---@return table

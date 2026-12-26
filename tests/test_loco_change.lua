@@ -263,6 +263,17 @@ T.test("the new locomotive comes to the cars before the departure, couples, and 
 	assert(notifications[#notifications]:find("B", 1, true), notifications[#notifications])
 end)
 
+T.test("a locomotive leaving its cars gives way to another train, but not to the one it has come with nor to its next one", function()
+	setUp()
+	local trains = _Obj:assertGetSchematic("ST").dispatcher.trains
+	assert(_Obj:startLocoChange(track("T1"), loco, "A", assert(_Obj.circulations:getExchange("A"))))
+	trains.R1 = T.trainOver({"TW2"})
+	assert(not waitForSignal("S_1E", 60), "the train goes first")
+	assert(assert(_Obj.locoChanges.loco).waitingFor == "R1")
+	trains.R1, trains.A, trains.X = nil, T.trainOver({"TW2"}), T.trainOver({"TW2"})
+	assert(waitForSignal("S_1E", 2), "its own trains")
+end)
+
 T.test("a locomotive which has finished its circulation stays on the locomotive track", function()
 	setUp()
 	local data = fileData()

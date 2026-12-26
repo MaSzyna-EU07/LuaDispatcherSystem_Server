@@ -479,6 +479,23 @@ function DispatcherTrain:getTrainsWaitingForThis()
 	return waiting
 end
 
+---Returns whether this train waits for any of the given ones: it lets it pass (see `:planOvertaking()`), or that train leaves by its way first
+---(see `:leavesWayFirst()`), as this train has been told the last time it has been dispatched.
+---@param trainIDs table<string, true> The timetable IDs of the trains.
+---@return boolean
+function DispatcherTrain:isWaitingFor(trainIDs)
+	local status = self.status
+	if status and status.reason == TrainWaitReason.LEAVING_FIRST and trainIDs[status.by] then
+		return true
+	end
+	for i, step in ipairs(self.steps) do
+		if step.hold and trainIDs[step.hold.by] then
+			return true
+		end
+	end
+	return false
+end
+
 ---Makes this train wait in its plan to let a faster train pass, see `:planOvertaking()`: on its last stop on this station,
 ---on a side track if it does not stop here, or in front of its entrance semaphore. Returns whether it waits: a train which does not
 ---stop here, whose faster train comes behind it, goes on if no side track is free, as waiting in front of the station would hold up that train.
@@ -649,23 +666,23 @@ end
 ---@param schematic Schematic? The schematic of the track, if it is not the one of this train, e.g. of the station ahead (see `:findWaitingRoomAhead()`).
 ---@return string?
 function DispatcherTrain:getTrainNeedingTrack(trackID, schematic)
-	return DispatcherTrain.findTrainNeedingTrack(trackID, schematic or self.schematic, self.timetable.id)
+	return DispatcherTrain.findTrainNeedingTrack(trackID, schematic or self.schematic, {[self.timetable.id] = true})
 end
 
----Returns the timetable ID of a train other than the given one which will need the given track of the given schematic within
+---Returns the timetable ID of a train other than the given ones which will need the given track of the given schematic within
 ---`MAIN_TRACK_FREE_TIME` seconds, or `nil` if there is none, see `:getTrainNeedingTrack()`. Also for the shunting moves, which give way
----to the trains (see `ShuntingTask`) only within the given seconds: a train of the dispatcher counts then only once it needs its tracks
+---to the trains (see `ShuntingJob:findTrainBefore()`) only within the given seconds: a train of the dispatcher counts then only once it needs its tracks
 ---within them (see `:getNeededIn()`), not as soon as it has been planned, e.g. far away, or onto its way out after a long stop.
 ---@param trackID string The track ID.
 ---@param schematic Schematic The schematic of the track.
----@param exceptID string? The timetable ID of the train which does not count.
+---@param except table<string, true> The timetable IDs of the trains which do not count.
 ---@param within number? How many seconds ahead count, if not `MAIN_TRACK_FREE_TIME`, in which case each train of the dispatcher counts.
 ---@return string?
-function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID, within)
+function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, except, within)
 	local dispatcher = schematic.dispatcher
 	for i, id in ipairs(_Utils.tableGetSortedKeys(dispatcher.trains)) do
 		local train = dispatcher.trains[id]
-		if id ~= exceptID and train:willGoOver(trackID) and (not within or train:getNeededIn(trackID) <= within) then
+		if not except[id] and train:willGoOver(trackID) and (not within or train:getNeededIn(trackID) <= within) then
 			return id
 		end
 	end
@@ -676,7 +693,7 @@ function DispatcherTrain.findTrainNeedingTrack(trackID, schematic, exceptID, wit
 		return nil
 	end
 	for i, id in ipairs(_Obj:getTimetableList()) do
-		if id ~= exceptID then
+		if not except[id] then
 			local other = _Obj:assertGetTimetable(id)
 			for j, way in ipairs(TrainWays.getWaysThrough(other, schematic)) do
 				local info = way.exitIn and way.exitIn ~= way.exitOut and index:getRoutingInfo(way.exitIn, way.exitOut)
@@ -1760,7 +1777,6 @@ end
 ---its locomotive is running around it (see `RunAround`), or its driver is changing the cab (see `TrainTracker:getCabChangeLeft()`), e.g. after
 ---that. Its front may be on any track then, or at the other end than the one it leaves by. The train may have been planned only now, after
 ---its locomotive has come back, so it may not be known yet as one which has entered.
----@private
 ---@return boolean
 function DispatcherTrain:isBusyAtStop()
 	if not self.steps[self.step].entry or not (self.entered or self:isOnSchematic()) then

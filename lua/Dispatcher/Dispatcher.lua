@@ -289,14 +289,14 @@ function Dispatcher:getTimeUntilFree(trackID, holder)
 	return time
 end
 
----Returns the timetable ID of a train other than the given one which will need the given track of this schematic within the given number
+---Returns the timetable ID of a train other than the given ones which will need the given track of this schematic within the given number
 ---of seconds, or `nil` if there is none, see `DispatcherTrain.findTrainNeedingTrack()`.
 ---@param trackID string The track ID.
----@param exceptID string The timetable ID of the train which does not count.
+---@param except table<string, true> The timetable IDs of the trains which do not count.
 ---@param within number How many seconds ahead count.
 ---@return string?
-function Dispatcher:getTrainNeedingTrack(trackID, exceptID, within)
-	return DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, exceptID, within)
+function Dispatcher:getTrainNeedingTrack(trackID, except, within)
+	return DispatcherTrain.findTrainNeedingTrack(trackID, self.schematic, except, within)
 end
 
 ---Returns the timetable IDs of the trains to be dispatched, the ones which should be dispatched first coming first: the trains on this schematic

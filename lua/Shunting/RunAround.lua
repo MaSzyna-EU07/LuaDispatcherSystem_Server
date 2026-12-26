@@ -380,6 +380,14 @@ function RunAround:updateCoupling()
 	self:say(Message("runAround.done"), NotificationColor.GREEN)
 end
 
+---Returns whether the train takes the given track, see `ShuntingJob:standsOn()`: also the one its cars stand on without the locomotive.
+---@protected
+---@param trackID string The track.
+---@return boolean
+function RunAround:standsOn(trackID)
+	return trackID == self.trackID or ShuntingJob.standsOn(self, trackID)
+end
+
 ---Executed once the whole route of the given move has been set: on the last move, the locomotive is told to couple to the cars.
 ---@protected
 ---@param move ShuntingMove The move.

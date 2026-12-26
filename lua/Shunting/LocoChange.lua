@@ -326,6 +326,30 @@ function LocoChange:getHolder()
 	return TrackHoldHolder.SHUNTING, self.timetableID
 end
 
+---Returns the trains the locomotive does not give way to: also the one it has come with, and the next one, whose cars it goes to, see
+---`ShuntingJob:getOwnTrains()`.
+---@protected
+---@return table<string, true>
+function LocoChange:getOwnTrains()
+	local trains = ShuntingJob.getOwnTrains(self)
+	if self.train then
+		trains[self.train.id] = true
+	end
+	if self.next then
+		trains[self.next.number] = true
+	end
+	return trains
+end
+
+---Returns whether the locomotive or its cars take the given track, see `ShuntingJob:standsOn()`: also the track it leaves its cars on, and
+---the one of the cars it goes to.
+---@protected
+---@param trackID string The track.
+---@return boolean
+function LocoChange:standsOn(trackID)
+	return trackID == self.trackID or trackID == self.carsTrack or ShuntingJob.standsOn(self, trackID)
+end
+
 ---Goes on without the given track, which the dispatcher has released (see `Objects:releaseTrackByHand()`): the locomotive track it goes to,
 ---which it goes on to all the same. The client is told.
 ---@param trackID string The track.

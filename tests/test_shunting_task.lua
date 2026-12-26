@@ -255,10 +255,23 @@ end)
 T.test("a route waits for a train which needs one of its tracks soon", function()
 	setUp()
 	local task = assert(start())
-	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {willGoOver = function(_, trackID) return trackID == "TW2" end, getNeededIn = function() return 0 end}
+	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = T.trainOver({"TW2"})
 	wait(40)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP and task.waitingFor == "R1", "the train goes first")
 	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = nil
+	wait(1)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and task.waitingFor == nil)
+end)
+
+T.test("the shunting waits for a train however long it takes, but not for one which cannot go before it", function()
+	setUp()
+	local task = assert(start())
+	local trains = _Obj:assertGetSchematic("ST").dispatcher.trains
+	trains.R1 = T.trainOver({"TW2"})
+	wait(1200)
+	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP and task.waitingFor == "R1", "less important than the trains")
+	-- The locomotive stands on TX, which the train is to go over: it would wait for the locomotive.
+	trains.R1 = T.trainOver({"TW2", "TX"})
 	wait(1)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and task.waitingFor == nil)
 end)
@@ -270,13 +283,13 @@ T.test("a route does not wait for a train planned through its tracks which needs
 	-- at 4 m/s, and 2 minutes more.
 	local moveTime = (3 * 150 + 100) / 4 + 120
 	local neededIn = moveTime + 1
-	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {willGoOver = function(_, trackID) return trackID == "TW2" end, getNeededIn = function() return neededIn end}
+	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = T.trainOver({"TW2"}, neededIn)
 	wait(40)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.MS2 and task.waitingFor == nil, "the train comes after the move")
 	setUp()
 	task = assert(start())
 	neededIn = moveTime
-	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {willGoOver = function(_, trackID) return trackID == "TW2" end, getNeededIn = function() return neededIn end}
+	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = T.trainOver({"TW2"}, neededIn)
 	wait(40)
 	assert(_Obj:assertGetSemaphore("S_X").speed == Speed.STOP and task.waitingFor == "R1", "the train would come before the move has cleared its tracks")
 end)
@@ -469,13 +482,13 @@ T.test("the locomotive comes to the cars of a train from the end away from its f
 	enter("T1", car1)
 	_Obj.trainTracker:setHead("R1", track("T1"), "TW2")
 	local dispatcher = _Obj:assertGetSchematic("ST").dispatcher
-	dispatcher.trains.R1 = {willGoOver = function() return true end, getNeededIn = function() return 0 end}
+	dispatcher.trains.R1 = T.trainOver({"TW1", "T1", "TW2"})
 	local task = assert(_Obj:createShuntingTask(track("TX"), "T1", "TA", false, 1, true, "R1"))
 	wait(1)
 	assert(describeSteps(task):find("^S_X>T1<"), describeSteps(task))
 	assert(untilRoute("S_X") and task.waitingFor == nil, "R1 waits for the shunting")
 	-- Another train needing the tracks goes first.
-	dispatcher.trains.R1, dispatcher.trains.R2 = nil, {willGoOver = function() return true end, getNeededIn = function() return 0 end}
+	dispatcher.trains.R1, dispatcher.trains.R2 = nil, T.trainOver({"TW2"})
 	go(task.steps[1].move, "TW2")
 	consistLength = 3
 	wait(12)
@@ -725,7 +738,7 @@ end)
 T.test("a move without a semaphore waits for a train which needs its tracks, and a stopped shunting releases its tracks", function()
 	local task = setUpWay()
 	goToLastStep(task)
-	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = {willGoOver = function(_, trackID) return trackID == "TZ" end, getNeededIn = function() return 0 end}
+	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = T.trainOver({"TZ"})
 	wait(5)
 	assert(#commands == 0 and not track("TZ").reserved and task.waitingFor == "R1", table.concat(commands, ","))
 	_Obj:assertGetSchematic("ST").dispatcher.trains.R1 = nil

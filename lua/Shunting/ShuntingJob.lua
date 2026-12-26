@@ -13,6 +13,7 @@ local TrackHoldHolder = require("lua.core.Enums.TrackHoldHolder")
 ---Shunting moves of a train, or of its locomotive, at a station, which the server sets the routes of itself, one move after another: the base
 ---of `RunAround` and `Parking`. Each move goes from a semaphore to a track (see `ShuntingMove`): its route is set as far as it can be, the rest
 ---on the next update, and the tracks of the route are watched, so that it is known when the train has gone over them (see `:isMoveDone()`).
+---The moves give way to the trains: a route is set only if no train needs its tracks before the move has cleared them, see `:findTrainBefore()`.
 ---The classes derived tell their messages (see `:getMessage()`), the train they move (see `:getTrainID()`), and what is done once the route
 ---of a move has been set (see `:onRouteSet()`).
 ---@class ShuntingJob : Class
@@ -67,6 +68,16 @@ ShuntingJob.STANDING_LIMIT = 300
 ShuntingJob.STOP_STAND_TIME = 10
 ---How many seconds a move may wait for a driver of another train behind a semaphore before the client is told, see `:waitsForDriverBehind()`.
 ShuntingJob.BEHIND_LIMIT = 600
+---How fast a move is taken to go on the average, in meters per second (about 15 km/h), with the time to start and to stop (`MOVE_MARGIN`,
+---in seconds), to tell when it clears its tracks, see `:getMoveTime()`.
+ShuntingJob.MOVE_SPEED = 4
+ShuntingJob.MOVE_MARGIN = 120
+---The length taken for a track whose length is not known, and for the train of the moves if its length is not known, in meters.
+ShuntingJob.UNKNOWN_TRACK_LENGTH = 150
+ShuntingJob.UNKNOWN_TRAIN_LENGTH = 100
+---How many seconds the moves wait for the trains to go first, all of them together, see `:findTrainBefore()`. They belong to a train too, which
+---is to depart in time, so with trains coming one after another they go on after that, as soon as their way is free.
+ShuntingJob.GIVE_WAY_LIMIT = 300
 
 ---A shunting move: the semaphore its route starts on (`start`), or the way without a semaphore it goes (`way`), the track it goes to (`target`),
 ---the tracks of the dispatched part of its route (`tracks`), the ones of them which have been occupied since (`passed`), whether the whole route
@@ -141,6 +152,10 @@ function ShuntingJob:new(schematic, trackID, timetableID)
 	---@type integer?
 	self.coupledAt = nil
 	self.couplingTold = false
+	---The train the route of the current move waits for, and how many seconds the moves have waited for the trains so far, see `:findTrainBefore()`.
+	---@type string?
+	self.waitingFor = nil
+	self.gaveWay = 0
 end
 
 ---Returns a new move from the given semaphore, or the given way without a semaphore, to the given track.
@@ -222,13 +237,109 @@ end
 function ShuntingJob:onRouteSet(move)
 end
 
----Returns whether the given route of a move may be set now. A class derived may hold it, e.g. for the trains, which go first.
+---Returns how many seconds a move over the given tracks to the given target track takes to clear them: their lengths, without the target
+---track, where it stops (see `MapIndex:getTrackLength()`), and the length of what is moved, e.g. a locomotive with the cars coupled
+---to it (see `TrainTracker:getLength()`), at `MOVE_SPEED`, with `MOVE_MARGIN`.
 ---@protected
+---@param trackIDs string[] The tracks.
+---@param target string The target track.
+---@return number
+function ShuntingJob:getMoveTime(trackIDs, target)
+	local length = _Obj.trainTracker:getLength(self:getTrainID()) or ShuntingJob.UNKNOWN_TRAIN_LENGTH
+	for i, trackID in ipairs(trackIDs) do
+		if trackID ~= target then
+			length = length + (_MapIndex:getTrackLength(trackID) or ShuntingJob.UNKNOWN_TRACK_LENGTH)
+		end
+	end
+	return length / ShuntingJob.MOVE_SPEED + ShuntingJob.MOVE_MARGIN
+end
+
+---Returns the trains these moves are of or work with, keyed by their timetable IDs: the moves do not give way to them.
+---@protected
+---@return table<string, true>
+function ShuntingJob:getOwnTrains()
+	return {[self.timetableID] = true, [self:getTrainID()] = true}
+end
+
+---Returns whether the train of these moves takes the given track, so that no other train goes over it before they have cleared it.
+---@protected
+---@param trackID string The track.
+---@return boolean
+function ShuntingJob:standsOn(trackID)
+	local track = _Obj:getTrack(trackID)
+	return track ~= nil and _Obj.trainTracker:isOnTrack(self:getTrainID(), track)
+end
+
+---Returns whether the given train cannot go before these moves do, so that waiting for it would only hold both of them up: it waits for
+---a train of these moves (see `DispatcherTrain:isWaitingFor()`), it is busy at its stop itself, e.g. its locomotive runs around it, or its way
+---leads over a track these moves are to clear (see `:standsOn()`).
+---@private
+---@param trainID string The timetable ID of the train.
+---@param ownTrains table<string, true> See `:getOwnTrains()`.
+---@return boolean
+function ShuntingJob:hasToGoBefore(trainID, ownTrains)
+	local train = self.schematic.dispatcher.trains[trainID]
+	if not train then
+		return false
+	elseif train:isBusyAtStop() or train:isWaitingFor(ownTrains) then
+		return true
+	end
+	for trackID, _ in pairs(train:getTracksAhead()) do
+		if self:standsOn(trackID) then
+			return true
+		end
+	end
+	return false
+end
+
+---Returns the first train which needs any of the given tracks before a move over them has cleared them (see `:getMoveTime()`), as the trains go
+---first (see `Dispatcher:getTrainNeedingTrack()`), but the ones of these moves (see `:getOwnTrains()`) and the ones which cannot go before
+---them (see `:hasToGoBefore()`), or `nil` if there is none, or the moves have waited for the trains for `GIVE_WAY_LIMIT` already. Notes it as
+---the one the move waits for, and returns also whether it is another one than before, so that the log is told once for each one.
+---Called every second while the move waits.
+---@private
+---@param trackIDs string[] The tracks.
+---@param target string The track the move goes to.
+---@return string?, boolean
+function ShuntingJob:findTrainBefore(trackIDs, target)
+	if self.gaveWay >= self.GIVE_WAY_LIMIT then
+		return nil, false
+	end
+	local moveTime = self:getMoveTime(trackIDs, target)
+	local ownTrains = self:getOwnTrains()
+	local except = _Utils.copyTable(ownTrains)
+	for i, trackID in ipairs(trackIDs) do
+		local train = self.schematic.dispatcher:getTrainNeedingTrack(trackID, except, moveTime)
+		while train and self:hasToGoBefore(train, ownTrains) do
+			except[train] = true
+			train = self.schematic.dispatcher:getTrainNeedingTrack(trackID, except, moveTime)
+		end
+		if train then
+			local isAnother = train ~= self.waitingFor
+			self.waitingFor = train
+			self.gaveWay = self.gaveWay + 1
+			if self.gaveWay >= self.GIVE_WAY_LIMIT then
+				_Log.write(string.format("The moves of %s do not wait for trains any longer, the last one being %s", self:getTrainID(), train), Severity.INFO)
+			end
+			return train, isAnother
+		end
+	end
+	self.waitingFor = nil
+	return nil, false
+end
+
+---Returns whether the given route of a move may be set now: no train needs any of its tracks before the move has cleared them
+---(see `:findTrainBefore()`). The route waits otherwise, and the log is told which train it waits for, once for each one.
+---@private
 ---@param route Route The route.
 ---@param target string The track it goes to.
 ---@return boolean
 function ShuntingJob:mayUseRoute(route, target)
-	return true
+	local train, isAnother = self:findTrainBefore(_Utils.tableGetSortedKeys(route:getTracks()), target)
+	if isAnother then
+		self:say(Message("shunting.waitsForTrain", {semaphore = tostring(route:getStartSemaphore()), train = train}))
+	end
+	return train == nil
 end
 
 ---Shows the given message in the client with the given color, or only writes it to the log without one.
@@ -1309,13 +1420,21 @@ function ShuntingJob:setSwitches(path)
 	return true
 end
 
----Returns whether the given way without a semaphore can be gone now, as e.g. no train needs its tracks soon (see `:mayUseRoute()`).
----@protected
+---Returns whether the given way without a semaphore can be gone now: no train needs its tracks or the target track soon (see `:mayUseRoute()`).
+---@private
 ---@param way ShuntingWay The way.
 ---@param target string The track it goes to.
 ---@return boolean
 function ShuntingJob:mayUseWay(way, target)
-	return true
+	local trackIDs = {target}
+	for i, trackID in ipairs(way.tracks) do
+		table.insert(trackIDs, trackID)
+	end
+	local train, isAnother = self:findTrainBefore(trackIDs, target)
+	if isAnother then
+		self:say(Message("shunting.wayWaitsForTrain", {tracks = table.concat(way.tracks, ", "), train = train}))
+	end
+	return train == nil
 end
 
 ---Starts the given move along its way without a semaphore (see `ShuntingWay`), if it can be gone now: sets the switches of the zone, reserves
